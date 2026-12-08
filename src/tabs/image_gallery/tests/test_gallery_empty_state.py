@@ -125,7 +125,7 @@ def test_drop_zone_expands_to_fill(qtbot) -> None:
 def test_scanning_shows_nothing_in_the_centre(qtbot) -> None:
     """S1 is a BLANK canvas — the toolbar (top) owns the progress readout.
 
-    On 2026-10-26 the centre carried a second spinner + "Scanning n/N"
+    Owner, 2026-10-26: the centre carried a second spinner + "Scanning n/N"
     right under a toolbar slot that already reports the same thing. Scanned
     progress must not be duplicated in the middle of the canvas, and the
     removed widgets must not come back (object names are asserted absent).

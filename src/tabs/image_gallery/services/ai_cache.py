@@ -397,8 +397,8 @@ def analysis_cache_identity(
     """The cache identity of one analysis: "what produced this scorecard".
 
     ``settings`` is an ``AiSettings`` (or ``None``); ``mode`` is ACCEPTED FOR
-    CALL-SITE COMPATIBILITY AND IGNORED — the VLM backend never needs it, in
-    code or otherwise (2026-10-26). The scorecard's axis
+    CALL-SITE COMPATIBILITY AND IGNORED (owner, 2026-10-26: "why camera? it is
+    not needed in VLM mode, neither in code nor otherwise"). The scorecard's axis
     set is the ACTIVE PROFILE's own list (``scorecard_axis_ids`` uses
     ``profile.axis_ids`` whenever a profile is given, and the analyse path always
     passes one), so the gallery mode does not change the question the model is
