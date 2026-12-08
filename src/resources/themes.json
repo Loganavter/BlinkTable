@@ -37,7 +37,7 @@
     "button.toggle.background.checked.hover": "#b0b0b0",
     "button.toggle.background.disabled": "#e2e2e2",
     "button.toggle.background.hover": "#e6e6e6",
-    "button.toggle.background.normal": "#e1e1e1",
+    "button.toggle.background.normal": "#f0f0f0",
     "button.toggle.background.pressed": "#dcdcdc",
     "calendar.background.data": "#c0c0c0",
     "checkbox.background.checked": "#0078D4",
@@ -93,7 +93,7 @@
     "input.background": "#ffffff",
     "input.background.hover": "#f5f5f5",
     "input.border": "#8c8c8c",
-    "input.border.thin": "#2D000000",
+    "input.border.thin": "#1E000000",
     "input.placeholder": "#7f7f7f",
     "input.selection.background": "#330078D4",
     "input.text": "#1f1f1f",
@@ -167,7 +167,10 @@
     "label.text": "#1f1f1f",
     "label.text.muted": "#7f7f7f",
     "quick_look.bar.background": "#e8e8e8",
-    "list_item.text.normal": "#1f1f1f"
+    "list_item.text.normal": "#1f1f1f",
+    "input.background.disabled": "#f2f2f2",
+    "input.border.thin.disabled": "#1A000000",
+    "focus.ring": "#0078D4"
   },
   "dark": {
     "AlternateBase": "#3c3c3c",
@@ -207,7 +210,7 @@
     "button.toggle.background.checked.hover": "#606060",
     "button.toggle.background.disabled": "#2b2b2b",
     "button.toggle.background.hover": "#4a4a4a",
-    "button.toggle.background.normal": "#3c3c3c",
+    "button.toggle.background.normal": "#313131",
     "button.toggle.background.pressed": "#353535",
     "calendar.background.data": "#555555",
     "checkbox.background.checked": "#0096FF",
@@ -263,7 +266,7 @@
     "input.background": "#3c3c3c",
     "input.background.hover": "#4a4a4a",
     "input.border": "#8a8a8a",
-    "input.border.thin": "#3CFFFFFF",
+    "input.border.thin": "#26FFFFFF",
     "input.placeholder": "#9a9a9a",
     "input.selection.background": "#4D0096FF",
     "input.text": "#dfdfdf",
@@ -337,6 +340,9 @@
     "label.text": "#dfdfdf",
     "label.text.muted": "#9a9a9a",
     "quick_look.bar.background": "#262626",
-    "list_item.text.normal": "#dfdfdf"
+    "list_item.text.normal": "#dfdfdf",
+    "input.background.disabled": "#262626",
+    "input.border.thin.disabled": "#24FFFFFF",
+    "focus.ring": "#0096FF"
   }
 }

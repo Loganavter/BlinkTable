@@ -161,7 +161,11 @@ class HelpHubPage(QWidget):
                 ButtonRegion(
                     id="icon",
                     icon=icon,
-                    icon_size_px=32,
+                    # The box, not the ink: every glyph shipped for the hub carries ~19 % padding of its own
+                    # (About/Workspace/Platform read 26 px of ink in a 32 px box, the wrench reads 32), so a
+                    # 32 px box looked like a 26 px icon beside a 76 px card. 40 puts the ink at ~32 and the
+                    # icon's weight in line with the toolbar's (19 of 36).
+                    icon_size_px=40,
                     weight=1.0,
                     group="card",
                     corner_radii=(10, 0, 0, 10),
