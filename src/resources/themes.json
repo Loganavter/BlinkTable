@@ -21,10 +21,10 @@
     "button.delete.background.hover": "#4CD93025",
     "button.delete.background.pressed": "#4CD93025",
     "button.delete.border": "#66D93025",
-    "button.dialog.default.background": "#ffffff",
+    "button.dialog.default.background": "#e1e1e1",
     "button.dialog.default.background.disabled": "#e0e0e0",
-    "button.dialog.default.background.hover": "#f8f8f8",
-    "button.dialog.default.background.pressed": "#e9e9e9",
+    "button.dialog.default.background.hover": "#e6e6e6",
+    "button.dialog.default.background.pressed": "#dcdcdc",
     "button.dialog.default.border": "#1E000000",
     "button.dialog.default.bottom.edge": "#32000000",
     "button.primary.background": "#ffffff",
@@ -167,7 +167,10 @@
     "label.text": "#1f1f1f",
     "label.text.muted": "#7f7f7f",
     "quick_look.bar.background": "#e8e8e8",
-    "list_item.text.normal": "#1f1f1f"
+    "list_item.text.normal": "#1f1f1f",
+    "input.background.disabled": "#f2f2f2",
+    "input.border.thin.disabled": "#1A000000",
+    "focus.ring": "#0078D4"
   },
   "dark": {
     "AlternateBase": "#3c3c3c",
@@ -337,6 +340,9 @@
     "label.text": "#dfdfdf",
     "label.text.muted": "#9a9a9a",
     "quick_look.bar.background": "#262626",
-    "list_item.text.normal": "#dfdfdf"
+    "list_item.text.normal": "#dfdfdf",
+    "input.background.disabled": "#262626",
+    "input.border.thin.disabled": "#24FFFFFF",
+    "focus.ring": "#0096FF"
   }
 }
