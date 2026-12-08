@@ -90,8 +90,16 @@ def _ensure_theme_hook() -> None:
 
 
 def _mask_pixmap(source: QPixmap, color: QColor) -> QPixmap:
-    """Return *source*'s alpha silhouette filled with *color*."""
+    """Return *source*'s alpha silhouette filled with *color*.
+
+    The canvas carries the SOURCE's device-pixel-ratio. A plain ``QPixmap(source.size())`` is untagged,
+    while ``source`` at DPR 2 is physically twice its logical size: drawing it into an untagged canvas
+    lands the glyph in the top-left quarter, so the icon then reads a quarter of its slot and off-centre
+    (measured 2026-12-08 on a 2x screen: a 40 px hub icon painted 33 device px at +40,+18 instead of 66
+    centred). With the same tag on both sides the copy is 1:1 in device pixels and the slot is filled.
+    """
     masked = QPixmap(source.size())
+    masked.setDevicePixelRatio(source.devicePixelRatio() or 1.0)
     masked.fill(Qt.GlobalColor.transparent)
     painter = QPainter(masked)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
