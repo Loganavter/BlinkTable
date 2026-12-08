@@ -242,6 +242,36 @@ def test_help_hub_title_and_subtitle_are_plain_text(qapp: QApplication):
         dialog.close()
 
 
+def test_help_hub_card_icon_is_an_icon_not_a_dot(qapp: QApplication):
+    """The hub card's icon reads at its stated weight beside a 76 px card.
+
+    The glyphs shipped for the hub carry ~19 % padding of their own, so a 32 px box paints 26 px of ink
+    and the icon reads as a third of the card's height (measured 2026-12-08: 26 in 76, next to the
+    toolbar's 19 in 36). The box is 40 now, i.e. ~34 px of ink — assert the PAINTED ink, because the
+    number in the region spec is exactly what drifted unnoticed before.
+    """
+    from PySide6.QtGui import QColor
+
+    dialog = _help_dialog(qapp)
+    try:
+        page = dialog._hub_page
+        cards = [w for w in page.findChildren(object) if hasattr(w, "regions") and w.regions]
+        assert cards, "the hub page built no cards"
+        card = cards[0]
+        image = card.grab().toImage()
+        ink = [
+            (x, y)
+            for y in range(image.height())
+            for x in range(image.width() // 8)
+            if image.pixelColor(x, y).lightness() < 120
+        ]
+        assert ink, "the card painted no icon at all"
+        height = max(p[1] for p in ink) - min(p[1] for p in ink) + 1
+        assert height >= 30, f"the card icon paints {height} px of ink — it is shrinking"
+    finally:
+        dialog.close()
+
+
 def test_help_breadcrumb_separators_are_plain_text(qapp: QApplication):
     """Breadcrumb ``/`` separators: 12 px plain ``Text``, fixed policy kept."""
     dialog = _help_dialog(qapp)
