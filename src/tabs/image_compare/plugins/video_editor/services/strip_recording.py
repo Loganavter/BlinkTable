@@ -91,8 +91,8 @@ def strip_visible_span(timeline):
 
     Expressed with the toolkit's public geometry helpers only — the block
     geometry itself is never re-derived here (``strip_block_layout`` owns it);
-    this is just the interval that layout is asked about, the same one the
-    toolkit's own ``visible_strip_block_range`` uses. Degenerate view = no
+    this is the interval that layout is asked about: the BAND's own content
+    interval (sticky gutter included), not the toolkit's scroll range. Degenerate view = no
     window (fail-open: the band keeps its previous frame).
     """
     try:
@@ -110,7 +110,15 @@ def strip_visible_span(timeline):
         return None
     if logical_width <= 0 or viewport_width <= 0:
         return None
-    start_x = max(content_start_x, float(scroll_x))
+    # The band sits at CONTENT x = scroll + LEFT_GUTTER (``strip_band_rect``),
+    # because the gutter is sticky and children paint above the parent's own
+    # chrome. The visible strip therefore starts one gutter to the RIGHT of
+    # the scroll offset. Starting at ``max(gutter, scroll)`` instead made every
+    # scrolled tick include up to a gutter of content the band cannot show, and
+    # the pass then squeezed that wider window into the band's fixed width —
+    # the cells narrowed with the scroll (measured 2026-12-08: 128 px cells
+    # scaled to 92-113 px as the block count grew from 8 to 11).
+    start_x = max(content_start_x, float(scroll_x) + content_start_x)
     end_x = min(
         float(scroll_x) + viewport_width - inset,
         content_start_x + logical_width,
@@ -251,6 +259,10 @@ def timeline_strip_layout(timeline, *, fps, dpr: float = 1.0):
         block_frames=tuple(int(block[2]) for block in visible),
         block_size=block_size,
         dpr=float(dpr),
+        # The window's first block may start before the band's left edge (the
+        # sub-cell phase of the scroll). The pass places the cells at their own
+        # size and this offset instead of stretching the grid to the band.
+        origin_px=(float(blocks[0][0]) - float(start_x)) * float(dpr),
     )
     return layout, first_block, len(visible)
 

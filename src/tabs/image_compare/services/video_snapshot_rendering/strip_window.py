@@ -90,6 +90,12 @@ class StripBlockLayout:
     #: None = the square-ish column count (``cols_for_count``); the strip widget
     #: passes its real visible-column count.
     cols: int | None = None
+    #: The first column's left edge relative to the band's left edge, DEVICE px
+    #: (the scroll's sub-cell phase; <= 0). The pass places cells at their own
+    #: size plus this offset and CROPS at the band edge — it never rescales the
+    #: grid, because a grid rescaled to the band makes the cell width depend on
+    #: how many blocks the visible span happens to intersect.
+    origin_px: float = 0.0
 
     def block_time(self, block: int) -> float:
         return int(block) / float(self.fps)
@@ -344,6 +350,11 @@ class StripWindow:
     rows: int
     target_w: int
     target_h: int
+    #: The first column's left edge relative to the band's left edge, DEVICE px
+    #: (the scroll's sub-cell phase; negative). The pass places cells at their
+    #: own size plus this offset and CROPS at the band edge — it must never
+    #: rescale the grid (a count change would otherwise resize every cell).
+    origin_x: float = 0.0
     tiles: tuple[StripTile, ...] = ()
     #: The allocator this window's layers came from. The BAND HOST owns it and
     #: hands the same one to every window, so a block that stayed visible keeps
@@ -430,6 +441,7 @@ class StripWindow:
             "tile": (self.tile_w, self.tile_h),
             "grid": (self.cols, self.rows),
             "target": (self.target_w, self.target_h),
+            "origin_x": round(float(self.origin_x), 3),
             "placeholders": self.placeholder_reasons,
             "cancelled": self.cancelled,
             "cache": {"hits": int(self.cache_hits), "misses": int(self.cache_misses)},
@@ -898,6 +910,9 @@ def build_window(
         rows=rows,
         target_w=target_w,
         target_h=target_h,
+        # The band crops a partially visible first/last cell instead of
+        # stretching the grid to its width (see ``StripWindow.origin_x``).
+        origin_x=float(getattr(resolved, "origin_px", 0.0) or 0.0),
         layer_px=int(layer_px),
         source_scope=source_scope,
         level=level,
