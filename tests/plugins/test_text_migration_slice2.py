@@ -242,6 +242,51 @@ def test_help_hub_title_and_subtitle_are_plain_text(qapp: QApplication):
         dialog.close()
 
 
+def test_help_hub_card_icon_is_an_icon_not_a_dot(qapp: QApplication):
+    """The hub card's icon reads at its stated weight beside a 76 px card.
+
+    The glyphs shipped for the hub carry ~19 % padding of their own, so a 32 px box paints 26 px of ink
+    and the icon reads as a third of the card's height (measured 2026-12-08: 26 in 76, next to the
+    toolbar's 19 in 36). The box is 40 now, i.e. ~34 px of ink.
+
+    Assert the tallest CLUSTER of painted pixels in the icon column, not the span: the card also paints
+    a title and a caption in that column, and a span over all of them passes at any icon size (proven —
+    the first version of this test passed with the box back at 32).
+    """
+    from core.theme import DARK_THEME_PALETTE, LIGHT_THEME_PALETTE
+    from sli_ui_toolkit.theme import ThemeManager
+
+    # Without a registered palette every token resolves to the neutral fallback and the card paints
+    # black end to end — a measurement on that surface passes at any icon size (the first version of
+    # this test did exactly that).
+    manager = ThemeManager.get_instance()
+    manager.register_palettes(LIGHT_THEME_PALETTE, DARK_THEME_PALETTE)
+    manager.set_theme("light", qapp, await_ripples=False)
+
+    dialog = _help_dialog(qapp)
+    try:
+        page = dialog._hub_page
+        cards = [w for w in page.findChildren(object) if hasattr(w, "regions") and w.regions]
+        assert cards, "the hub page built no cards"
+        card = cards[0]
+        image = card.grab().toImage()
+        column = [
+            y
+            for y in range(image.height())
+            for x in range(max(1, image.width() // 10))
+            if image.pixelColor(x, y).lightness() < 120
+        ]
+        assert column, "the card painted no icon at all"
+        rows = sorted(set(column))
+        tallest, run = 1, 1
+        for previous, current in zip(rows, rows[1:]):
+            run = run + 1 if current - previous <= 2 else 1
+            tallest = max(tallest, run)
+        assert tallest >= 30, f"the card icon paints {tallest} px of ink — it is shrinking"
+    finally:
+        dialog.close()
+
+
 def test_help_breadcrumb_separators_are_plain_text(qapp: QApplication):
     """Breadcrumb ``/`` separators: 12 px plain ``Text``, fixed policy kept."""
     dialog = _help_dialog(qapp)
