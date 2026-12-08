@@ -225,7 +225,17 @@ def test_layout_is_the_timeline_block_layout(qapp):
         assert layout.first_block == first_block
         assert layout.block_count == count
 
-        span = timeline_viewport._strip_visible_span(harness.widget)
+        # The layout is the BAND's interval, not the toolkit's scroll range:
+        # the sticky gutter means the visible strip starts at scroll + gutter
+        # (``content_geometry.band_rect``), and the app's span must say so.
+        geo = timeline_viewport.content_geometry(harness.widget)
+        span = (
+            float(geo.gutter),
+            float(geo.band_rect.x()),
+            float(geo.band_rect.x() + geo.band_rect.width()),
+        )
+        layout_span = strip_recording.strip_visible_span(harness.widget)
+        assert layout_span == span
         blocks = timeline_viewport.strip_block_layout(
             harness.widget,
             content_start_x=span[0],
@@ -238,13 +248,16 @@ def test_layout_is_the_timeline_block_layout(qapp):
         assert [
             layout.block_time(first_block + index) for index in range(count)
         ] == [block[2] / _FPS for block in blocks[:count]]
-        first, last = timeline_viewport.visible_strip_block_range(
-            harness.widget, overscan_blocks=0
-        )
-        assert (first_block, first_block + count) == (
-            first,
-            min(last, first + MAX_BLOCKS),
-        )
+        # The sub-cell phase travels to the pass so the band can crop the
+        # partial first cell instead of rescaling the grid.
+        assert float(layout.origin_px) == float(blocks[0][0]) - span[1]
+        # The layout starts at the BAND's left edge (the sticky gutter), so the
+        # first block is the cell that CONTAINS that edge — not the toolkit's
+        # scroll-based first block, which can be a cell entirely under the
+        # gutter (measured here: toolkit 41, band 42, the band's origin -110 px).
+        cell_w = timeline_viewport.get_base_tile_width(harness.widget)
+        assert first_block == int((span[1] - span[0]) // cell_w)
+        assert count == len(blocks) <= MAX_BLOCKS
     finally:
         harness.close()
 
@@ -561,7 +574,17 @@ def test_block_time_is_the_block_representative_frame(qapp):
     harness = _Harness(qapp, zoom=None)
     try:
         layout, first_block, count = _layout(harness)
-        span = timeline_viewport._strip_visible_span(harness.widget)
+        # The layout is the BAND's interval, not the toolkit's scroll range:
+        # the sticky gutter means the visible strip starts at scroll + gutter
+        # (``content_geometry.band_rect``), and the app's span must say so.
+        geo = timeline_viewport.content_geometry(harness.widget)
+        span = (
+            float(geo.gutter),
+            float(geo.band_rect.x()),
+            float(geo.band_rect.x() + geo.band_rect.width()),
+        )
+        layout_span = strip_recording.strip_visible_span(harness.widget)
+        assert layout_span == span
         blocks = timeline_viewport.strip_block_layout(
             harness.widget,
             content_start_x=span[0],

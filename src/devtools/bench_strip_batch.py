@@ -1545,14 +1545,13 @@ def _clear_color():
 def run_band_window(window, target_size=None):
     """Render the window the way the BAND does; slice its own framebuffer.
 
-    The band's target is its own device-pixel size, which the host never
-    equates with the window grid: ``StripPassResources`` scales the grid onto
-    whatever ``band.renderTarget().pixelSize()`` reports. So this drives the
-    production renderer into a target of the given size and slices the cells
-    out of one grab. The rects the PASS recorded (``framebuffer_rects``,
-    bottom-up / Y-flipped) are reported alongside; slicing uses the window's
-    logical rects scaled to the grab, because a grab is top-down — phase 0's
-    row-order lesson. An off-grid target is a resample, never a silent pass.
+    The cells are drawn at 1:1 tile size and CROPPED at the band's edges
+    (``placed_tile_rects``): the band's target no longer rescales the grid, so a
+    target of the given size shows the cells it can hold and clips the rest.
+    The rects the PASS recorded (``framebuffer_rects``, bottom-up / Y-flipped)
+    are reported alongside; slicing uses the top-down placement rule, because a
+    grab is top-down — phase 0's row-order lesson. A cell that is only partly
+    inside the target is skipped by the comparison, never silently resampled.
     """
     from engine.gpu.offscreen_canvas import (
         render_widget_frame,
@@ -1560,7 +1559,7 @@ def run_band_window(window, target_size=None):
     )
     from tabs.image_compare.services.video_snapshot_rendering.strip_pass import (
         framebuffer_rects,
-        scaled_tile_rects,
+        placed_tile_rects,
     )
 
     _qt_app()
@@ -1593,11 +1592,12 @@ def run_band_window(window, target_size=None):
     pass_rects = framebuffer_rects(
         window, widget.renderTarget(), rhi=widget.rhi(), never_shown=True
     )
-    # Slicing uses the PASS's own rect rule (``scaled_tile_rects``: the same
-    # edge snapping, minus the Y rule) against the grab's size: a grab is
-    # top-down, so the Y-flipped pass rects must not be reused for slicing
-    # (phase 0's row-order lesson) — but the X/width rule is one rule.
-    rects = scaled_tile_rects(window, image.size[0], image.size[1])
+    # Slicing uses the PASS's own rect rule (``placed_tile_rects``: the same
+    # 1:1 cell size and scroll origin, minus the Y rule) against the grab's
+    # size: a grab is top-down, so the Y-flipped pass rects must not be reused
+    # for slicing (phase 0's row-order lesson) — but the X/width rule is one
+    # rule.
+    rects = placed_tile_rects(window)
     scale = (image.size[0] / float(grid[0]), image.size[1] / float(grid[1]))
     upload_stats = {"capacity": 0, "skipped": 0, "layers": 0}
     try:
@@ -2347,8 +2347,19 @@ def compare_band_cells(band_result, reference, tile_size):
         if index >= len(reference):
             findings.append(f"cell {index}: no reference tile")
             continue
+        # 1:1 placement: a cell may start before the target or end past it.
+        # Compare the visible part only; a fully outside cell is skipped.
+        left = max(0, int(rect[0]))
+        top = max(0, int(rect[1]))
+        right = min(int(size[0]), int(rect[0]) + int(rect[2]))
+        bottom = min(int(size[1]), int(rect[1]) + int(rect[3]))
+        if right <= left or bottom <= top:
+            findings.append(f"cell {index}: outside the band target")
+            continue
+        clipped = (left, top, right - left, bottom - top)
         cell = Image.frombytes(
-            "RGBA", (int(rect[2]), int(rect[3])), slice_tile_bytes(raw, size, rect)
+            "RGBA", (int(clipped[2]), int(clipped[3])),
+            slice_tile_bytes(raw, size, clipped),
         )
         ref_raw = reference[index][2]
         ref = Image.frombytes(

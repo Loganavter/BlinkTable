@@ -80,32 +80,37 @@ def pad_uniform_block(block: bytes, stride: int = UNIFORM_STRIDE) -> bytes:
     return bytes(block) + b"\x00" * (stride - len(block))
 
 
-def scaled_tile_rects(window: StripWindow, width: int, height: int):
-    """Per-tile ``(x, y, w, h)`` in DEVICE px, top-down, edge snapped.
+def placed_tile_rects(window: StripWindow):
+    """Per-tile ``(x, y, w, h)`` in DEVICE px, top-down, at 1:1 tile size.
 
     ``framebuffer_rects`` is this plus the framebuffer's Y rule; a readback grab
     is top-down, so a harness slicing a grab uses this one (one geometry rule,
     never a second rounding).
 
-    Snap the EDGES, never the width: rounding ``x * scale`` and ``w * scale``
-    independently makes neighbours overlap at a fractional scale (the live
-    band: a 1280x90 grid into 1020x72 gives cell 1 [0,128), cell 2 starting at
-    128 with width 128, cell 3 at 255 — inside cell 2), so a cell's right edge
-    column was painted by the NEXT tile's content. Edge snapping makes adjacent
-    cells share an edge exactly: no overlap, no gap, and the last cell ends on
-    the target.
+    A cell is drawn at the size it was planned at (``tile_w`` device px = the
+    timeline's cell x DPR) and placed at ``window.origin_x`` — the sub-cell
+    phase of the scroll, i.e. how far the first column's left edge sits from
+    the band's left edge (<= 0). The band CROPS at its own edges; it never
+    rescales the grid.
+
+    Why not stretch (the shipped behaviour until 2026-12-08): the window covers
+    "every block the visible span intersects", so its column count changes with
+    the scroll's alignment (8 -> 9 when the span crosses a cell boundary), and
+    mapping ``target_w`` onto the band's width made the CELL width depend on
+    that count. Measured live on the video editor's timeline: 128 px cells
+    became 113, 102 and 92 px as the count grew during one zoom gesture — the
+    strip visibly narrowed and recovered from frame to frame. An NLE filmstrip
+    keeps its cells fixed and clips the partial ones at the viewport edge.
+
+    Rounded EDGES, never widths, so neighbours share an edge exactly (the
+    fractional-DPR overlap this file's history documents).
     """
-    fb_w = max(1, int(width))
-    fb_h = max(1, int(height))
-    scale_x = fb_w / float(max(1, int(window.target_w)))
-    scale_y = fb_h / float(max(1, int(window.target_h)))
+    origin_x = float(getattr(window, "origin_x", 0.0) or 0.0)
     rects = []
     for (x, y, w, h) in window.rects():
-        left = int(round(x * scale_x))
-        top = int(round(y * scale_y))
-        right = int(round((x + w) * scale_x))
-        bottom = int(round((y + h) * scale_y))
-        rects.append((left, top, max(1, right - left), max(1, bottom - top)))
+        left = int(round(float(x) + origin_x))
+        right = int(round(float(x + w) + origin_x))
+        rects.append((left, int(y), max(1, right - left), max(1, int(h))))
     return rects
 
 
@@ -114,25 +119,23 @@ def framebuffer_rects(
 ):
     """Per-tile ``(x, y, w, h)`` in FRAMEBUFFER pixels, Y-flipped when needed.
 
-    The rects are the window's logical tile rects scaled by the render target's
-    own pixel size (never by a widget's logical size — a viewport sized in
-    logical px paints into 1/DPR of the framebuffer per axis). A widget that is
-    never shown (``WA_DontShowOnScreen``, the bench/export canvases) skips Qt's
+    The rects are the window's tile rects in the target's own pixel size
+    (never a widget's logical size — a viewport sized in logical px paints into
+    1/DPR of the framebuffer per axis) at the window's 1:1 tile size, offset by
+    its scroll phase (``placed_tile_rects``). A widget that is never shown
+    (``WA_DontShowOnScreen``, the bench/export canvases) skips Qt's
     compositing step, so its framebuffer is bottom-up and a top-down rect must
-    be mirrored before it reaches QRhi: the engine's ``COMPOSITED_SCISSOR`` rule,
-    applied to viewport AND scissor (they live in one framebuffer space). The
-    wrong answer does not blank the target — it silently draws each row into
-    the mirrored row, which phase 0 mistook for a layer failure.
+    be mirrored before it reaches QRhi: the engine's ``COMPOSITED_SCISSOR``
+    rule, applied to viewport AND scissor (they live in one framebuffer space).
+    The wrong answer does not blank the target — it silently draws each row
+    into the mirrored row, which phase 0 mistook for a layer failure.
     """
     from engine.gpu.rt_y_orientation import composited_scissor_needs_y_flip
 
     pixel_size = target.pixelSize()
     fb_w = max(1, int(pixel_size.width()))
     fb_h = max(1, int(pixel_size.height()))
-    rects = scaled_tile_rects(window, fb_w, fb_h)
-    if composited_scissor_needs_y_flip(rhi, never_shown=never_shown):
-        rects = [(x, fb_h - (y + h), w, h) for (x, y, w, h) in rects]
-    return rects
+    rects = placed_tile_rects(window)
     if composited_scissor_needs_y_flip(rhi, never_shown=never_shown):
         rects = [(x, fb_h - (y + h), w, h) for (x, y, w, h) in rects]
     return rects
@@ -586,6 +589,19 @@ class StripPassResources:
                 continue
             if left_fb >= fb_width or top_fb >= fb_height:
                 continue
+            if left_fb + width_fb <= 0 or top_fb + height_fb <= 0:
+                continue
+            # The VIEWPORT is the cell's FULL rect at its own size: a first or
+            # last cell that starts before the band must be CROPPED by the
+            # scissor, never squeezed into the visible part (a shrunken
+            # viewport stretches the tile's pixels). Scissor = the visible
+            # intersection with the target.
+            sc_left = max(0, left_fb)
+            sc_top = max(0, top_fb)
+            sc_right = min(fb_width, left_fb + width_fb)
+            sc_bottom = min(fb_height, top_fb + height_fb)
+            if sc_right <= sc_left or sc_bottom <= sc_top:
+                continue
             command_buffer.setViewport(
                 QRhiViewport(
                     float(left_fb), float(top_fb), float(width_fb), float(height_fb)
@@ -596,7 +612,7 @@ class StripPassResources:
             # last (observed: every tile past the top-left quadrant came back
             # clear with viewport alone).
             command_buffer.setScissor(
-                QRhiScissor(int(left_fb), int(top_fb), int(width_fb), int(height_fb))
+                QRhiScissor(sc_left, sc_top, sc_right - sc_left, sc_bottom - sc_top)
             )
             command_buffer.setVertexInput(
                 0,
@@ -618,6 +634,19 @@ class StripPassResources:
             slot = self._divider_slots.get(index)
             if slot is None:
                 continue
+            if (
+                left_fb >= fb_width
+                or top_fb >= fb_height
+                or left_fb + width_fb <= 0
+                or top_fb + height_fb <= 0
+            ):
+                continue
+            sc_left = max(0, left_fb)
+            sc_top = max(0, top_fb)
+            sc_right = min(fb_width, left_fb + width_fb)
+            sc_bottom = min(fb_height, top_fb + height_fb)
+            if sc_right <= sc_left or sc_bottom <= sc_top:
+                continue
             command_buffer.setGraphicsPipeline(self._divider.pipeline)
             command_buffer.setViewport(
                 QRhiViewport(
@@ -625,7 +654,7 @@ class StripPassResources:
                 )
             )
             command_buffer.setScissor(
-                QRhiScissor(int(left_fb), int(top_fb), int(width_fb), int(height_fb))
+                QRhiScissor(sc_left, sc_top, sc_right - sc_left, sc_bottom - sc_top)
             )
             command_buffer.setVertexInput(0, [(self._divider.vertex_buffer, 0)])
             command_buffer.setShaderResources(self._divider.slot_bindings[slot])
@@ -758,7 +787,7 @@ __all__ = [
     "forget_uploads",
     "framebuffer_rects",
     "pad_uniform_block",
+    "placed_tile_rects",
     "release_window_resources",
     "render_strip_window",
-    "scaled_tile_rects",
 ]
