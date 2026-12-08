@@ -374,7 +374,7 @@ def axis_count_report(profile=None) -> dict:
 def describe_axis_provenance(profile=None) -> str:
     """One honest sentence naming the axes that actually drive the order.
 
-    Owner, 2026-10-26: reconciling the judge's free-form names against the local
+    2026-10-26: reconciling the judge's free-form names against the local
     registry is meaningless in the AI backend mode — there the local half is at
     most SSIM (and only with a reference), so "M of them also have a local
     detector" almost always reads 0 and says nothing. The sentence therefore
@@ -664,7 +664,7 @@ def choose_profile_sync(
     except Exception:
         evidence_axes = ()
     if not evidence_axes:
-        # Owner, 2026-10-26: in the AI backend the axis vocabulary belongs to the
+        # 2026-10-26: in the AI backend the axis vocabulary belongs to the
         # JUDGE; the camera backend must not even boot, let alone decide whether
         # the paid call is worth making. The old gate read "no local detector
         # separated this series" as "nothing to ask" and pinned the

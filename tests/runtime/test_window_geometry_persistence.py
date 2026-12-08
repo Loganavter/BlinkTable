@@ -175,7 +175,7 @@ def test_load_and_apply_clamps_a_restored_qsettings_rect(qtbot, tmp_path, monkey
     assert (rect.x(), rect.y()) == (0, 0)
 
 
-# -- multi-monitor fit (owner, 2026-10-26: a big window was clamped to 1080 wide)
+# -- multi-monitor fit (2026-10-26: a big window was clamped to 1080 wide)
 
 
 def test_available_for_unions_the_screens_the_rect_touches() -> None:
