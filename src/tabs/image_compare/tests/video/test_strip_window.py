@@ -381,45 +381,83 @@ def test_framebuffer_rects_follow_the_target_pixel_size_and_y_rule():
     gl = framebuffer_rects(window, target, rhi=_FakeRhi(y_up=True), never_shown=False)
     assert gl == flipped
 
-    # Device-pixel ratio 2: every rect scales by the target's own pixel size,
-    # never by a logical size.
+    # The target's pixel size does NOT scale the cells any more: the window's
+    # tile size is already in device pixels (the layout multiplies the cell by
+    # the DPR), and the pass places cells 1:1. Scaling here was the defect that
+    # made the cell width follow the window's column count.
     hidpi = framebuffer_rects(
         window,
         _FakeTarget(window.target_w * 2, window.target_h * 2),
         rhi=_FakeRhi(y_up=False),
         never_shown=False,
     )
-    assert hidpi == [(x * 2, y * 2, w * 2, h * 2) for (x, y, w, h) in window.rects()]
-    assert hidpi[-1][0] + hidpi[-1][2] == window.target_w * 2
+    assert hidpi == top_down
 
 
-def test_framebuffer_rects_tile_a_fractional_target_without_overlap():
-    """The live band: an 8x160x90 grid drawn into 1020x72 (0.797 x 0.8).
+def test_framebuffer_rects_keep_fixed_cells_and_crop_at_the_band():
+    """The band never rescales the grid: a cell keeps its planned tile width.
 
-    Rounding each cell's ORIGIN and WIDTH independently makes neighbours
-    overlap at a fractional scale (cell 1 [0,128), cell 2 starting at 128 with
-    width 128, cell 3 starting at 255 — inside cell 2), so a cell's edge column
-    was painted by the next tile's viewport. Edge snapping must make adjacent
-    cells share an edge and the last cell end exactly on the target.
+    Regression for the owner's 2026-12-08 zoom flicker ("every other frame the
+    strip narrows and recovers"). The window covers the blocks its visible span
+    INTERSECTS, so its column count changes with the scroll's sub-cell phase
+    (8 -> 9 when the span crosses a cell boundary). Mapping ``target_w`` onto
+    the band's width made the CELL width follow that count; measured live on
+    the video editor's timeline, 128 px cells became 113, 102 and 92 px during
+    one zoom gesture. A fixed-cell filmstrip crops the partial cells instead.
     """
     from tabs.image_compare.services.video_snapshot_rendering.strip_pass import (
         framebuffer_rects,
     )
 
-    window = _one_row(8)
-    assert (window.target_w, window.target_h) == (8 * _TILE[0], _TILE[1])
-    target = _FakeTarget(1020, 72)
-    rects = framebuffer_rects(
-        window, target, rhi=_FakeRhi(y_up=False), never_shown=False
+    for count in (8, 9):
+        window = _one_row(count)
+        assert (window.target_w, window.target_h) == (count * _TILE[0], _TILE[1])
+        rects = framebuffer_rects(
+            window,
+            _FakeTarget(1020, _TILE[1]),
+            rhi=_FakeRhi(y_up=False),
+            never_shown=False,
+        )
+        # Same width for every cell, whatever the count: no rescale.
+        assert [w for (_x, _y, w, _h) in rects] == [_TILE[0]] * count
+        for left, right in zip(rects, rects[1:]):
+            assert right[0] == left[0] + left[2], f"{left} and {right} do not tile"
+        assert all(h == _TILE[1] for (_x, _y, _w, h) in rects)
+        # The cells past the band are placed, not shrunk: the pass scissors
+        # them away (the viewport stays the cell's full rect).
+        assert rects[-1][0] + rects[-1][2] >= 1020
+
+
+def test_the_window_takes_the_layouts_scroll_phase():
+    """``origin_px`` (the sub-cell phase) reaches the window and the rects.
+
+    The first column usually starts up to one cell before the band's left edge;
+    the band must crop that partial cell, so its x is negative and its width is
+    still the planned tile width.
+    """
+    from tabs.image_compare.services.video_snapshot_rendering.strip_pass import (
+        placed_tile_rects,
     )
 
-    assert rects[0][0] == 0
-    assert rects[-1][0] + rects[-1][2] == 1020
-    for left, right in zip(rects, rects[1:]):
-        assert right[0] == left[0] + left[2], f"{left} and {right} do not tile"
-    assert all(h == 72 for (_x, _y, _w, h) in rects)
-    # Every cell keeps its share of the target (127 or 128 of 1020 px).
-    assert all(127 <= w <= 129 for (_x, _y, w, _h) in rects)
+    window = build_window(
+        _Recording(blocks=64),
+        0,
+        9,
+        _TILE[0],
+        _TILE[1],
+        request=SimpleNamespace(
+            target_surface=SimpleNamespace(width=_TILE[0], height=_TILE[1])
+        ),
+        layout=StripBlockLayout(
+            tile_size=_TILE, fps=10.0, block_count=9, cols=9, origin_px=-37.0
+        ),
+        plan_builder=_plan_builder,
+    )
+    assert window.origin_x == -37.0
+    rects = placed_tile_rects(window)
+    assert rects[0][0] == -37
+    assert rects[0][2] == _TILE[0]
+    assert [w for (_x, _y, w, _h) in rects] == [_TILE[0]] * 9
 
 
 # ---------------------------------------------------------------------------
