@@ -360,15 +360,19 @@ class QuickLookNavSection(ToolbarRowsSection):
         """
         return True
 
-    @staticmethod
-    def _focusable(row) -> list:  # noqa: ANN001 (toolkit row protocol)
+    def _focusable(self, row) -> list:  # noqa: ANN001 (toolkit row protocol)
         """Focus targets in a row, with a single-control row counting itself.
 
         The toolkit scan only looks at a row's *children*; the header row is the
         ✕ itself, so without this an empty scan would make the ✕ unreachable.
         Mirrors ``CleanReviewNavSection._focusable``.
         """
-        items = ToolbarRowsSection._focusable(row)
+        # ``super()`` adapts to the toolkit's shape: the installed
+        # ``ToolbarRowsSection._focusable`` is an (self, row) method, and
+        # calling it unbound from a staticmethod raised TypeError вЂ” every
+        # row's focus targets came back empty and arrow/Enter navigation had
+        # nothing to land on (measured: 18 nav tests red on this toolkit).
+        items = super()._focusable(row)
         if items:
             return items
         try:
