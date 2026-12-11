@@ -232,7 +232,10 @@ def resolve_requirements(path: Path, tmp_dir: Path | None = None) -> Path:
             (Path(toolkit_env) if toolkit_env else None),
         ):
             if candidate is not None and candidate.is_dir():
-                out.append(f"{match.group('flag')} {candidate.resolve()}")
+                # pip parses a requirements file like a shell line: a Windows
+                # path with backslashes loses them (`C:\Users\...` becomes
+                # `C:Users...`). Forward slashes are the portable spelling.
+                out.append(f"{match.group('flag')} {candidate.resolve().as_posix()}")
                 changed = True
                 break
         else:
