@@ -175,6 +175,11 @@ target_bug
 Return
 Space
 
+# --- Win32 DPAPI API names cited in prose (src/core/secret_store.py) ---------
+# OS exports reached through ctypes (`crypt32.CryptProtectData`, kernel32's
+# `LocalFree`); external API names, not repo symbols.
+LocalFree
+
 # --- widget objectName / Find Action ids -------------------------------------
 # `setObjectName("quicklook_close")` (quick_look/overlay_build/build.py) — a
 # runtime string id, not a Python name.
