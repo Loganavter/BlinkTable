@@ -23,10 +23,14 @@ The contract asserted here, red before ``content_digest`` existed:
 * an unreadable file answers ``""`` and logs it as such — never a fabricated
   digest that another unreadable file could share.
 
-The index trusts ``(size, mtime_ns, ctime_ns)``. ``ctime`` is what makes the
-first contract hold when the mtime is restored — the "same size, same mtime,
-same ctime, different bytes" residue is documented in the module docstring as
-the boundary no stat-based index can cross without reading every file.
+The index trusts ``(size, mtime_ns, change_token)``. On POSIX the token is
+``ctime_ns``, and that is what makes the first contract hold when the mtime is
+restored — the "same size, same mtime, same ctime, different bytes" residue is
+documented in the module docstring as the boundary no stat-based index can cross
+without reading every file. Windows has no change time, so the token there is a
+hash of the file's two edges (``test_the_windows_branch_*`` below); its own
+residual hole — a rewrite confined to the middle — is pinned as such rather than
+discovered in production.
 """
 
 from __future__ import annotations
@@ -296,4 +300,145 @@ def test_a_content_change_reaches_every_gallery_cache_key(
     assert all(stale[name] != fresh[name] for name in stale), (
         f"a store kept its key across a content change: {stale} vs {fresh}"
     )
+
+
+# ---------------------------------------------------------------------------
+# the change token is platform-aware (Windows has no inode change time)
+# ---------------------------------------------------------------------------
+
+
+def _force_platform(monkeypatch, name: str) -> None:
+    """Take the branch a host of *name* would take, without faking ``os.name``."""
+    monkeypatch.setattr(content_digest, "_platform", lambda: name)
+
+
+def test_the_posix_key_is_byte_identical_to_the_pre_windows_one(
+    tmp_path, monkeypatch
+) -> None:
+    """The POSIX branch must not pay for the Windows fix: same 4 fields."""
+    _force_platform(monkeypatch, "linux")
+    path = _write(tmp_path / "frame.png", _PAYLOAD)
+    digest = content_digest.file_digest(path)
+
+    stat = os.stat(path)
+    resolved = os.path.realpath(path)
+    with content_digest._LOCK:
+        entry = content_digest._INDEX[resolved]
+    assert entry == (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, digest)
+
+
+def test_the_posix_branch_never_reads_the_file_edges(tmp_path, monkeypatch) -> None:
+    """The edge marker is Windows-only: on POSIX it is never computed."""
+    _force_platform(monkeypatch, "linux")
+    calls: list[tuple] = []
+    monkeypatch.setattr(content_digest, "_edge_marker", lambda *args: calls.append(args))
+    path = _write(tmp_path / "frame.png", _PAYLOAD)
+    content_digest.file_digest(path)
+    assert calls == []
+
+
+def test_the_windows_branch_notices_a_same_size_rewrite_with_a_restored_mtime(
+    tmp_path, monkeypatch
+) -> None:
+    """NTFS has no change time: the edge marker is what notices the rewrite.
+
+    No ``requires_change_time`` guard — this is the case that guard used to
+    skip, and the marker does not depend on the filesystem's ctime. (On a POSIX
+    host the old ctime field would also move here, so the discriminating rows
+    are the token identity below and the unchanged-file reads above.)
+    """
+    _force_platform(monkeypatch, "windows")
+    path = _write(tmp_path / "frame.png", _PAYLOAD)
+    first = content_digest.file_digest(path)
+    key_before = cache_key_for(path, _MTIME_NS)
+    stat_before = os.stat(path)
+
+    _write(path, _OTHER_PAYLOAD)  # same length, mtime restored to the same value
+    second = content_digest.file_digest(path)
+    key_after = cache_key_for(path, _MTIME_NS)
+    stat_after = os.stat(path)
+
+    assert stat_after.st_size == stat_before.st_size
+    assert stat_after.st_mtime_ns == stat_before.st_mtime_ns
+    assert first != second, "the edge marker missed a rewrite at the trailer"
+    assert key_before != key_after
+
+
+def test_the_windows_branch_answers_an_unchanged_file_from_the_index(
+    tmp_path, monkeypatch
+) -> None:
+    """Warm lookups read the two edges, never the body."""
+    _force_platform(monkeypatch, "windows")
+    body = b"\x89PNG\r\n\x1a\n" + b"a" * (16 * 1024 - 8)
+    path = _write(tmp_path / "frame.png", body)
+    first = content_digest.file_digest(path)
+
+    class _RecordingHandle:
+        """Records ``read(n)`` sizes so "the body was not read" is a fact."""
+
+        def __init__(self, handle):
+            self._handle = handle
+            self.read_sizes: list[int] = []
+
+        def read(self, size=-1):
+            data = self._handle.read(size)
+            self.read_sizes.append(len(data))
+            return data
+
+        def __getattr__(self, name):
+            return getattr(self._handle, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc) -> None:
+            self._handle.close()
+
+    handles: list[_RecordingHandle] = []
+    real_open = content_digest._open
+
+    def recording_open(*args, **kwargs):
+        handle = _RecordingHandle(real_open(*args, **kwargs))
+        handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(content_digest, "_open", recording_open)
+    assert content_digest.file_digest(path) == first
+
+    assert len(handles) == 1, "the body must not be opened again"
+    assert handles[0].read_sizes == [content_digest._EDGE_BYTES, content_digest._EDGE_BYTES]
+    stats = content_digest.index_stats()
+    assert stats["misses"] == 1 and stats["hits"] == 1
+
+
+def test_the_windows_token_is_the_edge_marker_not_a_stat_field(
+    tmp_path, monkeypatch
+) -> None:
+    """The key's third field on Windows is content, not any ``stat`` value."""
+    _force_platform(monkeypatch, "windows")
+    path = _write(tmp_path / "frame.png", _PAYLOAD)
+    content_digest.file_digest(path)
+
+    resolved = os.path.realpath(path)
+    with content_digest._LOCK:
+        token = content_digest._INDEX[resolved][2]
+    assert token == content_digest._edge_marker(resolved, len(_PAYLOAD))
+    assert token != os.stat(path).st_ctime_ns
+
+
+def test_the_windows_marker_cannot_see_a_middle_only_rewrite(tmp_path, monkeypatch) -> None:
+    """The declared residual hole, pinned: same size, mtime restored, edges intact.
+
+    Not a regression — the module docstring names this boundary. Crossing it
+    would mean reading the whole file on every lookup.
+    """
+    _force_platform(monkeypatch, "windows")
+    body = bytearray(b"\x89PNG\r\n\x1a\n" + b"a" * (16 * 1024))
+    path = _write(tmp_path / "frame.png", bytes(body))
+    first = content_digest.file_digest(path)
+
+    body[8 * 1024] ^= 0xFF  # neither the first nor the last 4 KiB changes
+    _write(path, bytes(body))
+
+    assert content_digest.file_digest(path) == first
 

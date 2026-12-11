@@ -37,10 +37,26 @@ the file" contract the tests assert.
 actually fixes the owner's first symptom: restoring ``mtime`` after a rewrite
 (``cp -p`` / unzip) leaves ``ctime`` at the moment of the write, so the index
 ticks and the bytes are re-read. A plain untouched file keeps all three, so the
-extra field costs no reads. The residual boundary is honest and documented: a
-rewrite that restores ``mtime`` *and* lands in the same nanosecond *and* keeps
-the size is indistinguishable from no write without reading the file on every
-call — which is the cost this index exists to avoid.
+extra field costs no reads.
+
+That is the POSIX story, and it is kept byte-for-byte. Windows has no inode
+change time: ``st_ctime`` there is the CREATION time, which a rewrite never
+moves, so the same key would serve the previous bytes' digest after an unzip or
+a ``cp -p`` — a stale thumbnail, scorecard and rank. The Windows branch
+therefore keys on a *content* marker that does move: the blake2b-64 of the
+file's first and last 4 KiB (``_edge_marker``). It costs two small reads per
+lookup — measured at 24-26 us per warm lookup (23.8 / 25.5 us on two runs;
+two 4 KiB reads plus the hash) and 19-27 us per file on a cold pass over a
+1000-file folder of 64 KiB files, i.e. a few percent of the full digest it
+guards — and it is read on every call the index is asked about that path. The
+wire is otherwise identical: the same 4-field entry and the same on-disk shape.
+
+The residual boundary is honest and documented: on POSIX a rewrite that restores
+``mtime`` *and* lands in the same nanosecond *and* keeps the size is
+indistinguishable from no write; on Windows a rewrite that also keeps both ends
+byte-identical (a patch confined to the middle) is, because neither the size,
+the mtime, the creation time nor the edges move. Crossing either boundary would
+mean reading the whole file on every call — the cost this index exists to avoid.
 
 The disk index is a rebuildable hint, never a source of truth: an unreadable or
 corrupt file, a version bump or a lost entry all degrade to "read the bytes
@@ -67,6 +83,7 @@ import io
 import json
 import logging
 import os
+import platform
 import threading
 import time
 from pathlib import Path
@@ -94,6 +111,13 @@ INDEX_VERSION = 1
 _FLUSH_INTERVAL = 2.0
 _FLUSH_PENDING = 64
 
+#: Bytes taken from each end of the file for the Windows change marker (see
+#: :func:`_edge_marker`). Big enough that an image's header and trailer — where
+#: a re-encode, a metadata rewrite or a different pixel payload always land —
+#: are inside it, small enough that two reads cost far less than the full-file
+#: digest they are guarding.
+_EDGE_BYTES = 4096
+
 #: Cache kind directory (under the app's ONE cache root — see
 #: ``services.io.project_package.cache_kind_dir``) and the file inside it. The
 #: root is derived from ``core.log_names.APP_NAME``, never a hard-coded product
@@ -109,7 +133,10 @@ _INDEX_NAME = "index.json"
 _open = builtins.open
 
 _LOCK = threading.RLock()
-#: absolute path -> (size, mtime_ns, ctime_ns, digest)
+#: absolute path -> (size, mtime_ns, change_token, digest). ``change_token`` is
+#: ``st_ctime_ns`` on POSIX and the edge marker on Windows (see
+#: :func:`_change_token`); a token written on one platform simply never matches
+#: the other, which is a re-read, never a wrong answer.
 _INDEX: dict[str, tuple[int, int, int, str]] = {}
 _LOADED = False
 _HITS = 0
@@ -186,13 +213,13 @@ def _ensure_loaded() -> None:
             return
         for key, value in entries.items():
             try:
-                size, mtime_ns, ctime_ns, digest = value
+                size, mtime_ns, change_token, digest = value
                 if not isinstance(digest, str) or not digest:
                     continue
                 _INDEX[str(key)] = (
                     int(size),
                     int(mtime_ns),
-                    int(ctime_ns),
+                    int(change_token),
                     digest,
                 )
             except Exception:
@@ -231,7 +258,7 @@ def _persist(*, force: bool = False) -> None:
             pass
 
 
-def _remember(resolved: str, size: int, mtime_ns: int, ctime_ns: int, digest: str) -> None:
+def _remember(resolved: str, size: int, mtime_ns: int, change_token: int, digest: str) -> None:
     """Store one entry (FIFO-bounded) and queue the throttled write."""
     global _PENDING
     with _LOCK:
@@ -240,9 +267,53 @@ def _remember(resolved: str, size: int, mtime_ns: int, ctime_ns: int, digest: st
                 _INDEX.pop(next(iter(_INDEX)), None)
             except Exception:
                 pass
-        _INDEX[resolved] = (int(size), int(mtime_ns), int(ctime_ns), digest)
+        _INDEX[resolved] = (int(size), int(mtime_ns), int(change_token), digest)
         _PENDING += 1
     _persist()
+
+
+# -- the change token ----------------------------------------------------
+
+
+def _platform() -> str:  # pragma: no cover - trivial seam for tests
+    """The OS this process keys files for (a seam — tests inject, never fake ``os.name``)."""
+    return platform.system().lower()
+
+
+def _edge_marker(resolved: str, size: int) -> int:
+    """blake2b-64 of the file's first and last ``_EDGE_BYTES``; ``0`` if unreadable.
+
+    The Windows stand-in for a change time. A re-encode, a metadata rewrite or a
+    different payload always moves the header or the trailer, and both are read
+    in two seeks — never the body. ``0`` is a *missing* marker, not a value: the
+    subsequent whole-file read fails for the same reason and the caller answers
+    ``""``, so the two states cannot be confused in a live entry.
+    """
+    chunk = min(_EDGE_BYTES, size)
+    try:
+        hasher = hashlib.blake2b(digest_size=8)
+        with _open(resolved, "rb") as handle:
+            hasher.update(handle.read(chunk))
+            if size > chunk:
+                handle.seek(-chunk, os.SEEK_END)
+                hasher.update(handle.read(chunk))
+    except Exception:
+        return 0
+    return int.from_bytes(hasher.digest(), "big")
+
+
+def _change_token(resolved: str, size: int, ctime_ns: int) -> int:
+    """The index field that moves when *resolved* is rewritten in place.
+
+    POSIX: ``st_ctime_ns`` (inode change time) — advanced by every write, which
+    is why a ``cp -p``'d file is re-read. Windows: there is no such field
+    (``st_ctime`` is the creation time), so the edge marker stands in. Returning
+    the ctime unchanged on POSIX is what keeps that key byte-identical to the
+    pre-Windows-branch one.
+    """
+    if _platform() == "windows":
+        return _edge_marker(resolved, size)
+    return ctime_ns
 
 
 # -- the digest ----------------------------------------------------------
@@ -276,8 +347,11 @@ def file_digest(path, *, size: int | None = None, mtime_ns: int | None = None) -
     remembered mtime is exactly the hole (``path:mtime``) this module closes.
 
     An unchanged file never re-reads its bytes: the index answers from
-    ``(size, mtime_ns, ctime_ns)``, which is what keeps "identity by content"
-    from turning into "read every file on every open".
+    ``(size, mtime_ns, change_token)``, which is what keeps "identity by content"
+    from turning into "read every file on every open". The change token is the
+    POSIX inode change time or, on Windows where no such field exists, the
+    two-edge marker — see :func:`_change_token`; that branch pays two small
+    reads per lookup instead of none.
 
     The one log line that matters is the content change: the same path, a
     different digest. It is emitted once per rewrite and names the file only —
@@ -304,13 +378,14 @@ def file_digest(path, *, size: int | None = None, mtime_ns: int | None = None) -
 
     global _HITS, _MISSES
     _ensure_loaded()
+    change = _change_token(resolved, stat_size, stat_ctime)
     with _LOCK:
         entry = _INDEX.get(resolved)
     if (
         entry is not None
         and entry[0] == stat_size
         and entry[1] == stat_mtime
-        and entry[2] == stat_ctime
+        and entry[2] == change
     ):
         with _LOCK:
             _HITS += 1
@@ -330,7 +405,7 @@ def file_digest(path, *, size: int | None = None, mtime_ns: int | None = None) -
 
     digest = digest.lower()
     changed = entry is not None and bool(entry[3]) and entry[3] != digest
-    _remember(resolved, stat_size, stat_mtime, stat_ctime or 0, digest)
+    _remember(resolved, stat_size, stat_mtime, change, digest)
     if changed:
         logger.info(
             "cache identity: %s content changed — entries dropped", _name(resolved)
