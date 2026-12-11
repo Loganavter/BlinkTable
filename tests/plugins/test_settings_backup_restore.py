@@ -16,42 +16,44 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from pathlib import Path
-from PySide6.QtCore import QSettings, QStandardPaths
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
 from plugins.settings.manager import SettingsManager
 
 
-def _redirect_qsettings(tmp_path):
-    """Point org/app QSettings at an isolated ini file.
+def _ini_path(tmp_path) -> str:
+    return str(tmp_path / "settings.ini")
 
-    ``QSettings(org, app)`` resolves with the Native format on Linux (the
-    2-arg constructor ignores ``setDefaultFormat``), so BOTH format paths
-    must be redirected or these tests would read/write the real user
-    config at ~/.config/improve-imgsli.
+
+def _ini_store(tmp_path) -> QSettings:
+    return QSettings(_ini_path(tmp_path), QSettings.Format.IniFormat)
+
+
+@pytest.fixture
+def ini_store(tmp_path, monkeypatch):
+    """Pin the settings store to a real INI file on every platform.
+
+    ``QSettings(org, app)`` always uses the NATIVE format; ``setDefaultFormat``
+    only affects the no-argument constructor. On Linux the native format is
+    already an INI file, but on Windows it is the registry and ``fileName()``
+    is a key вЂ” the file-backed backup/self-heal branch these tests cover is
+    then unreachable. Constructing the store with an explicit path +
+    ``IniFormat`` exercises the same branch over a real file. The registry
+    shape has its own simulated tests further down (``registry_store``).
     """
-    previous_format = QSettings.defaultFormat()
-    previous_path = QStandardPaths.writableLocation(
-        QStandardPaths.StandardLocation.ConfigLocation
-    )
-    QSettings.setPath(
-        QSettings.Format.NativeFormat, QSettings.Scope.UserScope, str(tmp_path)
-    )
-    QSettings.setPath(
-        QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path)
-    )
-    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
-    return previous_format, previous_path
+    import plugins.settings.manager as manager_module
 
+    path = _ini_path(tmp_path)
+    real = QSettings
 
-def _restore_qsettings(previous_format, previous_path) -> None:
-    QSettings.setDefaultFormat(previous_format)
-    QSettings.setPath(
-        QSettings.Format.NativeFormat, QSettings.Scope.UserScope, previous_path
-    )
-    QSettings.setPath(
-        QSettings.Format.IniFormat, QSettings.Scope.UserScope, previous_path
-    )
+    def _factory(*args, **kwargs):
+        if len(args) >= 2 and not isinstance(args[1], QSettings.Format):
+            return real(path, QSettings.Format.IniFormat)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(manager_module, "QSettings", _factory)
+    yield path
 
 
 @pytest.fixture
@@ -60,18 +62,11 @@ def qapp():
     yield app
 
 
-@pytest.fixture
-def qsettings_redirect(tmp_path):
-    previous_format, previous_path = _redirect_qsettings(tmp_path)
-    yield
-    _restore_qsettings(previous_format, previous_path)
-
-
 def _settings_path(tmp_path) -> str:
-    path = QSettings("improve-imgsli", "improve-imgsli").fileName()
-    # Safety net: this test writes/removes files at the resolved path. If
-    # the redirect ever breaks again, fail loudly instead of touching the
-    # real user config at ~/.config/improve-imgsli.
+    path = _ini_path(tmp_path)
+    # Safety net: this test writes/removes files at the resolved path. If the
+    # redirect ever breaks again, fail loudly instead of touching the real
+    # user config.
     assert str(tmp_path) in path, (
         f"test would touch the real settings file: {path}"
     )
@@ -79,7 +74,7 @@ def _settings_path(tmp_path) -> str:
     return path
 
 
-def test_restores_truncated_file_from_backup(qapp, qsettings_redirect, tmp_path):
+def test_restores_truncated_file_from_backup(qapp, ini_store, tmp_path):
     """A file present but missing the critical keys is healed from backup."""
     path = _settings_path(tmp_path)
     with open(path, "w") as f:
@@ -90,7 +85,7 @@ def test_restores_truncated_file_from_backup(qapp, qsettings_redirect, tmp_path)
 
     SettingsManager("improve-imgsli", "improve-imgsli")
 
-    healed = QSettings("improve-imgsli", "improve-imgsli")
+    healed = _ini_store(tmp_path)
     assert healed.value("theme") == "dark"
     assert healed.value("language") == "ru"
     assert healed.value("other_setting") is None, (
@@ -98,7 +93,7 @@ def test_restores_truncated_file_from_backup(qapp, qsettings_redirect, tmp_path)
     )
 
 
-def test_no_restore_when_file_has_critical_keys(qapp, qsettings_redirect, tmp_path):
+def test_no_restore_when_file_has_critical_keys(qapp, ini_store, tmp_path):
     """A healthy file (theme present) is left untouched, backup ignored."""
     path = _settings_path(tmp_path)
     with open(path, "w") as f:
@@ -113,7 +108,7 @@ def test_no_restore_when_file_has_critical_keys(qapp, qsettings_redirect, tmp_pa
     assert manager.settings.value("language") == "en"
 
 
-def test_missing_file_is_not_a_restore_trigger(qapp, qsettings_redirect, tmp_path):
+def test_missing_file_is_not_a_restore_trigger(qapp, ini_store, tmp_path):
     """A genuinely fresh profile (no file, no backup) must not restore
     anything — the health check is a no-op, not a crash."""
     path = _settings_path(tmp_path)
@@ -386,7 +381,7 @@ def test_unavailable_backup_warns_exactly_once(
     assert len(warnings) == 1, [r.getMessage() for r in caplog.records]
 
 
-def test_ini_store_keeps_backup_beside_the_file(qapp, qsettings_redirect, tmp_path):
+def test_ini_store_keeps_backup_beside_the_file(qapp, ini_store, tmp_path):
     """The file-backed branch is unchanged: <settings.ini>.backup + restore."""
     path = _settings_path(tmp_path)
     manager = SettingsManager("improve-imgsli", "improve-imgsli")
@@ -401,7 +396,7 @@ def test_ini_store_keeps_backup_beside_the_file(qapp, qsettings_redirect, tmp_pa
         f.write("[general]\nother_setting=1\n")
 
     SettingsManager("improve-imgsli", "improve-imgsli")
-    healed = QSettings("improve-imgsli", "improve-imgsli")
+    healed = _ini_store(tmp_path)
     assert healed.value("theme") == "dark"
     assert healed.value("language") == "ru"
 

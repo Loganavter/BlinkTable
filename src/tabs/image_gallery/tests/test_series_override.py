@@ -60,9 +60,21 @@ def _painted(tmp_path: Path, name: str, kind: str) -> Path:
 
 
 def _noise(tmp_path: Path, name: str) -> Path:
+    """A high-frequency image that is reproducible and distinct per *name*.
+
+    ``Image.effect_noise`` is not seeded by anything the caller controls, so
+    two "noise" fixtures could land within the dHash threshold of each other
+    (observed on a Windows host: a noise pair clustered, breaking the
+    "singletons" premise). A name-seeded byte image keeps the premise true on
+    every platform: dHash over random pixels differs by ~32 of 64 bits.
+    """
+    import random
+
     from PIL import Image
 
-    im = Image.effect_noise((64, 64), 64).convert("RGB")
+    rng = random.Random(f"noise:{name}")
+    payload = rng.randbytes(64 * 64 * 3)
+    im = Image.frombytes("RGB", (64, 64), payload)
     p = tmp_path / name
     im.save(p)
     return p
@@ -266,7 +278,11 @@ def test_on_triage_ready_reapplies_live_overrides(tmp_path, monkeypatch):
 def _internal_mime(paths: list[Path], *, with_data: bool = True, with_urls: bool = True) -> QMimeData:
     mime = QMimeData()
     if with_data:
-        payload = "\n".join("file://" + str(p) for p in paths)
+        # Same encoding the product writes (``build_gallery_drag_mime``): a
+        # concrete ``file://`` URL per path. Prefixing ``file://`` onto
+        # ``str(path)`` only yields a valid URL on POSIX вЂ” on Windows the
+        # drive letter becomes the URL host and the payload no longer parses.
+        payload = "\n".join(QUrl.fromLocalFile(str(p)).toString() for p in paths)
         mime.setData(dnd.GALLERY_PATHS_MIME, payload.encode("utf-8"))
     if with_urls:
         mime.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])

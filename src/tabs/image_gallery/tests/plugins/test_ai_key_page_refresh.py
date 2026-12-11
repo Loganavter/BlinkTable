@@ -184,7 +184,9 @@ def _build_dialog(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_page_entry_fills_a_stale_empty_key(build_page, fake_keyring, monkeypatch):
+def test_page_entry_fills_a_stale_empty_key(
+    build_page, fake_keyring, monkeypatch, requires_script_keyring
+):
     fake_keyring.seed(KEY)
     # Boot state: the keyring was not reachable, so the process resolved to the
     # encrypted-file backend and never asked the keyring again.
@@ -254,7 +256,7 @@ def test_page_entry_keeps_a_session_only_key(build_page, fake_keyring, monkeypat
 
 
 def test_the_user_edit_still_saves_and_the_user_clear_still_clears(
-    build_page, fake_keyring
+    build_page, fake_keyring, requires_script_keyring
 ):
     dialog = build_page()
     fake_keyring.reset_calls()

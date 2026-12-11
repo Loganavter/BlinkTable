@@ -123,7 +123,7 @@ def test_source_and_mode_are_reported():
     ctx = build_ask_context(AskScope(kind=ASK_SELECTION, paths=(a.path,)), controller=ctrl)
 
     assert ctx["mode"] == "camera"
-    assert ctx["source"] == "/g/source.png"
+    assert ctx["source"] == str(Path("/g/source.png"))
 
 
 def test_items_are_anonymized_with_alias_and_name_map():

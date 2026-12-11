@@ -519,7 +519,7 @@ def test_metrics_walk_revisit_preserves_containers(qtbot):
     ov.hide()
 
 
-def test_metrics_row_cache_lru_bound(qtbot):
+def test_metrics_row_cache_lru_bound(qtbot, requires_rendered_overlay):
     """Visit >8 distinct items → cached sets ≤ 8; evicted revisit rebuilds right."""
     mates = [_item(f"lru{i}.png", rank=i + 1, metrics={"ssim": 0.50 + i * 0.01}) for i in range(10)]
     ov = _make_overlay(qtbot)

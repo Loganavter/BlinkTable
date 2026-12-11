@@ -63,7 +63,7 @@ def test_load_defaults_when_unset(monkeypatch):
     settings.remove("image_gallery_ai_test_defaults")
 
 
-def test_save_and_load_round_trip(monkeypatch, isolated_key_store):
+def test_save_and_load_round_trip(monkeypatch, isolated_key_store, requires_script_keyring):
     monkeypatch.setattr(store_module, "_QS_GROUP", "image_gallery_ai_test_roundtrip")
     settings = QSettings(store_module._QS_ORG, store_module._QS_APP)
     settings.remove("image_gallery_ai_test_roundtrip")
@@ -252,7 +252,7 @@ def _reprobe_spy(monkeypatch) -> dict[str, int]:
 
 
 def test_load_sees_a_key_that_appeared_after_a_stale_probe(
-    ai_settings_group, fake_keyring, stale_boot, monkeypatch
+    ai_settings_group, fake_keyring, stale_boot, monkeypatch, requires_script_keyring
 ):
     """A key stored after boot is visible to the NEXT load, no restart.
 
@@ -272,7 +272,8 @@ def test_load_sees_a_key_that_appeared_after_a_stale_probe(
 
 
 def test_the_heal_is_logged_once_and_only_when_it_changes_the_answer(
-    ai_settings_group, fake_keyring, stale_boot, monkeypatch, caplog
+    ai_settings_group, fake_keyring, stale_boot, monkeypatch, caplog,
+    requires_script_keyring,
 ):
     store = AiSettingsStore()
     with caplog.at_level(logging.INFO, logger=store_module.__name__):
@@ -293,7 +294,7 @@ def test_the_heal_is_logged_once_and_only_when_it_changes_the_answer(
 
 
 def test_a_healthy_store_never_re_probes(
-    ai_settings_group, fake_keyring, monkeypatch
+    ai_settings_group, fake_keyring, monkeypatch, requires_script_keyring
 ):
     """A store that has a key pays no probe and no extra keyring exec per load."""
     fake_keyring.seed(_KEY)
@@ -312,7 +313,7 @@ def test_a_healthy_store_never_re_probes(
 
 
 def test_a_keyring_store_with_no_value_needs_no_re_probe(
-    ai_settings_group, fake_keyring, monkeypatch
+    ai_settings_group, fake_keyring, monkeypatch, requires_script_keyring
 ):
     """Keyring backend + no stored key: the entry is re-read, no probe on top.
 
@@ -346,7 +347,8 @@ def test_the_stale_state_re_probe_is_bounded_per_load(
 
 
 def test_the_host_keyring_is_never_touched(
-    ai_settings_group, fake_keyring, stale_boot, monkeypatch, secret_store_isolation
+    ai_settings_group, fake_keyring, stale_boot, monkeypatch, secret_store_isolation,
+    requires_script_keyring,
 ):
     """The guard's own evidence: every exec went to the sandboxed fake tool."""
     box = secret_store_isolation

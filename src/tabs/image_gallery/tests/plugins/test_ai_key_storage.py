@@ -66,6 +66,22 @@ def _ini_text() -> str:
 
 
 
+
+def _settings_row(group: str, key: str):
+    """The value QSettings actually holds вЂ” registry or file, same read.
+
+    On Windows the native QSettings store is the registry, so "is the key in
+    the config file" has to be asked of QSettings itself, not of
+    ``~/.config/**/*.conf``.
+    """
+    settings = QSettings(store_module._QS_ORG, store_module._QS_APP)
+    settings.beginGroup(group)
+    try:
+        return settings.value(key)
+    finally:
+        settings.endGroup()
+
+
 def test_no_locale_carries_the_removed_warning_key():
     for locale in LOCALES:
         data = json.loads(
@@ -85,9 +101,13 @@ def test_saving_the_key_writes_nothing_plaintext_to_the_ini(sandbox):
     store.save_field("model", "some/model")
 
     assert store.load().api_key == KEY
-    ini = _ini_text()
-    assert KEY not in ini, "the provider key must never be written to QSettings"
-    assert "some/model" in ini, "other settings still live in QSettings"
+    assert not _settings_row(sandbox, "api_key"), (
+        "the provider key must never be written to QSettings"
+    )
+    assert _settings_row(sandbox, "model") == "some/model", (
+        "other settings still live in QSettings"
+    )
+    assert KEY not in _ini_text()
 
 
 def test_a_plaintext_key_from_an_older_build_is_migrated_out(sandbox):
@@ -97,12 +117,17 @@ def test_a_plaintext_key_from_an_older_build_is_migrated_out(sandbox):
     settings.setValue("model", "legacy/model")
     settings.endGroup()
     settings.sync()
-    assert KEY in _ini_text(), "precondition: the legacy row is in the INI"
+    assert _settings_row(sandbox, "api_key") == KEY, (
+        "precondition: the legacy row is in the settings store"
+    )
 
     loaded = AiSettingsStore().load()
 
     assert loaded.api_key == KEY, "the user must not lose the key on upgrade"
-    assert KEY not in _ini_text(), "the plaintext row must be dropped after migration"
+    assert not _settings_row(sandbox, "api_key"), (
+        "the plaintext row must be dropped after migration"
+    )
+    assert KEY not in _ini_text()
     assert AiSettingsStore().load().api_key == KEY, "and the migrated value keeps loading"
 
 
@@ -129,7 +154,9 @@ def test_session_backend_is_memory_only(sandbox):
     assert secret_store.load() == "", "a fresh process must not find the key on disk"
 
 
-def test_the_keyring_is_used_when_the_tool_answers(sandbox, monkeypatch, tmp_path):
+def test_the_keyring_is_used_when_the_tool_answers(
+    sandbox, monkeypatch, tmp_path, requires_script_keyring
+):
     fake = tmp_path / "secret-tool"
     store_file = tmp_path / "keyring.txt"
     fake.write_text(

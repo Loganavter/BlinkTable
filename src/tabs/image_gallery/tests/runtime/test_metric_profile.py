@@ -41,6 +41,7 @@ from tabs.image_gallery.services.rank_fusion import (
     measured_axes_for,
     rank_series,
 )
+from tabs.image_gallery.tests._path_keys import path_key
 
 ALL_MODES = (None, "", "fidelity", "camera", "batch_synthetic", "nonsense", Mode.CAMERA)
 
@@ -322,4 +323,4 @@ def test_fusion_uses_the_profile_axis_set():
         mode="camera",
         profile=MetricProfile(axis_ids=("sharpness",)),
     )
-    assert ranks == {"/gallery/a.png": 1, "/gallery/b.png": 2}
+    assert ranks == {path_key("/gallery/a.png"): 1, path_key("/gallery/b.png"): 2}

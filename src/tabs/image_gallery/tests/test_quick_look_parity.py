@@ -347,7 +347,7 @@ def test_camera_noise_and_wb_rows_present_when_metrics_exist(qtbot):
     ov.hide()
 
 
-def test_clipping_reported_as_positive_quality(qtbot):
+def test_clipping_reported_as_positive_quality(qtbot, requires_rendered_overlay):
     """Clipping shows as Highlight-detail quality: 0% loss → 100% quality.
 
     Regression target: the old report showed raw clipped-pixel % and an
@@ -449,8 +449,8 @@ def test_strip_source_and_viewing_border_colors(qtbot, _w1_light_palettes):
     # gallery.status.warn / accent hexes via the real painter border API
     # (not the old setProperty no-op). White-cards norm: warn #e8b64c; the
     # viewing border follows the global accent token (untouched #0078D4).
-    assert by_path["/gallery/src.png"].borderColor() == QColor("#e8b64c")
-    assert by_path["/gallery/v.png"].borderColor() == QColor("#0078D4")
+    assert by_path[str(Path("/gallery/src.png"))].borderColor() == QColor("#e8b64c")
+    assert by_path[str(Path("/gallery/v.png"))].borderColor() == QColor("#0078D4")
     ov.hide()
 
 
@@ -1020,7 +1020,7 @@ def test_refresh_metrics_signature():
     ]
 
 
-def test_refresh_metrics_rebuilds_without_reopen(qtbot):
+def test_refresh_metrics_rebuilds_without_reopen(qtbot, requires_rendered_overlay):
     """Fidelity delivery (W2) refreshes the open overlay: numbers, meta."""
     src = _item("src.png", rank=0, metrics={})
     viewing = _item("v.png", rank=1, metrics={})
@@ -1744,7 +1744,7 @@ def test_meta_series_same_size_not_repeated(tmp_path, qtbot):
     ov.hide()
 
 
-def test_right_column_stretches_with_full_content(qtbot):
+def test_right_column_stretches_with_full_content(qtbot, requires_rendered_overlay):
     """W5 item 3 + W7 + W13: full right column (metrics + 2 artifact rows +
     series + brief) fits the 1040×680 card with both scrollbars hidden
     (mockup: none). Value/subline labels elide to the live column width
@@ -1999,7 +1999,9 @@ def _w9_grab_stats(btn):
     return _px, ring_n, darks, (w, h)
 
 
-def test_nav_circles_mockup_fill_ring_centered_glyph(qtbot, _w1_light_palettes):
+def test_nav_circles_mockup_fill_ring_centered_glyph(
+    qtbot, _w1_light_palettes, requires_rendered_overlay
+):
     """W9 arrows: mockup paint — #f1f2f4 disc, #d7dade ring, chevron on center.
 
     Execution diagnosis (offscreen grabs, light palettes): the W8 buttons
@@ -2044,7 +2046,9 @@ def test_nav_circles_mockup_fill_ring_centered_glyph(qtbot, _w1_light_palettes):
     ov.hide()
 
 
-def test_nav_circles_keep_ring_and_glyph_when_disabled(qtbot, _w1_light_palettes):
+def test_nav_circles_keep_ring_and_glyph_when_disabled(
+    qtbot, _w1_light_palettes, requires_rendered_overlay
+):
     """W9 arrows disabled: the ring survives (override-bg path keeps the
     explicit border in DISABLED — the derived-palette path early-returns
     with border=None and rendered a flat #e0e0e0 disc with no ring)."""
@@ -3211,7 +3215,7 @@ def test_overlay_hide_plants_close_cover(qtbot, tmp_path):
     assert pix is not None and not pix.isNull(), "close cover has no frame"
 
 
-def test_composition_axis_renders_as_metric_row(qtbot):
+def test_composition_axis_renders_as_metric_row(qtbot, requires_rendered_overlay):
     """The AI-only Composition axis is a normal metric row (band note + value)."""
     from tabs.image_gallery.models import AiAnalysisResult, AnalysisStatus
 
@@ -3244,7 +3248,9 @@ def test_composition_axis_renders_as_metric_row(qtbot):
     ov.hide()
 
 
-def test_ai_domain_rows_read_the_vlm_scorecard_not_detectors(qtbot):
+def test_ai_domain_rows_read_the_vlm_scorecard_not_detectors(
+    qtbot, requires_rendered_overlay
+):
     """A2: on the AI domain the rows show the VLM's numbers, not the detectors'.
 
     The item carries BOTH a detector read (metrics) and a VLM read (analysis
@@ -3271,7 +3277,9 @@ def test_ai_domain_rows_read_the_vlm_scorecard_not_detectors(qtbot):
     ov.hide()
 
 
-def test_algorithms_domain_rows_still_read_the_detectors(qtbot):
+def test_algorithms_domain_rows_still_read_the_detectors(
+    qtbot, requires_rendered_overlay
+):
     """A2: the Algorithms domain is unchanged — it reads item.metrics."""
     from tabs.image_gallery.models import AiAnalysisResult, AnalysisStatus
 
