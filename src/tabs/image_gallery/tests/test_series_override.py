@@ -280,7 +280,7 @@ def _internal_mime(paths: list[Path], *, with_data: bool = True, with_urls: bool
     if with_data:
         # Same encoding the product writes (``build_gallery_drag_mime``): a
         # concrete ``file://`` URL per path. Prefixing ``file://`` onto
-        # ``str(path)`` only yields a valid URL on POSIX вЂ” on Windows the
+        # ``str(path)`` only yields a valid URL on POSIX - on Windows the
         # drive letter becomes the URL host and the payload no longer parses.
         payload = "\n".join(QUrl.fromLocalFile(str(p)).toString() for p in paths)
         mime.setData(dnd.GALLERY_PATHS_MIME, payload.encode("utf-8"))

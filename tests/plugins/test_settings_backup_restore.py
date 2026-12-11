@@ -37,7 +37,7 @@ def ini_store(tmp_path, monkeypatch):
     ``QSettings(org, app)`` always uses the NATIVE format; ``setDefaultFormat``
     only affects the no-argument constructor. On Linux the native format is
     already an INI file, but on Windows it is the registry and ``fileName()``
-    is a key вЂ” the file-backed backup/self-heal branch these tests cover is
+    is a key - the file-backed backup/self-heal branch these tests cover is
     then unreachable. Constructing the store with an explicit path +
     ``IniFormat`` exercises the same branch over a real file. The registry
     shape has its own simulated tests further down (``registry_store``).

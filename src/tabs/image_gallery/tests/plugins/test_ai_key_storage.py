@@ -68,7 +68,7 @@ def _ini_text() -> str:
 
 
 def _settings_row(group: str, key: str):
-    """The value QSettings actually holds вЂ” registry or file, same read.
+    """The value QSettings actually holds - registry or file, same read.
 
     On Windows the native QSettings store is the registry, so "is the key in
     the config file" has to be asked of QSettings itself, not of

@@ -41,7 +41,7 @@ def ini_store(tmp_path, monkeypatch):
 
     ``QSettings(org, app)`` always uses the NATIVE format; ``setDefaultFormat``
     only affects the no-argument constructor. Linux resolves to an INI file,
-    Windows to the registry вЂ” where the file-backed first-run bookkeeping
+    Windows to the registry - where the file-backed first-run bookkeeping
     these tests exercise does not exist. An explicit path + ``IniFormat``
     gives the same production branch over a real file.
     """

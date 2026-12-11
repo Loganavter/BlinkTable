@@ -369,7 +369,7 @@ class QuickLookNavSection(ToolbarRowsSection):
         """
         # ``super()`` adapts to the toolkit's shape: the installed
         # ``ToolbarRowsSection._focusable`` is an (self, row) method, and
-        # calling it unbound from a staticmethod raised TypeError вЂ” every
+        # calling it unbound from a staticmethod raised TypeError - every
         # row's focus targets came back empty and arrow/Enter navigation had
         # nothing to land on (measured: 18 nav tests red on this toolkit).
         items = super()._focusable(row)

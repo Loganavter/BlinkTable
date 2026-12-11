@@ -92,7 +92,7 @@ def test_dead_lock_holder_does_not_block_purge(spill_dir):
         # Simulate a crash / force-kill during dev iteration: the lock file
         # is left behind with a real, now-dead PID inside it instead of
         # being cleanly released. ``kill()`` is SIGKILL on POSIX and
-        # TerminateProcess on Windows вЂ” both leave the file behind.
+        # TerminateProcess on Windows - both leave the file behind.
         holder.kill()
         holder.wait(timeout=5)
 
