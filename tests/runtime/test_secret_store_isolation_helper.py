@@ -36,6 +36,22 @@ from tests.helpers.secret_store_isolation import (
 
 KEY = "sk-sandbox-0123456789abcdef"
 
+#: The sandbox's fake ``secret-tool`` is a shebang script on ``PATH``. POSIX
+#: execs it directly; Windows CreateProcess needs a ``.exe``/``.cmd`` and
+#: ``shutil.which`` will not resolve an extensionless script from ``PATHEXT``,
+#: so the keyring half of the sandbox is inert there (session backend).
+_SHEBANG_EXEC = os.name == "posix"
+
+
+def _data_home_env() -> str | None:
+    """The env var ``core.secret_store`` reads for its app-data root, if any."""
+    platform_name = secret_store.sys_platform()
+    if platform_name.startswith("linux"):
+        return "XDG_DATA_HOME"
+    if platform_name == "windows":
+        return "APPDATA"
+    return None
+
 
 def _box(tmp_path: Path, name: str) -> SecretStoreSandbox:
     return SecretStoreSandbox(tmp_path / name)
@@ -57,6 +73,12 @@ def _invoke(box: SecretStoreSandbox, *argv: str, marker: str | None = None) -> N
     )
 
 
+@pytest.mark.skipif(
+    not _SHEBANG_EXEC,
+    reason="the sandbox fake is an extensionless shebang script on PATH; Windows "
+    "needs a .cmd/.exe shim in tests/helpers (out of this lane), which would "
+    "restore the keyring half of the sandbox",
+)
 def test_the_fake_tool_round_trips_a_value(tmp_path, monkeypatch):
     box = _box(tmp_path, "round-trip").install(monkeypatch)
 
@@ -210,17 +232,23 @@ def test_the_encrypted_file_backend_write_is_recorded(tmp_path, monkeypatch):
 
 
 def test_a_data_dir_outside_the_sandbox_is_reported(tmp_path, monkeypatch):
+    env_name = _data_home_env()
+    if env_name is None:
+        pytest.skip(
+            "this platform derives the app-data root without an env override; "
+            "restore by making the sandbox probe the platform's own config root"
+        )
     box = _box(tmp_path, "data-home")
-    installed = os.environ["XDG_DATA_HOME"]
+    installed = os.environ[env_name]
 
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "still-disposable"))
+    monkeypatch.setenv(env_name, str(tmp_path / "still-disposable"))
     assert box.data_home_is_disposable() is True
 
-    # No XDG_DATA_HOME at all: ``secret_store`` falls back to the real
-    # ``~/.local/share`` — that is what the guard exists to catch.
-    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    # Remove the platform's data-home override: ``secret_store`` falls back to
+    # the real profile directory — that is what the guard exists to catch.
+    monkeypatch.delenv(env_name, raising=False)
     assert box.data_home_is_disposable() is False
 
     # Hand the session's own value back before the per-test guard reads it: it
     # checks the live environment, not the fixture's undo stack.
-    os.environ["XDG_DATA_HOME"] = installed
+    os.environ[env_name] = installed

@@ -54,6 +54,13 @@ from app.live import (  # noqa: E402
 )
 from app.protocol import MCPProtocol  # noqa: E402
 from app.process_policy import PRESERVED_LOG_NAME, process_report  # noqa: E402
+from _platform_capabilities import requires_af_unix
+
+# The fake control server below is a REAL unix socket speaking the frozen
+# control protocol, because the product's transport is one. A platform without
+# ``AF_UNIX`` has no control transport to exercise (see the PRODUCT GAP in the
+# portability report).
+pytestmark = requires_af_unix
 
 #: Handler sentinel: close the connection without answering (transport fault).
 CLOSE = object()

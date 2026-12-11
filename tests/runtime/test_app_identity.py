@@ -234,7 +234,9 @@ def test_every_legacy_spelling_is_a_known_keeper() -> None:
     """
     offenders: list[str] = []
     for path in _iter_scanned_files():
-        relative = str(path.relative_to(REPO_ROOT))
+        # ``KEEPERS`` is keyed by repo-relative POSIX paths; ``str(Path)`` spells
+        # them with ``\`` on Windows and every keeper would read as an offender.
+        relative = path.relative_to(REPO_ROOT).as_posix()
         if relative in KEEPERS:
             continue
         offenders.extend(_legacy_lines(path))
@@ -249,7 +251,7 @@ def test_no_pre_rename_file_name_survives_unnoticed() -> None:
     """Installed file names are a user-visible surface too (app-id, assets)."""
     offenders: list[str] = []
     for path in _iter_scanned_files():
-        relative = str(path.relative_to(REPO_ROOT))
+        relative = path.relative_to(REPO_ROOT).as_posix()
         if LEGACY_LITERAL.search(path.name) and relative not in KEEPERS:
             offenders.append(relative)
     assert not offenders, (

@@ -343,7 +343,10 @@ def render_index(report: DocsLinkReport, *, repo_root: Path | None = None) -> st
 
     by_dir: dict[str, list[str]] = {}
     for doc_rel in report.docs:
-        by_dir.setdefault(str(Path(doc_rel).parent), []).append(doc_rel)
+        # ``doc_rel`` is POSIX-shaped (``_rel`` uses ``as_posix``); derive the
+        # directory as text so a Windows host does not re-spell it with ``\``
+        # (which made the generated index differ per platform).
+        by_dir.setdefault(doc_rel.rsplit("/", 1)[0], []).append(doc_rel)
 
     for directory in sorted(by_dir):
         lines.append(f"## {directory}/")

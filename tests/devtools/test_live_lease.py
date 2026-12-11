@@ -26,6 +26,17 @@ from pathlib import Path
 import pytest
 
 from devtools import help_figures, help_live, live_lease
+from _platform_capabilities import POSIX_PROCESS_GROUP, requires
+
+# live-lease is X11/POSIX tooling: it allocates an Xvfb display, execs a
+# shebang CLI (CreateProcess cannot run one) and binds the app process by
+# process group (``os.getpgid``). None of that has a Windows analogue.
+pytestmark = requires(
+    POSIX_PROCESS_GROUP,
+    what="POSIX process groups + shebang-script execution (X11 live-lease tooling)",
+    restore="a Windows lease implementation using job objects and a .cmd/.exe"
+    " adapter for the CLI",
+)
 
 _REAL_SUBPROCESS = subprocess
 

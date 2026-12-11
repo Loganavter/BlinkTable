@@ -90,7 +90,7 @@ def test_nonexistent_path_is_flagged(checker, tmp_path, capsys) -> None:
     rows = _findings(report)
     assert [row["kind"] for row in rows] == ["unresolved-path"]
     assert rows[0]["line"] == 1
-    assert rows[0]["file"] == str(root / "citing.py")
+    assert Path(rows[0]["file"]) == root / "citing.py"
     assert "nope.py:12" in rows[0]["snippet"]
     assert "unresolved-path" in capsys.readouterr().out
 
@@ -105,7 +105,7 @@ def test_out_of_range_line_is_flagged(checker, tmp_path, capsys) -> None:
     assert checker.main(["--root", str(root), "--json", str(report)]) == 1
     rows = _findings(report)
     assert [row["kind"] for row in rows] == ["line-out-of-range"]
-    assert rows[0]["file"] == str(root / "citing.py")
+    assert Path(rows[0]["file"]) == root / "citing.py"
     assert "line-out-of-range" in capsys.readouterr().out
 
 
@@ -215,7 +215,7 @@ def test_report_is_sorted_and_deterministic(checker, tmp_path) -> None:
     rows = _findings(first)
     assert rows == _findings(second)
     assert rows == sorted(rows, key=lambda r: (r["file"], r["line"], r["kind"], r["snippet"]))
-    assert [row["file"] for row in rows] == [str(root / "a.py"), str(root / "b.py"), str(root / "b.py")]
+    assert [Path(row["file"]) for row in rows] == [root / "a.py", root / "b.py", root / "b.py"]
 
 
 # --- v2: shape filter ------------------------------------------------------
