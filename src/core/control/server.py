@@ -1,9 +1,15 @@
-"""The in-app control server: a ``QLocalServer`` on the runtime socket.
+"""The in-app control server: a ``QLocalServer`` on the runtime endpoint.
 
 Started by ``src/__main__.py`` when ``IMGSLI_CONTROL=1`` and stopped on
 ``app.aboutToQuit``. Qt delivers ``QLocalServer``/``QLocalSocket`` readiness on
 the GUI thread, so every handler runs where the widgets live — no threads, no
 manual marshalling, actions are genuinely "as if a user clicked".
+
+The endpoint is platform-spelled by ``discovery.control_endpoint``: the unix
+socket ``<runtime dir>/control.sock`` on POSIX, the named-pipe name Qt creates
+there on Windows (``QLocalServer`` *is* a user-scoped pipe on that platform,
+which is why ``UserAccessOption`` is the identity boundary there — see
+``discovery.peer_uid_ok``). The wire protocol does not change with it.
 
 Wire protocol (newline-delimited JSON, one request per line)::
 
@@ -145,7 +151,7 @@ class ControlServer:
     # -- lifecycle ---------------------------------------------------------
 
     def start(self) -> bool:
-        """Bind the socket + publish the pointer; ``False`` on any failure."""
+        """Bind the endpoint + publish the pointer; ``False`` on any failure."""
         if self.is_running():
             return True
         try:
@@ -154,6 +160,11 @@ class ControlServer:
             logger.warning("control channel: no usable runtime dir: %s", exc)
             return False
 
+        # ``endpoint`` is what Qt binds and what the pointer publishes: the
+        # socket path on POSIX, the pipe name on Windows. ``path`` stays the
+        # directory spelling, used for the POSIX node's cleanup and for
+        # ``ControlServer.path``.
+        endpoint = discovery.control_endpoint(directory)
         path = discovery.socket_path(directory)
         try:
             if discovery.stale_pointer_alive():
@@ -162,19 +173,21 @@ class ControlServer:
                     directory,
                 )
                 return False
-            self._clear_leftovers(path)
+            self._clear_leftovers(endpoint, path)
             server = QLocalServer()
             server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
             server.newConnection.connect(self._on_new_connection)
-            if not server.listen(str(path)):
+            if not server.listen(endpoint):
                 logger.warning(
                     "control channel: listen failed on %s (%s)",
-                    path,
+                    endpoint,
                     server.errorString(),
                 )
                 server.deleteLater()
                 return False
             try:
+                # POSIX file mode; on Windows the endpoint is not a file and
+                # the pipe's DACL (UserAccessOption) is the restriction.
                 os.chmod(path, _SOCKET_MODE)
             except OSError:
                 pass
@@ -203,15 +216,15 @@ class ControlServer:
         )
         try:
             discovery.write_pointer(
-                pid=os.getpid(), socket=path, version=self._version()
+                pid=os.getpid(), socket=endpoint, version=self._version()
             )
         except Exception as exc:  # serve anyway; discovery is best-effort
             logger.warning("control channel: pointer write failed: %s", exc)
-        logger.info("control channel listening: %s (pid %s)", path, os.getpid())
+        logger.info("control channel listening: %s (pid %s)", endpoint, os.getpid())
         return True
 
     def stop(self) -> None:
-        """Tear the channel down: close clients, remove socket + pointer."""
+        """Tear the channel down: close clients, remove the node + pointer."""
         self._running = False
         for socket in list(self._clients):
             try:
@@ -249,10 +262,16 @@ class ControlServer:
         self._path = None
 
     @staticmethod
-    def _clear_leftovers(path: Path) -> None:
-        """Remove a crashed app's socket file so ``listen()`` can bind."""
+    def _clear_leftovers(endpoint: str, path: Path) -> None:
+        """Remove a crashed app's endpoint so ``listen()`` can bind again.
+
+        ``removeServer`` takes the endpoint Qt knows — the socket path on
+        POSIX, the pipe name on Windows (an abandoned pipe normally dies with
+        its process; a leaked handle is what this clears). The file unlink only
+        means something where the endpoint *is* a file.
+        """
         try:
-            QLocalServer.removeServer(str(path))
+            QLocalServer.removeServer(endpoint)
         except Exception:
             pass
         try:

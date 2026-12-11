@@ -1,15 +1,31 @@
 r"""Local primitives + discovery artifacts for the in-app control channel.
 
 A running app publishes where to reach it, and the host MCP server finds it
-without any registry service: a unix socket (``control.sock``) plus a small
-JSON pointer (``instance.json``) in a **private** runtime directory. The
-channel is local-only — no TCP, no network code anywhere in ``core.control``.
+without any registry service: an endpoint plus a small JSON pointer
+(``instance.json``) in a **private** runtime directory. The channel is
+local-only — no TCP, no network code anywhere in ``core.control``.
 
-Security is discovery-level and best-effort:
-* the runtime directory is created/enforced ``0o700``,
-* the socket and pointer are chmodded ``0o600``,
-* every inbound connection's peer uid (``SO_PEERCRED``) must equal
-  ``os.getuid()`` — a foreign uid is refused before a byte is read.
+One endpoint, two platform spellings (:func:`control_endpoint`):
+
+* POSIX — a unix socket ``<runtime dir>/control.sock``;
+* Windows — a named-pipe **name** (Qt's ``QLocalServer`` is a user-scoped pipe
+  there; ``\\.\pipe\<name>`` resolves to it, see :func:`pipe_device_path`).
+  A filesystem path cannot be a pipe name: a backslash terminates it.
+
+``mcp-server/app/live.py`` derives the same endpoint and pins the two
+derivations to each other in ``tests/devtools/``.
+
+Security is discovery-level and best-effort, and *what* protects the channel
+differs by platform (each site says so where it is decided):
+* POSIX — the runtime directory is created/enforced ``0o700``, the socket and
+  pointer are chmodded ``0o600``, and every inbound connection's peer uid
+  (``SO_PEERCRED``) must equal ``os.getuid()``; a foreign uid is refused before
+  a byte is read;
+* Windows — ``UserAccessOption`` on the pipe names this user in its DACL, so
+  the kernel filters clients (there is no uid to compare — see
+  :func:`peer_uid_ok`), and the runtime directory lives in the per-user
+  profile tree instead of carrying POSIX mode bits (see
+  :func:`_is_private_dir`).
 
 The pointer carries the owning pid so a *stale* pointer (crashed app) can be
 detected and cleaned by the next starter (:func:`stale_pointer_alive`), and
@@ -49,6 +65,7 @@ as ``comma`` / ``plus`` or escaped as ``\,`` / ``\+``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -63,6 +80,7 @@ from typing import Any
 from PySide6.QtCore import Qt
 from shared.debug_flags import env_value as _env_value
 from .app_paths import (  # noqa: F401 — re-exported for handlers/tests
+    APP_NAME,
     LEGACY_APP_DATA_DIR_NAME,
     app_data_dir,
     artifacts_dir,
@@ -92,28 +110,76 @@ _QUERY_LIMITED = 0x1000  # PROCESS_QUERY_LIMITED_INFORMATION
 _STILL_ACTIVE = 259  # GetExitCodeProcess value while the process runs
 _ERROR_ACCESS_DENIED = 5  # OpenProcess: it exists, we may not query it
 
+#: Name prefix of the Windows named pipe; the directory digest keeps instances
+#: apart (the current build vs a still-running pre-rename one).
+_PIPE_LABEL = "control"
+_PIPE_DIGEST_CHARS = 16
+
+#: Windows namespace every named pipe lives in.
+_PIPE_NAMESPACE = "\\\\.\\pipe\\"
+
+
+def _current_uid() -> int | None:
+    """This process's uid, or ``None`` on a platform that has none.
+
+    ``os.getuid`` does not exist on Windows and there is no uid to report. The
+    pointer then records ``null``, and a reader must treat an absent uid as
+    "not stated" — never as a mismatch (``mcp-server/app/live.py`` does).
+    """
+    getuid = getattr(os, "getuid", None)
+    return int(getuid()) if callable(getuid) else None
+
 
 def _is_private_dir(path: Path) -> bool:
-    """True iff *path* is a directory we own with no group/other access."""
+    """True iff *path* is a directory this user may publish the channel in.
+
+    POSIX: owned by ``getuid()`` with no group/other access — the mode bits
+    *are* the boundary there (any local user could otherwise talk to the socket
+    inside the dir).
+
+    Windows: there is no equivalent check, and claiming one would be worse than
+    saying so. ``os.getuid`` does not exist, ``stat`` exposes no owner
+    (``st_uid`` is always ``0``) and the mode bits are a synthesized read-only
+    flag (a directory reads back ``0o777``), so a "``0o700``" test would refuse
+    every directory on the platform. What actually protects the channel is the
+    OS object, not the directory: the pipe is created with
+    ``QLocalServer.SocketOption.UserAccessOption``, whose DACL admits this user
+    only (see :func:`peer_uid_ok`). This check therefore requires a directory
+    this process can write — and :func:`runtime_dir` puts it under the user's
+    own profile tree, where the inherited ACLs are what keep other users out.
+    """
     try:
         info = path.stat()
     except OSError:
         return False
     if not stat.S_ISDIR(info.st_mode):
         return False
+    if _IS_WINDOWS:
+        return os.access(path, os.W_OK)
     if info.st_uid != os.getuid():
         return False
     return stat.S_IMODE(info.st_mode) & 0o077 == 0
 
 
 def _ensure_private_dir(path: Path) -> Path:
-    """Create *path* (and parents) and enforce ``0o700``.
+    """Create *path* (and parents) and enforce ``0o700`` where that exists.
 
     Raises ``OSError`` when the directory cannot be created or its mode cannot
     be tightened — the caller (:meth:`ControlServer.start`) treats that as
     "control channel unavailable" rather than crashing the app.
+
+    Windows: there are no POSIX mode bits to enforce (``stat`` reports a
+    directory as ``0o777`` whatever its ACL says, and ``os.chmod`` only toggles
+    the read-only attribute), and the ACL that matters is inherited from the
+    per-user profile — not settable from the stdlib. The one real check is
+    writability; the pipe's ``UserAccessOption`` DACL, not the directory mode,
+    is the channel's boundary (see :func:`_is_private_dir`).
     """
     path.mkdir(parents=True, exist_ok=True)
+    if _IS_WINDOWS:
+        if not os.access(path, os.W_OK):
+            raise OSError(f"control runtime dir is not writable: {path}")
+        return path
     current = stat.S_IMODE(path.stat().st_mode)
     if current & 0o077:
         os.chmod(path, _DIR_MODE)
@@ -122,12 +188,56 @@ def _ensure_private_dir(path: Path) -> Path:
     return path
 
 
+def control_endpoint(
+    directory: Path | str | None = None, *, windows: bool | None = None
+) -> str:
+    r"""The one endpoint string the control channel is addressed by, per platform.
+
+    POSIX: ``<directory>/control.sock`` — the unix socket path, byte-identical
+    to what ``QLocalServer.listen``, a client's ``connect`` and the pointer's
+    ``socket`` field have always used.
+
+    Windows: Qt's ``QLocalServer`` is a named pipe there, so the endpoint is a
+    **pipe name**, not a filesystem path — a backslash terminates a pipe name,
+    so no path can be one. Qt creates ``\\.\pipe\<name>`` for the ``<name>``
+    handed to ``listen`` (:func:`pipe_device_path` is the client's spelling of
+    that device path). The name is derived from the runtime *directory*, so
+    both sides reach the same endpoint without a node to stat: the directory is
+    the instance identity, ``APP_NAME`` names the product, and a short digest
+    of its normalized absolute form keeps two instances (the current build vs a
+    still-running pre-rename one) apart.
+
+    ``windows`` injects the platform for tests; production reads ``_IS_WINDOWS``.
+    """
+    win = _IS_WINDOWS if windows is None else bool(windows)
+    base = Path(directory) if directory is not None else runtime_dir()
+    if not win:
+        return str(base / SOCKET_NAME)
+    key = os.path.normcase(os.path.abspath(str(base)))
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:_PIPE_DIGEST_CHARS]
+    return f"{APP_NAME}-{_PIPE_LABEL}-{digest}"
+
+
+def pipe_device_path(endpoint: str) -> str:
+    r"""The ``\\.\pipe\<name>`` device path a Windows client opens.
+
+    Idempotent (a value that already is a device path is returned unchanged),
+    so a pointer written by either side is usable as-is. Never called on POSIX,
+    where the endpoint already is a filesystem path.
+    """
+    text = str(endpoint)
+    return text if text.startswith("\\\\") else _PIPE_NAMESPACE + text
+
+
 def runtime_dir() -> Path:
-    """Private runtime directory holding the socket + pointer.
+    """Private runtime directory holding the endpoint + pointer.
 
     ``IMGSLI_CONTROL_DIR`` wins unconditionally (tests / explicit override);
     otherwise ``$XDG_RUNTIME_DIR`` is used when it exists, is writable, and is
     already private; otherwise the app data dir's ``run/`` subdir is created.
+    On Windows this directory holds the pointer and is what the pipe name is
+    derived from (:func:`control_endpoint`) — the pipe itself lives in the OS
+    namespace, not here.
 
     The env override is checked first and stays authoritative across the rename:
     every live proof (``live-lease``) exports it, so it must keep winning over
@@ -149,7 +259,13 @@ def runtime_dir() -> Path:
 
 
 def socket_path(dir: Path | str | None = None) -> Path:
-    """Path of the control unix socket (``<dir>/control.sock``)."""
+    """Path of the control unix socket (``<dir>/control.sock``).
+
+    The POSIX node *and* the endpoint's directory spelling on every platform:
+    on Windows no such file exists and this is only where the endpoint
+    (:func:`control_endpoint`) is derived from, so callers must not treat it as
+    an openable object there.
+    """
     return Path(dir) / SOCKET_NAME if dir is not None else runtime_dir() / SOCKET_NAME
 
 
@@ -164,18 +280,26 @@ def write_pointer(*, pid: int, socket: Path | str, version: str) -> Path:
     Written to a sibling temp file then ``os.replace``-d, so a concurrent
     reader sees either the previous pointer or the complete new one — never a
     half-written JSON document.
+
+    ``socket`` is the platform endpoint (:func:`control_endpoint`): the socket
+    path on POSIX, the pipe name on Windows. ``uid`` is ``null`` where the
+    platform has no uid (Windows) — a reader must accept it missing, and a
+    POSIX pointer naming another uid still means "not a live instance".
     """
     target = pointer_path()
     payload = {
         "pid": int(pid),
         "socket": str(socket),
         "version": str(version or ""),
-        "uid": os.getuid(),
+        "uid": _current_uid(),
     }
     tmp = target.with_name(target.name + f".tmp.{os.getpid()}")
     try:
         tmp.write_text(json.dumps(payload), encoding="utf-8")
-        os.chmod(tmp, _FILE_MODE)
+        if not _IS_WINDOWS:
+            # No POSIX mode bits on Windows; the file's ACL there is inherited
+            # from the per-user runtime directory, which is what restricts it.
+            os.chmod(tmp, _FILE_MODE)
         os.replace(tmp, target)
     finally:
         try:
@@ -204,15 +328,28 @@ def clear_pointer() -> None:
 
 
 def peer_uid_ok(socket_descriptor: int) -> bool:
-    """True iff the connected peer's uid equals ``os.getuid()``.
+    r"""True iff the connected peer is allowed to talk to this channel.
 
-    ``SO_PEERCRED`` on the raw descriptor (Linux). The descriptor is *wrapped,
-    not owned*: ``detach()`` is mandatory so garbage collection cannot close
-    Qt's own socket fd. Any failure (bad fd, no ``SO_PEERCRED``, unsupported
-    platform) returns ``False`` — refuse, never raise.
+    Linux: the peer's ``SO_PEERCRED`` uid must equal ``os.getuid()``. The
+    descriptor is *wrapped, not owned*: ``detach()`` is mandatory so garbage
+    collection cannot close Qt's own socket fd.
+
+    Windows: ``SO_PEERCRED`` does not exist and a pipe handle carries no peer
+    uid. The identity guarantee there is the object the OS already made — the
+    server creates the pipe with ``QLocalServer.SocketOption.UserAccessOption``
+    (``core.control.server.ControlServer.start``), whose DACL admits this
+    user's processes only, so a connection that got here was filtered by the
+    kernel before a byte was read (see :func:`pipe_peer_ok` for exactly what
+    that covers and what it does not).
+
+    Any other platform (macOS/BSD: no ``SO_PEERCRED``, no user-scoped pipe
+    option) is **fail-closed**. Any failure returns ``False`` — refuse, never
+    raise.
     """
+    if _IS_WINDOWS:
+        return pipe_peer_ok(socket_descriptor)
     if not hasattr(socket, "SO_PEERCRED"):
-        return False  # pragma: no cover - non-Linux
+        return False  # pragma: no cover - non-Linux POSIX
     try:
         wrapper = socket.socket(fileno=int(socket_descriptor))
     except Exception:
@@ -230,6 +367,28 @@ def peer_uid_ok(socket_descriptor: int) -> bool:
             wrapper.detach()
         except Exception:
             pass
+
+
+def pipe_peer_ok(socket_descriptor: int) -> bool:
+    """Windows peer check: the pipe DACL already admitted this user only.
+
+    What protects the channel: ``UserAccessOption`` on the ``QLocalServer``
+    (set in ``ControlServer.start``) — the pipe's DACL names this user, so
+    another user's process cannot open it, and the server decides that before
+    reading a request, like the POSIX uid check it stands in for.
+
+    What does not: a pipe handle exposes no uid, so nothing is compared here;
+    and this protects the *server* only. Windows pipes are first-come, so a
+    client that trusts a pipe *name* could be answered by another process that
+    created that name first. The client's protection is that the name is
+    derived from a per-user directory it located itself
+    (``mcp-server/app/live.py``'s ``control_endpoint``), not from a shared
+    registry. A descriptor the platform will not hand back is a refusal.
+    """
+    try:
+        return int(socket_descriptor) > 0
+    except (TypeError, ValueError):
+        return False
 
 
 def is_pid_alive(pid: int | None) -> bool:
