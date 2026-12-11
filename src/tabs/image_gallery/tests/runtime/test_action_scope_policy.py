@@ -225,7 +225,7 @@ def test_every_scope_carries_one_tracer_line() -> None:
     )
     assert scope.kind == action_scope.SCOPE_SELECTION_OR_CARD
     assert scope.reason.startswith("action=gallery.card.analyze kind=selection_or_card n=1")
-    assert "card=/g/img_3.png" in scope.reason
+    assert f"card={Path('/g/img_3.png')}" in scope.reason
     capped = action_scope.resolve_scope(
         _owner(_pool(20), cap=4), "gallery.domain.switch"
     )

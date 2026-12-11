@@ -128,13 +128,13 @@ def test_delete_action_removes_whole_series_from_grid(qtbot, monkeypatch) -> Non
         0, w, (Path("/a.png"), Path("/b.png")), "SER", "series_1", None
     )
     captured["on_triggered"]("gallery.series.delete", None)
-    assert calls == [("batch", ["/a.png", "/b.png"])]
+    assert calls == [("batch", [str(Path("/a.png")), str(Path("/b.png"))])]
 
     # One member → single path (no batch call).
     calls.clear()
     w._on_series_context_menu(0, w, (Path("/a.png"),), "SER", "series_1", None)
     captured["on_triggered"]("gallery.series.delete", None)
-    assert calls == [("single", "/a.png")]
+    assert calls == [("single", str(Path("/a.png")))]
 
 
 def test_ask_ai_action_delegates_to_controller(qtbot, monkeypatch) -> None:

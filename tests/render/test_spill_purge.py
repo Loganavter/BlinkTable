@@ -16,7 +16,6 @@ so the liveness check is genuine rather than mocked.
 from __future__ import annotations
 
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -92,8 +91,9 @@ def test_dead_lock_holder_does_not_block_purge(spill_dir):
     try:
         # Simulate a crash / force-kill during dev iteration: the lock file
         # is left behind with a real, now-dead PID inside it instead of
-        # being cleanly released.
-        holder.send_signal(signal.SIGKILL)
+        # being cleanly released. ``kill()`` is SIGKILL on POSIX and
+        # TerminateProcess on Windows вЂ” both leave the file behind.
+        holder.kill()
         holder.wait(timeout=5)
 
         tps._acquire_instance_lock(str(spill_dir))

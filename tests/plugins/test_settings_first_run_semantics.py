@@ -18,7 +18,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QSettings, QStandardPaths
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
 from plugins.settings.manager import SettingsManager
@@ -27,35 +27,36 @@ ORG = "improve-imgsli"
 APP = "improve-imgsli"
 
 
-def _redirect_qsettings(tmp_path):
-    """Point org/app QSettings at an isolated ini file.
+def _ini_path(tmp_path) -> str:
+    return str(tmp_path / "settings.ini")
 
-    ``QSettings(org, app)`` resolves with the Native format on Linux (the
-    2-arg constructor ignores ``setDefaultFormat``), so BOTH format paths
-    must be redirected or these tests would read/write the real user config.
+
+def _ini_store(tmp_path) -> QSettings:
+    return QSettings(_ini_path(tmp_path), QSettings.Format.IniFormat)
+
+
+@pytest.fixture
+def ini_store(tmp_path, monkeypatch):
+    """Pin the settings store to a real INI file on every platform.
+
+    ``QSettings(org, app)`` always uses the NATIVE format; ``setDefaultFormat``
+    only affects the no-argument constructor. Linux resolves to an INI file,
+    Windows to the registry вЂ” where the file-backed first-run bookkeeping
+    these tests exercise does not exist. An explicit path + ``IniFormat``
+    gives the same production branch over a real file.
     """
-    previous_format = QSettings.defaultFormat()
-    previous_path = QStandardPaths.writableLocation(
-        QStandardPaths.StandardLocation.ConfigLocation
-    )
-    QSettings.setPath(
-        QSettings.Format.NativeFormat, QSettings.Scope.UserScope, str(tmp_path)
-    )
-    QSettings.setPath(
-        QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path)
-    )
-    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
-    return previous_format, previous_path
+    import plugins.settings.manager as manager_module
 
+    path = _ini_path(tmp_path)
+    real = QSettings
 
-def _restore_qsettings(previous_format, previous_path) -> None:
-    QSettings.setDefaultFormat(previous_format)
-    QSettings.setPath(
-        QSettings.Format.NativeFormat, QSettings.Scope.UserScope, previous_path
-    )
-    QSettings.setPath(
-        QSettings.Format.IniFormat, QSettings.Scope.UserScope, previous_path
-    )
+    def _factory(*args, **kwargs):
+        if len(args) >= 2 and not isinstance(args[1], QSettings.Format):
+            return real(path, QSettings.Format.IniFormat)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(manager_module, "QSettings", _factory)
+    yield path
 
 
 @pytest.fixture
@@ -64,15 +65,8 @@ def qapp():
     yield app
 
 
-@pytest.fixture
-def qsettings_redirect(tmp_path):
-    previous_format, previous_path = _redirect_qsettings(tmp_path)
-    yield
-    _restore_qsettings(previous_format, previous_path)
-
-
 def _settings_path(tmp_path) -> str:
-    path = QSettings(ORG, APP).fileName()
+    path = _ini_path(tmp_path)
     # Safety net: this test writes files at the resolved path. If the
     # redirect ever breaks, fail loudly instead of touching the real config.
     assert str(tmp_path) in path, f"test would touch the real settings file: {path}"
@@ -86,7 +80,7 @@ def _write_ini(path: str, body: str) -> None:
 
 
 def test_user_settings_without_flag_is_not_first_run(
-    qapp, qsettings_redirect, tmp_path
+    qapp, ini_store, tmp_path
 ):
     """A used profile whose is_first_run key was lost must not re-arm."""
     path = _settings_path(tmp_path)
@@ -98,7 +92,7 @@ def test_user_settings_without_flag_is_not_first_run(
 
 
 def test_fresh_profile_is_first_run_even_after_startup_bookkeeping(
-    qapp, qsettings_redirect, tmp_path
+    qapp, ini_store, tmp_path
 ):
     """A brand-new config has no keys; bootstrap's own version write must
     not be mistaken for user state (it happens on EVERY start, including
@@ -113,7 +107,7 @@ def test_fresh_profile_is_first_run_even_after_startup_bookkeeping(
 
 
 def test_explicitly_completed_profile_is_never_first_run(
-    qapp, qsettings_redirect, tmp_path
+    qapp, ini_store, tmp_path
 ):
     """The explicit completion marker still wins over everything."""
     path = _settings_path(tmp_path)
@@ -125,7 +119,7 @@ def test_explicitly_completed_profile_is_never_first_run(
 
 
 def test_restored_backup_counts_as_past_first_run(
-    qapp, qsettings_redirect, tmp_path
+    qapp, ini_store, tmp_path
 ):
     """The observed failure: corrupt/truncated file healed from a .backup
     that predates (or lost) the is_first_run key."""
@@ -140,7 +134,7 @@ def test_restored_backup_counts_as_past_first_run(
 
 
 def test_partial_conf_restore_counts_as_past_first_run(
-    qapp, qsettings_redirect, tmp_path
+    qapp, ini_store, tmp_path
 ):
     """A partial restore (even a single surviving user setting) is past first run."""
     path = _settings_path(tmp_path)
@@ -152,7 +146,7 @@ def test_partial_conf_restore_counts_as_past_first_run(
 
 
 def test_cache_purge_discriminator_separates_fresh_from_restored(
-    qapp, qsettings_redirect, tmp_path
+    qapp, ini_store, tmp_path
 ):
     """``_maybe_flag_cache_purge_notice`` keys off
     ``not is_first_run() and not last_seen_app_version()``:

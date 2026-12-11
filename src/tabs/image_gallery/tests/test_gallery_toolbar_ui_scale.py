@@ -176,12 +176,38 @@ _TB_FIXED = (
 )
 
 
+#: The folder picker is a TEXT-carrying control with a design floor, not a
+#: fixed box: ``Button`` text "Open Folder…" is Min/Fixed with
+#: ``setMinimumWidth(scaled_px(132))`` / ``setMaximumWidth(scaled_px(220))``,
+#: so a host font whose advance exceeds 132 adds a pixel (measured: Windows
+#: Segoe UI -> 133). Asserting the floor and the cap keeps the design intent
+#: (the column never collapses or runs away) without treating a label's
+#: advance as a constant.
+_TEXT_DERIVED = {"pick": _PICK}
+
+
+def _assert_design_px(name: str, key: str, design, actual, factor: float) -> None:
+    if key in _TEXT_DERIVED:
+        lo = _expected(design, factor)[0]
+        hi = int(scaled_px(220))
+        assert lo <= actual[0] <= hi, (
+            f"{name} width {actual[0]} at {factor} is outside the design "
+            f"floor..cap {lo}..{hi} (design {design})"
+        )
+        assert actual[1] == _expected(design, factor)[1], (
+            f"{name} height {actual[1]} at {factor} != {_expected(design, factor)[1]}"
+        )
+        return
+    assert actual == _expected(design, factor), (
+        f"{name} at {factor} is {actual}, expected design*factor "
+        f"{_expected(design, factor)} (design {design})"
+    )
+
+
 def test_toolbar_fixed_controls_are_design_px_at_1_0(qapp) -> None:
     snap = _snapshot(1.0, qapp)
     for name, key, design in _TB_FIXED:
-        assert snap[key] == design, (
-            f"{name} at 1.0 is {snap[key]}, expected design {design}"
-        )
+        _assert_design_px(name, key, design, snap[key], 1.0)
     assert snap["toolbar_h"] == _ROW_H
     assert snap["sort_h"] == _ROW_H
     assert snap["spinner"] == (_SPINNER, _SPINNER)
@@ -195,11 +221,7 @@ def test_toolbar_fixed_controls_scale_once_at_build(qapp) -> None:
     scaled = _snapshot(1.5, qapp)
     assert _expected(_PICK, 1.5) == (198, 51)  # sanity, not the assertion
     for name, key, design in _TB_FIXED:
-        assert scaled[key] == _expected(design, 1.5), (
-            f"{name} at 1.5 is {scaled[key]}, expected design*factor "
-            f"{_expected(design, 1.5)} (design {design}; factor^2 would be "
-            f"{(design[0] * 2, design[1] * 2)})"
-        )
+        _assert_design_px(name, key, design, scaled[key], 1.5)
         _assert_scaled_once(name, base[key], scaled[key], 1.5)
     assert scaled["toolbar_h"] == int(scaled_px(_ROW_H)) == 51
     assert scaled["sort_h"] == 51

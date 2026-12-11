@@ -38,6 +38,7 @@ from tabs.image_gallery.services.rank_fusion import (
 from tabs.image_gallery.ui.quick_look import QuickLookOverlay
 from sli_ui_toolkit.ui.widgets.atomic.text_labels import Label as _QlLabel
 from sli_ui_toolkit.widgets import Text as _QlText
+from tabs.image_gallery.tests._path_keys import path_key
 
 
 def _item(name: str, **metrics) -> SimpleNamespace:
@@ -93,7 +94,7 @@ def test_suppression_never_degrades_the_order_to_path_order() -> None:
         _item("c.png", sharpness=204.0),  # 51
     ]
     ranks = rank_series(members, mode="camera")
-    assert ranks["/gallery/c.png"] == 1, (
+    assert ranks[path_key("/gallery/c.png")] == 1, (
         "the only axis in the series is inside the floor, so suppression emptied "
         f"the aggregate and the order became alphabetical ({ranks})"
     )

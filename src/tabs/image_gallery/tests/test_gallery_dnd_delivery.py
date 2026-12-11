@@ -178,9 +178,13 @@ class _FakeDropEvent:
 
 def _internal_mime(paths: list[Path]) -> QMimeData:
     mime = QMimeData()
+    # Match the product encoding (``build_gallery_drag_mime``); a bare
+    # ``"file://" + str(path)`` is only a valid URL on POSIX.
     mime.setData(
         dnd.GALLERY_PATHS_MIME,
-        ("\n".join("file://" + str(p) for p in paths)).encode("utf-8"),
+        ("\n".join(QUrl.fromLocalFile(str(p)).toString() for p in paths)).encode(
+            "utf-8"
+        ),
     )
     mime.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
     return mime

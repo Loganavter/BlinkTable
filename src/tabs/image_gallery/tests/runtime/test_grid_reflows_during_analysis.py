@@ -186,5 +186,7 @@ def test_a_resize_does_not_turn_a_chunked_build_into_a_full_build(qtbot) -> None
         "the resize pulled the whole pool in synchronously"
     )
 
-    qtbot.wait(700)
+    # Completion, not a fixed deadline: the chunk timer's wall clock is host
+    # dependent (a Windows offscreen run needed >700 ms for 5 chunks).
+    qtbot.waitUntil(lambda: len(gv._cards_by_path) == len(items), timeout=5000)
     assert len(gv._cards_by_path) == len(items), "the chunked build never finished"

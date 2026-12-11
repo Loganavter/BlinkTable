@@ -187,7 +187,7 @@ class InterpolationFlyoutController:
             return ""
         frames: list[str] = []
         for frame in traceback.extract_stack()[:-1]:
-            filename = frame.filename
+            filename = frame.filename.replace("\\", "/")  # Windows frames need "/"
             if "/sli_ui_toolkit/" in filename:
                 frames.append(
                     f"toolkit:{os.path.basename(filename)}:{frame.lineno}:{frame.name}"

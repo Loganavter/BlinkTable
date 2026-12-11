@@ -43,7 +43,7 @@ def test_slot_drag_mime_carries_slot_id_and_image_path(tmp_path):
 
     assert bytes(mime.data(INTERNAL_SLOT_MIME)).decode("utf-8") == "3"
     assert mime.hasFormat(WORKSPACE_TAB_PATHS_MIME)
-    assert [u.toLocalFile() for u in mime.urls()] == [str(img)]
+    assert [Path(u.toLocalFile()) for u in mime.urls()] == [img]
 
     # Host strip: claims the wire and parses the paths (same code path the
     # gallery-card drag uses — no second router).

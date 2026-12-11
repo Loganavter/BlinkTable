@@ -411,7 +411,7 @@ def _action_id_literals(root: Path) -> dict[str, str]:
 
     for path in _iter_py(root):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        rel = str(path.relative_to(root))
+        rel = path.relative_to(root).as_posix()
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 name = _dotted(node.func).rsplit(".", 1)[-1]
@@ -529,7 +529,7 @@ def _mirror_reads(root: Path) -> set[str]:
 
     for path in _iter_py(root):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        rel = str(path.relative_to(root))
+        rel = path.relative_to(root).as_posix()
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute):
                 if node.attr in names and isinstance(node.ctx, ast.Load) and _state_chain(node.value):

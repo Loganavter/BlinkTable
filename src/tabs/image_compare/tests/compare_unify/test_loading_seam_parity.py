@@ -21,6 +21,7 @@ import pytest
 from PySide6.QtGui import QColor, QImage
 
 from tabs._shared import loading_pipeline as seam
+from shared.fs_paths import fs_path_key
 from tabs._shared.loading_pipeline import (
     _same_fs_path,
     cache_key_for_path,
@@ -98,14 +99,16 @@ def _write_file(path: Path, payload: bytes = b"x") -> Path:
     return path
 
 
-# --- key shape: (normpath, mtime_ns, size), boxless ---
+# --- key shape: (normpath+normcase, mtime_ns, size), boxless ---
 
 
 def test_key_shape_is_normpath_mtime_size_boxless(tmp_path):
     f = _write_file(tmp_path / "a.png", b"0123456789")
     key = cache_key_for_path(f)
-    st = os.stat(os.path.normpath(str(f)))
-    assert key == (os.path.normpath(str(f)), st.st_mtime_ns, st.st_size)
+    st = os.stat(fs_path_key(f))
+    # ``fs_path_key`` is the seam's documented identity: normpath AND
+    # normcase (Windows folds ``C:\\A`` and ``c:\\a`` onto one entry).
+    assert key == (fs_path_key(f), st.st_mtime_ns, st.st_size)
     assert len(key) == 3, "boxless: no crop/box 4th element"
 
 
@@ -123,7 +126,7 @@ def test_key_heals_textual_variants_never_equates_distinct(tmp_path):
 
 def test_key_missing_file_fails_closed(tmp_path):
     missing = tmp_path / "nope.png"
-    assert cache_key_for_path(missing) == (os.path.normpath(str(missing)), 0, 0)
+    assert cache_key_for_path(missing) == (fs_path_key(missing), 0, 0)
 
 
 def test_key_matches_ic_pipeline_cache_content_part(tmp_path):

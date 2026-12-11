@@ -77,7 +77,9 @@ def _write(path: Path, data: bytes, *, mtime_ns: int = _MTIME_NS) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def test_a_rewrite_that_restores_the_mtime_changes_the_digest(tmp_path) -> None:
+def test_a_rewrite_that_restores_the_mtime_changes_the_digest(
+    tmp_path, requires_change_time
+) -> None:
     """Same path, same ``mtime_ns``, same SIZE, different bytes -> new digest.
 
     This is the unzip / ``cp -p`` case: the stat identity the old key used is
@@ -99,7 +101,9 @@ def test_a_rewrite_that_restores_the_mtime_changes_the_digest(tmp_path) -> None:
     )
 
 
-def test_the_thumbnail_key_follows_the_content_not_the_mtime(tmp_path) -> None:
+def test_the_thumbnail_key_follows_the_content_not_the_mtime(
+    tmp_path, requires_change_time
+) -> None:
     """The key the gallery actually uses must change on that rewrite.
 
     ``cache_key_for(path, mtime_ns)`` is the pre-content call shape: it is the
@@ -221,7 +225,9 @@ def test_an_unreadable_file_says_so_instead_of_inventing_a_digest(
     assert "no content digest" in caplog.text
 
 
-def test_a_content_change_logs_one_line_naming_the_file(tmp_path, caplog) -> None:
+def test_a_content_change_logs_one_line_naming_the_file(
+    tmp_path, caplog, requires_change_time
+) -> None:
     path = _write(tmp_path / "frame.png", _PAYLOAD)
     content_digest.file_digest(path)
     _write(path, _OTHER_PAYLOAD)
@@ -256,7 +262,9 @@ def test_the_digest_is_short_and_matches_hashlib(tmp_path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_a_content_change_reaches_every_gallery_cache_key(tmp_path) -> None:
+def test_a_content_change_reaches_every_gallery_cache_key(
+    tmp_path, requires_change_time
+) -> None:
     """The four keyed stores must agree on "what file is this".
 
     Each one is asked through its own public key function, in the call shape the
