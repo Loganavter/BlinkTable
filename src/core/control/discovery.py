@@ -125,7 +125,14 @@ def _current_uid() -> int | None:
     ``os.getuid`` does not exist on Windows and there is no uid to report. The
     pointer then records ``null``, and a reader must treat an absent uid as
     "not stated" — never as a mismatch (``mcp-server/app/live.py`` does).
+
+    The platform decision is ``_IS_WINDOWS``, not the *presence* of
+    ``os.getuid``: on a POSIX host running the Windows arm (tests pin the arm),
+    a shimmed ``getuid`` must not be consulted at all — the arm has no uid to
+    report, whatever the host's module happens to carry.
     """
+    if _IS_WINDOWS:
+        return None
     getuid = getattr(os, "getuid", None)
     return int(getuid()) if callable(getuid) else None
 

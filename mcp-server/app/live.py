@@ -474,7 +474,14 @@ def current_uid() -> int | None:
     A pointer whose ``uid`` is absent (or ``null``) is "not stated", never a
     mismatch: Windows has no uid to publish, and refusing those pointers would
     make the platform's channel undiscoverable.
+
+    The platform decision is ``_IS_WINDOWS``, not the *presence* of
+    ``os.getuid``: on a POSIX host running the Windows arm (tests pin the arm),
+    a shimmed ``getuid`` must not be consulted at all — the arm has no uid to
+    report, whatever the host's module happens to carry.
     """
+    if _IS_WINDOWS:
+        return None
     getuid = getattr(os, "getuid", None)
     return int(getuid()) if callable(getuid) else None
 
@@ -1009,14 +1016,26 @@ class LiveClient:
                 sent=True,
             )
             raise self._explain_transport(failure, method, params)
-        if message.get("ok") is not True:
-            raise LiveError(str(message.get("error") or f"{method} failed"), _hint(message))
-        result = message.get("result")
-        if result is None:
-            return {}
-        if not isinstance(result, dict):
-            raise LiveError(f"{method} returned a non-object result", "report an app-side bug")
-        return result
+        try:
+            if message.get("ok") is not True:
+                raise LiveError(
+                    str(message.get("error") or f"{method} failed"), _hint(message)
+                )
+            result = message.get("result")
+            if result is None:
+                return {}
+            if not isinstance(result, dict):
+                raise LiveError(
+                    f"{method} returned a non-object result", "report an app-side bug"
+                )
+            return result
+        finally:
+            if self.transport == NAMED_PIPE:
+                # One pipe handle per exchange: ``_open_pipe`` hands back a file
+                # object, and the common one-shot caller (``LiveClient(path).call``)
+                # would otherwise leave it open until garbage collection holds a
+                # server-side connection slot.
+                self.close()
 
     def _explain_transport(
         self, exc: LiveUnavailable, method: str, params: dict | None
