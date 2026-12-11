@@ -1371,10 +1371,9 @@ def test_stdio_round_trip_over_pipes(tmp_path):
     env = dict(
         __import__("os").environ,
         PYTHONDONTWRITEBYTECODE="1",
-        # JSON-RPC on stdio is UTF-8 by spec; a redirected child on Windows
-        # otherwise encodes with the ANSI code page (cp1251 here) and dies on
-        # the first non-ASCII catalog string. Stated explicitly so the test
-        # asserts the wire contract, not the host locale.
+        # JSON-RPC on stdio is UTF-8 by spec; the transport now pins its own
+        # streams (`protocol._force_utf8`), and this row states the encoding
+        # explicitly so the test also asserts the wire contract by itself.
         PYTHONIOENCODING="utf-8",
         IMGSLI_MCP_ARTIFACTS=str(tmp_path / "artifacts"),
     )
@@ -1398,6 +1397,38 @@ def test_stdio_round_trip_over_pipes(tmp_path):
     assert by_id[4]["error"]["code"] == -32602, "unknown tool name is invalid params"
     assert by_id[5]["result"]["supportedVersions"] == ["2026-07-28"]
     assert "serving stdio" in proc.stderr
+
+
+def test_stdio_survives_a_legacy_codepage_pipe(tmp_path):
+    """A cp1251 host pipe must still carry UTF-8 JSON-RPC.
+
+    Measured before the transport pinned its streams: with
+    ``PYTHONIOENCODING=cp1251`` the child wrote the reply through the locale
+    encoding, raised ``UnicodeEncodeError`` on ``→`` (``catalog.TOOLS``) and
+    exited 1 with an EMPTY stdout — the client saw a server that vanished
+    rather than an error it could report.
+    """
+    payload = "\n".join(json.dumps(message) for message in _STDIO_MESSAGES[:3]) + "\n"
+    env = dict(
+        __import__("os").environ,
+        PYTHONDONTWRITEBYTECODE="1",
+        PYTHONIOENCODING="cp1251",
+        IMGSLI_MCP_ARTIFACTS=str(tmp_path / "artifacts"),
+    )
+    proc = subprocess.run(
+        [sys.executable, str(MCP_DIR / "app" / "server.py"), "--repo-root", str(REPO_ROOT)],
+        input=payload.encode("utf-8"),
+        capture_output=True,
+        env=env,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    # `→` in UTF-8: proof the bytes are UTF-8, not the child's code page.
+    assert b"\xe2\x86\x92" in proc.stdout, "catalog non-ASCII text must be UTF-8 on the wire"
+    lines = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines() if line.strip()]
+    assert [entry["id"] for entry in lines] == [1, 2]
+    tools = {entry["id"]: entry for entry in lines}[2]["result"]["tools"]
+    assert any("→" in (tool.get("description") or "") for tool in tools)
 
 
 def test_stdio_refuses_an_oversized_request_line(wired):

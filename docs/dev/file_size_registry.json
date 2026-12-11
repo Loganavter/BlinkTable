@@ -36,10 +36,10 @@
       "path": "src/core/secret_store.py",
       "limit": 500,
       "marker": "Audit-Meta:",
-      "raw": "pattern=single-resolver reason=\"one secret backend resolver: the mode probe, the keyring/encrypted-file/session implementations, the legacy migration and the test-isolation guard must agree about which backend is active; splitting them would reintroduce the stale-probe class this file exists to centralise.\"",
+      "raw": "pattern=single-resolver reason=\"one secret backend resolver: the mode probe, the keyring/dpapi/encrypted-file/session implementations, the legacy migration and the test-isolation guard must agree about which backend is active; splitting them would reintroduce the stale-probe class this file exists to centralise.\"",
       "parsed": {
         "pattern": "single-resolver",
-        "reason": "one secret backend resolver: the mode probe, the keyring/encrypted-file/session implementations, the legacy migration and the test-isolation guard must agree about which backend is active; splitting them would reintroduce the stale-probe class this file exists to centralise."
+        "reason": "one secret backend resolver: the mode probe, the keyring/dpapi/encrypted-file/session implementations, the legacy migration and the test-isolation guard must agree about which backend is active; splitting them would reintroduce the stale-probe class this file exists to centralise."
       }
     },
     {
