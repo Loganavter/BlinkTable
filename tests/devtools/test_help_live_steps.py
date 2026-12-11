@@ -235,12 +235,22 @@ def test_ui_press_and_action_steps_forward_the_control_verb_params(tmp_path):
 
     help_live.run_steps(client, figure, tmp_path / "samples")
 
-    assert client.calls == [
+    # ``@samples`` is expanded textually (``str(samples) + "/forest.png"``), so
+    # the spelling carries the recipe's ``/`` after a native base on Windows.
+    # Compare the PATH, not the separator spelling.
+    calls = [
+        (
+            kind,
+            {**kwargs, "path": Path(kwargs["path"])} if "path" in kwargs else kwargs,
+        )
+        for kind, kwargs in client.calls
+    ]
+    assert calls == [
         ("ui_press", {"id": "@image_compare.swap", "release": False, "hold_ms": 250}),
         # ``action`` is the recipe spelling of the same control verb.
         ("run_action", {"action_id": "image_compare.video_editor"}),
         ("run_action", {"action_id": "image_compare.record"}),
-        ("open_properties", {"path": str(tmp_path / "samples" / "forest.png")}),
+        ("open_properties", {"path": tmp_path / "samples" / "forest.png"}),
     ]
 
 

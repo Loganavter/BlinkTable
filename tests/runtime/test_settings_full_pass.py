@@ -24,6 +24,7 @@ not import tab internals — tests/contracts/test_root_tests_no_tab_internals_le
 from __future__ import annotations
 
 import ast
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QSettings, QStandardPaths
@@ -91,6 +92,24 @@ def _equal(a, b) -> bool:
     return a == b
 
 
+def _native_store_is_file_backed() -> bool:
+    """Does the platform's NATIVE org/app store live in an INI-style file?
+
+    Probed from the resolved ``fileName()`` (``.ini``/``.conf``), never from
+    ``sys.platform``: on Windows the native format is the registry, whose
+    ``fileName()`` is an ``HKEY_...`` path and which ``QSettings.setPath``
+    cannot redirect. Without a file store this suite would write the real user
+    profile, so it must not run there.
+    """
+    store = QSettings(
+        QSettings.Format.NativeFormat,
+        QSettings.Scope.UserScope,
+        SETTINGS_ORG,
+        SETTINGS_APP,
+    )
+    return Path(store.fileName()).suffix.lower() in {".ini", ".conf"}
+
+
 def _redirect_qsettings(tmp_path):
     """Point org/app QSettings at an isolated ini file.
 
@@ -105,6 +124,13 @@ def _redirect_qsettings(tmp_path):
     redirect is process-global; the tests must never write to the real
     user config).
     """
+    if not _native_store_is_file_backed():
+        pytest.skip(
+            "the native org/app QSettings store is the registry on this "
+            "platform; QSettings.setPath cannot redirect it and this suite "
+            "would write the real user profile — restore by making the "
+            "settings layer accept an explicit file-backed store"
+        )
     previous_format = QSettings.defaultFormat()
     previous_path = QStandardPaths.writableLocation(
         QStandardPaths.StandardLocation.ConfigLocation

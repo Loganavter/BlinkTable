@@ -1371,6 +1371,11 @@ def test_stdio_round_trip_over_pipes(tmp_path):
     env = dict(
         __import__("os").environ,
         PYTHONDONTWRITEBYTECODE="1",
+        # JSON-RPC on stdio is UTF-8 by spec; a redirected child on Windows
+        # otherwise encodes with the ANSI code page (cp1251 here) and dies on
+        # the first non-ASCII catalog string. Stated explicitly so the test
+        # asserts the wire contract, not the host locale.
+        PYTHONIOENCODING="utf-8",
         IMGSLI_MCP_ARTIFACTS=str(tmp_path / "artifacts"),
     )
     proc = subprocess.run(
@@ -1378,6 +1383,7 @@ def test_stdio_round_trip_over_pipes(tmp_path):
         input=payload,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env=env,
         timeout=120,
     )

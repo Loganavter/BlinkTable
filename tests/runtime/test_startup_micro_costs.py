@@ -27,6 +27,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import QSettings, QStandardPaths
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -248,8 +249,29 @@ class _CountingSettings:
         return getattr(self.inner, name)
 
 
+def _native_store_is_file_backed() -> bool:
+    """Probe the resolved NATIVE org/app store — a file, or the Windows registry.
+
+    ``QSettings.setPath`` cannot redirect the registry backend, and both tests
+    that redirect would otherwise read/write the real user profile.
+    """
+    store = QSettings(
+        QSettings.Format.NativeFormat,
+        QSettings.Scope.UserScope,
+        "improve-imgsli",
+        "improve-imgsli",
+    )
+    return Path(store.fileName()).suffix.lower() in {".ini", ".conf"}
+
+
 def _redirect_qsettings(tmp_path: Path):
     """Point org/app QSettings at an isolated ini (never the real config)."""
+    if not _native_store_is_file_backed():
+        pytest.skip(
+            "the native org/app QSettings store is the registry on this "
+            "platform, so the redirect is a no-op and the test would read the "
+            "real user profile — restore with an explicit file-backed store"
+        )
     previous_format = QSettings.defaultFormat()
     previous_path = QStandardPaths.writableLocation(
         QStandardPaths.StandardLocation.ConfigLocation

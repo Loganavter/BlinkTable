@@ -26,6 +26,21 @@ def _quiet_ui():
     return launcher.UI(progress=False)
 
 
+def _editable_target(requirements_text: str) -> Path:
+    """The path of the single ``-e``/``--editable`` line, compared as a path.
+
+    pip accepts both separators; the resolver may spell the same directory with
+    ``/`` or ``\\`` depending on the platform, so assert the PATH it names, not
+    the text.
+    """
+    for line in requirements_text.splitlines():
+        stripped = line.strip()
+        for flag in ("-e ", "--editable "):
+            if stripped.startswith(flag):
+                return Path(stripped[len(flag):].strip())
+    raise AssertionError(f"no editable requirement in: {requirements_text!r}")
+
+
 def test_venv_python_resolves_posix_then_windows(tmp_path):
     posix = tmp_path / "bin" / "python"
     posix.parent.mkdir()
@@ -228,7 +243,7 @@ def test_resolve_requirements_resolves_editable_sibling(tmp_path, monkeypatch):
 
     resolved = launcher.resolve_requirements(reqs, tmp_path)
     text = resolved.read_text(encoding="utf-8")
-    assert f"-e {sibling.resolve()}" in text
+    assert _editable_target(text) == sibling.resolve()
     assert "pyvips" in text
     assert "Markdown==3.8" in text
 
@@ -264,7 +279,7 @@ def test_resolve_requirements_uses_env_toolkit_dir(tmp_path, monkeypatch):
     reqs.write_text("-e ../sli-ui-toolkit\n")
 
     resolved = launcher.resolve_requirements(reqs, tmp_path)
-    assert f"-e {env_dir.resolve()}" in resolved.read_text(encoding="utf-8")
+    assert _editable_target(resolved.read_text(encoding="utf-8")) == env_dir.resolve()
 
 
 def test_ensure_venv_ready_isolates_pip_and_resolves_reqs(tmp_path, monkeypatch):

@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from devtools import scenario_cost
+from _platform_capabilities import requires_af_unix
 
 CARD = {"id": "gallery#0/grid.t0@workspace.image_gallery", "role": "card",
         "visible": True, "enabled": True}
@@ -413,6 +414,7 @@ def test_overlay_is_blocked_only_when_neither_nav_signal_exists(tmp_path):
     assert client.methods.count("ui_elements") == 1
 
 
+@requires_af_unix
 def test_discover_socket_honours_the_explicit_env_override(tmp_path):
     path = tmp_path / "control.sock"
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

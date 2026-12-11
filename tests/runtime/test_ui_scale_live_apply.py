@@ -111,7 +111,15 @@ def test_ui_scale_live_apply_roundtrip(qtbot):
     scaled_strip_h = round(before[0] * 1.5)
     scaled_btn = (round(before[1][0] * 1.5), round(before[1][1] * 1.5))
     assert strip.height() == scaled_strip_h
-    assert strip._buttons[0].size().toTuple() == scaled_btn
+    actual_btn = strip._buttons[0].size().toTuple()
+    # A composite button width sums design px AND whatever the native widget
+    # style contributes (margins/minimums it does not know about UiScale), so
+    # the scaled total can be a pixel or two off the naive product. The
+    # property under test is "it followed the factor", not integer identity:
+    # 1.0x and 2.25x (double scaling) stay outside this band.
+    assert abs(actual_btn[0] - scaled_btn[0]) <= 2, (before, actual_btn, scaled_btn)
+    assert actual_btn[1] == scaled_btn[1]
+    assert actual_btn[0] > before[1][0], "the button width must actually grow"
     # The bar grows to fit its scaled minimums (text-height component may
     # scale differently, so assert growth + no clipping, not exact ratio).
     assert bar.height() >= round(before[2] * 1.5) - 3
