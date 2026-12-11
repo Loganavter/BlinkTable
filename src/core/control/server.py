@@ -1,3 +1,4 @@
+# Audit-Meta: pattern=single-owner reason="one dispatcher: the start/stop lifecycle, the client registry, the modal-ack watchdog, the refusal envelopes and the pointer publication are one set of invariants over one QLocalServer; the class docstring is the contract and a split would separate the rules from the code that keeps them."
 """The in-app control server: a ``QLocalServer`` on the runtime endpoint.
 
 Started by ``src/__main__.py`` when ``IMGSLI_CONTROL=1`` and stopped on

@@ -1,3 +1,4 @@
+# Audit-Meta: pattern=single-owner reason="one discovery vocabulary: the endpoint rule, the runtime directory, the pointer, the peer check, the press_keys grammar and the live surface listing must agree, and the two sides of the channel already drifted once when they kept their own copy of the directory rule; splitting these would recreate that."
 r"""Local primitives + discovery artifacts for the in-app control channel.
 
 A running app publishes where to reach it, and the host MCP server finds it
