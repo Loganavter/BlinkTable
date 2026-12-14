@@ -1,0 +1,5 @@
+# Comment-residue baseline; regenerate with --update-baseline after a reviewed prune.
+src/tabs/image_gallery/tests/runtime/test_profile_selector_warm_matrix.py	2
+src/tabs/image_gallery/ui/grid_view/series.py	2
+src/tabs/image_gallery/widget.py	1
+src/ui/widgets/unified_list_picker/style.py	2
