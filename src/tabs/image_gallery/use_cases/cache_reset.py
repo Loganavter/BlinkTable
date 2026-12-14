@@ -392,40 +392,22 @@ def _keep_ai_axis_set(owner, profile) -> None:
 def clear_metrics_caches(owner, *, paths=None) -> dict:
     """Clear the measured-metrics caches (in-memory + disk). Never raises.
 
-    *paths* narrows the per-item clear (the card menu passes its file-manager
-    targets); ``None`` means every item of ``owner.state.items``. The MEASURED
-    stores are always swept whole: each adapter owns a namespace keyed by
-    series/pair/content identity, not by one card's path, so a scoped delete
-    cannot express "drop the pins this card was part of" (the adapter's own
-    ``reset`` is the only clear it offers). Returns an honest summary:
-    ``{"items": n, "ai_files": n, "profiles": n, "jev_files": n,
-    "vlm_files": n, "pairwise_verdicts": n}`` — the cache counts come from the
-    adapters that dropped them, the item count from the per-item clear.
+    *paths* narrows the per-item clear to the card menu's file-manager targets;
+    ``None`` means every item of ``owner.state.items``. MEASURED stores are
+    always swept whole: each adapter's namespace is keyed by series/pair/content
+    identity, not one card's path, so a scoped delete cannot express "drop the
+    pins this card was part of" — ``reset`` is its only clear. TWO SCOPES:
+    ``items`` counts cards cleared; stores are pool-wide. Summary: ``{"items":
+    n, "ai_files": n, "profiles": n, "jev_files": n, "vlm_files": n,
+    "pairwise_verdicts": n}`` plus ``targets``/``pool``, target_scope, stores_scope, ``stores`` (:data:`STORE_SCOPE_NAMES`) and one INFO line.
 
-    TWO SCOPES, BOTH NAMED (owner report 2026-10-27: "выбрал 2 — обработалось
-    100"): ``items`` counts the cards whose visible state was cleared
-    (``paths``), while the measured stores are pool-wide by construction. The
-    summary therefore also carries ``targets``/``pool`` (the two sizes), the
-    target_scope ("targets" or "pool"), stores_scope ("global") and
-    ``stores`` (:data:`STORE_SCOPE_NAMES`), and ONE INFO
-    line states the same thing in log.txt — otherwise the widening was
-    readable only from this docstring.
+    Cleared items lose rank state and VLM verdict/brief fields (:func:`_clear_item`);
+    ``state.tie_breaks``/``state.series_priority`` are emptied, cards re-stamped unranked and repainted BEFORE this returns.
 
-    Cleared items lose their metric-derived rank state AND their VLM verdict /
-    brief fields (see :func:`_clear_item`); the in-memory verdict maps
-    (``state.tie_breaks``, ``state.series_priority``) are emptied as well — the
-    Jev hint through the controller's own seam, so the per-series attention
-    marker is re-stamped too — and the bound cards are re-stamped unranked and
-    repainted BEFORE this returns; a reset must look reset immediately, not
-    after the async pass repaints.
-
-    A HARD BARRIER: the first action advances both current-work tokens and
-    retires the in-flight ledgers (``use_cases.reset_barrier`` /
-    :func:`~tabs.image_gallery.use_cases.reset_barrier.clear_delivery_ledgers`),
-    so no pre-reset delivery can land after this returns. The adapters' work
-    generations are advanced in the same window (``backend.reset()`` below), which
-    is what stops a worker-thread PIN — a write that never passes through a
-    landing seam — from re-filling a store this call just emptied.
+    A HARD BARRIER: first advance both current-work tokens and retire the
+    in-flight ledgers (``use_cases.reset_barrier`` /
+    :func:`~tabs.image_gallery.use_cases.reset_barrier.clear_delivery_ledgers`);
+    no pre-reset delivery lands after this returns. Adapter generations advance in the same window (``backend.reset()``), stopping a worker-thread PIN from re-filling a store this call just emptied.
     """
     summary = {
         "items": 0,

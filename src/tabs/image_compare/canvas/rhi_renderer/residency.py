@@ -791,88 +791,31 @@ class TileResidencyRealizer(TileResidencyRealizerBase):
         crop_service: object | None = None,
         crop_boxes: tuple[object | None, object | None] | None = None,
     ) -> bool:
-        """Viewport-driven partial residency (docs/dev/
-        TILED_RENDERING_DESIGN.md Phase 2): for each side whose grid is
-        multi-tile, crops+uploads whichever tiles ``tile_service`` decides
-        should be resident (visible rect plus a residency margin ring) and
-        aren't already, and evicts whatever
-        ``tile_service.evict_over_budget()`` decides to reclaim -- see
-        ``engine.cache.residency.realize_specs`` for the shared loop
-        this delegates to. Tiles are cropped from the full-resolution
-        QImage cached at ``widget.runtime_state._texture_upload_cache``
-        (the same cache ``restore_texture_uploads`` uses to survive context
-        loss). That cache is bounded (docs/dev/rendering/
-        tile-rendering-system.md Phase 2) and can evict an unused side/diff
-        entry between frames; if this side's entry was evicted, it's
-        transparently re-decoded here from the still-retained PIL source
-        before cropping -- see ``_pil_image_for_texture_key``.
+        """Viewport-driven partial residency: for each multi-tile side, crop and
+        upload the tiles the service selects (visible rect plus margin ring),
+        delegate the loop to ``engine.cache.residency.realize_specs``, and evict over budget. Tiles come from the full-resolution QImage at
+        ``widget.runtime_state._texture_upload_cache``; a missing entry is
+        re-decoded from the retained PIL source (``_pil_image_for_texture_key``).
+        Design: ``docs/dev/rendering/TILED_RENDERING_DESIGN.md`` and
+        docs/dev/rendering/tile-array-atlas-plan.md (internal docs repo).
 
-        ``diff_key`` (Phase 4): the diff overlay is treated as a third
-        "side" positioned like image1 (same letterbox), since diff is
-        always computed at image1's aspect/content window regardless of
-        which pixel resolution either happens to be at right now.
+        ``diff_key`` is a third "side" positioned like image1: diff is computed
+        at image1's aspect/content window regardless of either side's resolution.
 
-        ``extra_protect_keys`` (docs/dev/rendering/tile-array-atlas-plan.md
-        Phase 2 fallback-LOD finding): keys whose already-resident tiles
-        should be protected from this call's eviction pass without doing
-        any upload/visibility work for them -- used to keep a previous LOD
-        level's tiles alive as a fallback draw source while the current
-        target level's tiles are still uploading, instead of evicting the
-        old level's tiles the moment the new level's keys take over
-        ``texture_keys``/``diff_key``.
+        ``extra_protect_keys`` protects already-resident tiles from this call's
+        eviction without uploading — keeps a previous LOD level alive as a
+        fallback draw source while the new level uploads. ``capture_uv_rect`` overrides the viewport rect with explicit 0..1 fractions of the target's
+        own full image (no letterbox), for callers that know the sampled region
+        (e.g. the magnifier's ``OverlaySlot.uv_rect``).
 
-        ``capture_uv_rect`` (magnifier fallback-LOD/black-tile fix): overrides
-        the viewport-derived visible rect with an explicit ``(left, top,
-        right, bottom)`` fraction of the *target key's own* full image (0..1),
-        bypassing letterbox mapping entirely. Used when the caller already
-        knows precisely which region of a texture role will be sampled
-        independent of the main canvas's own zoom/pan -- e.g. the magnifier's
-        ``source_*`` realize call, which must resolve tiles under the
-        overlay's capture window (``OverlaySlot.uv_rect``) rather than
-        whatever the base canvas's ``viewport_zoom``/``viewport_offset``
-        would imply (at canvas zoom <= 1 that spans the whole image, vastly
-        exceeding the per-frame upload budget and leaving the magnifier's
-        actual capture area perpetually non-resident).
-
-        ``dirty_layers`` (Phase 9): pass a shared ``dict[int, set[int]]``
-        across every ``realize_tile_plan`` call this frame and, once
-        ``updates`` has been submitted (mip generation reads the just-uploaded
-        pixels, so it must run after they've actually landed on the GPU, not
-        just been enqueued), call ``generate_all_dirty_mips`` for each dirtied
-        ``(array_index, layer)`` pair. Omit it (the default) to get the old,
-        simpler but O(_ARRAY_CAPACITY)-per-dirty-tile whole-array
-        ``generateMips`` behavior instead -- only ``RhiCanvasRenderer.render``
-        needs the per-layer path; anything else calling this directly (tests)
-        is unaffected.
-
-        Returns ``True`` if any key still has tiles left to upload after
-        this call (budget-limited) -- callers use this to know whether the
-        current call's residency is a stable, fully-realized end state or
-        still mid-transition (see ``RhiCanvasRenderer``'s last-good-level
-        promotion, which only promotes once this is ``False``).
-
-        ``self.last_rekeyed_keys`` is *not* reset at the top of this call:
-        ``RhiResources.upload_source`` (the eager whole-image/diff-role
-        upload path, run earlier in the same frame via
-        ``apply_pending_uploads``) can also rekey a same-slot swap into this
-        same dict, and both must survive until the frame's caller
-        (``RhiCanvasRenderer.render``) has read them. That caller resets the
-        dict once at the top of each frame, before either upload path runs;
-        callers of this method directly (tests, tools) that skip that reset
-        get an accumulating dict across calls instead -- harmless as long as
-        they check state right after the call they care about.
-
-        W3a (crop): ``crop_service`` selects the session crop service
-        (auto-resolved from the widget's Store when ``None``);
-        ``crop_boxes`` optionally overrides the resolved raw
-        ``(box1, box2)`` pair (full-source coords; ``None`` per slot). Each
-        stored/source key's grid registers on its *box-clipped* size and
-        tiles crop through a ``BoxCroppedStoreView`` (stores) or a
-        box-cropped QImage, so full-frame memmaps need no bake. A ``None``
-        box keeps today's behavior identically. The magnifier path
-        (``capture_uv_rect`` set) stays full-frame: its capture UVs are
-        full-frame fractions owned by another crew. The diff role has no
-        file path and is never clipped."""
+        ``dirty_layers`` collects ``(array_index, layer)`` pairs for post-upload
+        ``generate_all_dirty_mips``; omit for whole-array ``generateMips``.
+        ``self.last_rekeyed_keys`` is NOT reset here — ``RhiResources.upload_source``
+        may add same-slot rekeys earlier in the frame; the caller resets per
+        frame. ``crop_service``/``crop_boxes`` clip grids to a crop box; magnifier
+        stays full-frame. Returns ``True`` if any key still has tiles to upload
+        (budget-limited).
+        """
         # Callers that need to defer mip regeneration until after `updates`
         # is submitted (see generate_all_dirty_mips) pass their own dict in and
         # read it back; anyone else gets the old whole-array-generateMips
