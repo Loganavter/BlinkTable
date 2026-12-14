@@ -261,7 +261,8 @@ and a rule for one tree belongs in that tree's `AGENTS.md`.
 
 ```bash
 python3 scripts/check_comment_residue.py --root src --root tests --root scripts --baseline scripts/comment_residue_baseline.txt
-python3 scripts/check_comment_citations.py --root src --root tests --allow scripts/comment_citations_allow.txt --baseline scripts/comment_citations_baseline.txt
+# The canonical citation gate needs the toolkit sibling, as the CI job has it.
+python3 scripts/check_comment_citations.py --extra-root ../sli-ui-toolkit/src --allow scripts/comment_citations_allow.txt
 ```
 
 ## Known Constraints
