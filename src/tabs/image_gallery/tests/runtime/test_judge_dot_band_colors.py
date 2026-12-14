@@ -1,8 +1,6 @@
 """Dot COLOUR codes the SCORE (band), never the instrument (owner 2026-10-27).
 
-Owner report: "цветовое обозначение на точках везде голубое — по ним нельзя с
-одного взгляда ориентироваться, а только при наведении с тултипом". Every
-MEASURED judge dot painted ``_accent_color()`` (one blue token), so a card with a
+Every MEASURED judge dot painted ``_accent_color()`` (one blue token), so a card with a
 90 / 60 / 20 scorecard read as three identical dots and the eye had to hover to
 learn anything. The owner's rule: **colour = the score**, for a registry axis and
 a judge-named axis alike — one number, one colour, whichever instrument produced

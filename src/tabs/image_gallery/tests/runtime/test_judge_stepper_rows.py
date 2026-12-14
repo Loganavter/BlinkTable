@@ -1,8 +1,8 @@
 """The two judge-cost rows are Steppers, not bare text fields.
 
 Why (2026-10-25): both rows were ``SpinBox`` — a ``CustomLineEdit`` — so they
-read as plain text fields with no way to step a value by mouse (owner report:
-"какой-то дебил сделал здесь lineedit"). ``Stepper`` (toolkit PR #120) adds the
+read as plain text fields with no way to step a value by mouse. ``Stepper``
+(toolkit PR #120) adds the
 ▲/▼ gutter that ``TimeLineEdit`` already had.
 
 This test pins the wiring: the widget type, the per-row step size, the visible
