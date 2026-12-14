@@ -280,7 +280,7 @@ class ImageGalleryWidget(QWidget):
         # files stay on disk, so "pick a folder" would mislead.
         self._empty_view_text = _tr("image_gallery.empty_view", "No images in view.")
         # Not added to layout to match svg (no extra label row) — kept as hidden compat shim
-        # root.addWidget(self._folder_label)  # svg v2 has no folder label, only stats
+        # svg v2 has no folder label, only stats
 
         # Empty state (S0: DropZoneLabel + DragDropOverlay) — should fill when grid hidden
         self._empty_state = GalleryEmptyState(self, translate=(context._tr if context is not None else None))
