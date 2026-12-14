@@ -629,9 +629,10 @@ def test_no_reset_entry_widens_a_resolved_scope_to_the_pool() -> None:
 
 # --- ONE scope for every gallery action (2026-10-27 unification) ------------
 #
-# Owner report: "выбрал 2 карточки — обработалось 100, и наоборот". Each test
-# below is RED on the pre-unification tree and pins one of the five independent
-# resolvers that used to coexist (Ctrl+A over the pool, visible∩12 for the domain
+# A two-card selection processed the whole pool, and vice versa (owner report
+# 2026-10-27). Each test below is RED on the pre-unification tree and pins one
+# of the five independent resolvers that used to coexist (Ctrl+A over the pool,
+# visible∩12 for the domain
 # switch, selected[0] for B, a single card for Quick Look, pool for Run triage).
 
 

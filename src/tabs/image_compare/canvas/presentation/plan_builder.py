@@ -60,10 +60,8 @@ def _box_clipped_live_inputs(store, display_image1, display_image2, crop_boxes=N
     ``PipelineCacheState`` carries the pixel/preview/unify mirrors only, so the
     legacy ``pipeline.crop_service`` lookup below is always ``None`` there —
     reading it alone left every cropped pair with the uncropped source aspect
-    on the canvas basis (owner report: "cropping black areas does not
-    recalculate the aspect ratio of the whole displayed comparison"). ``None``
-    keeps the legacy slot lookup for test fakes that install the service
-    there.
+    on the canvas basis. ``None`` keeps the legacy slot lookup for test fakes
+    that install the service there.
     """
     try:
         from shared.image_processing.image_dims import get_image_dims

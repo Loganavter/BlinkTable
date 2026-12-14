@@ -255,9 +255,8 @@ def _ctx_reset_metrics(owner, path: Path, targets=None) -> None:
     whole selection when the clicked card is selected, else the clicked card
     alone — and that resolved scope IS what gets cleared. Until 2026-10-27 this
     handler resolved the scope and then passed ``paths=None`` (the whole pool),
-    so a three-card selection zeroed every card of the tab (owner report:
-    "Почему я выделил 3 изображения, а он экшн повесил на все, которые есть в
-    вкладке?"). An empty scope clears nothing — no widening. Never raises.
+    so a three-card selection zeroed every card of the tab. An empty scope
+    clears nothing — no widening. Never raises.
 
     TWO scopes, both REPORTED since wave 2 (2026-10-27): the per-card item state
     is cleared for the resolved targets, while the per-backend measured stores

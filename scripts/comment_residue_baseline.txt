@@ -1,8 +1,2 @@
 # Comment-residue baseline; regenerate with --update-baseline after a reviewed prune.
-src/tabs/image_compare/canvas/presentation/plan_builder.py	1
-src/tabs/image_gallery/tests/runtime/test_ai_cache_identity.py	1
-src/tabs/image_gallery/tests/runtime/test_gallery_action_scope.py	1
-src/tabs/image_gallery/tests/runtime/test_judge_dot_band_colors.py	1
-src/tabs/image_gallery/tests/runtime/test_judge_stepper_rows.py	1
-src/tabs/image_gallery/ui/card/context_actions.py	1
 src/ui/widgets/unified_list_picker/style.py	2

@@ -281,7 +281,7 @@ def test_identity_rejects_a_different_base_url(tmp_path, monkeypatch) -> None:
 
 
 def test_the_gallery_mode_does_not_split_the_cache(tmp_path, monkeypatch) -> None:
-    """Owner, 2026-10-26: "why camera? it is not needed in VLM mode."
+    """The mode is not needed in VLM mode (owner decision 2026-10-26).
 
     The mode never reached the question (the axis set is the PROFILE's), yet it
     was the coarsest field in the KEY — and the analyse path filled it
