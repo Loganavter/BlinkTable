@@ -65,34 +65,18 @@ def set_current_image_data(store, image_number: int, image, path, display_name) 
 def swap_current_pair(store) -> bool:
     """Swap the pair's two *current* images through the dispatcher.
 
-    A swap is ONE user-visible transition, so it must be published as one
-    copy-on-write document+viewport batch — never by mutating
-    ``DocumentModel.image_list1/image_list2`` in place. The in-place write was
-    a Store-contract violation with an identity consequence: the pair's PATHS
-    moved underneath every consumer that already held the document (undo
-    snapshot, feature-worker snapshot, persistence capture, a listener that
-    re-reads on a later ``document`` emit) while the paired
-    ``image_state.image1/2`` pixels did not move with them, and no
-    ``document`` scope was emitted, so nothing re-read the new pairing. A
-    consumer left in that state resolves slot N's path to the OTHER slot's
-    pixels for the frames until something else republishes the pair — the
-    canvas then draws the other slot's content in this slot (owner report
-    2026-10-27: a pair swap/replace flashing an image from the other slot or
-    the previous one).
+    ONE user-visible transition: publish one copy-on-write document+viewport batch, never mutate ``DocumentModel.image_list1/image_list2`` in place. That
+    in-place write broke the Store contract with an identity consequence — paths
+    moved under holders of the old document (undo, feature-worker, persistence,
+    later listeners) while ``image_state.image1/2`` pixels did not, and no
+    ``document`` emit told them to re-read, so slot N resolved to the OTHER
+    slot's pixels until republished (decision 2026-10-27).
 
-    Indexes are untouched: each list keeps its length and the current item is
-    exchanged in place, so the pair's paths still derive from
-    ``image_listN[current_indexN]`` and now name the image the viewport slot
-    just received.
+    Indexes are untouched: paths still derive from ``image_listN[current_indexN]``.
 
-    No geometry invalidation: a swap exchanges the two images of ONE pair, so
-    the comparison envelope ``max(w1,w2) x max(h1,h2)`` is unchanged (#737 —
-    zeroing ``pixmap_width/height`` dropped the declared-visible loupe for a
-    couple of frames). ``swap_all_image_data`` keeps its invalidation: there
-    the current images themselves change.
-
-    Returns ``False`` (nothing dispatched) when either slot has no current
-    item, which is the legacy early-return behaviour.
+    No geometry invalidation: ``max(w1,w2) x max(h1,h2)`` is unchanged (#737 —
+    zeroing ``pixmap_width/height`` dropped the loupe briefly); ``swap_all_image_data`` keeps its invalidation. Returns ``False`` (nothing
+    dispatched) if either slot has no current item.
     """
     dispatcher = store.get_dispatcher()
     if dispatcher is None:

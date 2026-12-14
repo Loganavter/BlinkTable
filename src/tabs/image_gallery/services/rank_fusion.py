@@ -129,37 +129,22 @@ _mode_id = mode_id
 def measured_axes_for(mode=None, *, profile=None, domain=None) -> tuple[str, ...]:
     """Every axis of the ACTIVE PROFILE — its own list, or ``NoProfileYet``.
 
-    Owner design (``task-profile-granularity-and-axis-reporting``, 2026-10-26):
-    "the axis set is the ACTIVE PROFILE'S OWN list — free-form names the judge
-    gave (name + definition + scale + direction) plus any registry ids the
-    profile carries. There is NO reconciliation with the internal registry:
-    free-form names are first-class, they carry the per-card numbers and they
-    rank."
+    Resolver order: with a profile, return ``profile.axis_ids`` (registry half, pool-filtered, ordered by ``metric_profile``) then the judge-NAMED axes
+    (``profile.axis_entries``), de-duplicated, in profile order. A local
+    detector is OPTIONAL enrichment for a registry axis, never a gate: a
+    judge-named axis has no local producer and still ranks (:func:`_axis_vector`
+    reads its number). Decision 2026-10-26: free-form judge names are
+    first-class; there is NO reconciliation with the internal registry.
 
-    So this resolver returns ``profile.axis_ids`` (registry half, pool-filtered
-    and ordered by ``metric_profile``) followed by the axes the judge NAMED
-    (``profile.axis_entries``), de-duplicated, in profile order. A local detector
-    is OPTIONAL enrichment for a registry axis and never a gate — a judge-named
-    axis has no local producer by construction, and it still ranks
-    (:func:`_axis_vector` reads its number from the scorecard).
+    No mode-mapping fallback for a profile any more (ADR 009 A3): a profile
+    with no axis is ``NoProfileYet`` naming its owner — an empty AI profile
+    used to fall through to LOCAL mode axes, handing the prompt, Jev vector,
+    card dots and pairwise payload a detector axis set.
 
-    **No mode-mapping fallback for a profile any more** (ADR 009 A3). A profile
-    that carries no axis is a backend with nothing to measure, so it is
-    ``NoProfileYet`` naming its owner: an EMPTY AI profile used to fall through
-    to the LOCAL mode axes, which handed the judge's prompt, Jev vector, card
-    dots and pairwise payload a detector axis set (four live chains,
-    ``tests/isolation/test_ai_profile_fallback_dies.py``).
-
-    **No profile-free door either** (free-axes W4, owner rule 2026-10-27). A
-    caller that DECLARES the AI domain (``domain="ai"`` — the pairwise
-    refinement, the scorecard prompt, the dots/rows) and passes no profile gets
-    the same typed refusal: the mode mapping is the LOCAL backend's own artifact
-    and is never substituted for a judge run, not even as a default. Without a
-    declared domain (every Algorithms caller, and the huge part of the tree that
-    asks for the mode mapping) the answer is unchanged:
-    ``profile_for_mode`` reached through ``backends.algorithms``
-    (``axes_for_mode``), which is exactly what ``profile_for_series`` falls back
-    to when a series has no discriminating measurement yet.
+    No profile-free door either (free-axes W4, owner rule 2026-10-27): declaring
+    the AI domain (``domain="ai"``) with no profile gets the same typed refusal
+    — mode mapping is the LOCAL backend's artifact, never substituted for a
+    judge run. Without a declared domain, ``profile_for_mode`` via ``backends.algorithms`` (``axes_for_mode``) still answers, as ``profile_for_series`` falls back to.
     """
     if profile is not None:
         axes = _profile_axis_names(profile)
