@@ -29,7 +29,6 @@ from engine.overlay import (
 )
 from engine.frame.context import make_ids
 from tabs.multi_compare.scene.passes.labels import LabelsOverlaySource
-from tabs.multi_compare.scene.projection import layer_fit_scale
 from ui.canvas_infra.scene.pass_contract import (
     CanvasRenderPass,
     SceneVisibility,
@@ -146,35 +145,47 @@ def raster_signature(ctx: Any) -> tuple:
         int(getattr(settings, "text_alpha_percent", 100) or 100),
     )
 
+    # Signature of the raster's *actual paint inputs* (the cell rects and
+    # the image-bottom anchor ``_image_bottom_fb`` computes), not raw
+    # zoom/pan_y: at zoom >= ~1.5 the image bottom clamps to the cell edge
+    # and further zoom ticks produce a byte-identical raster, so keying on
+    # raw zoom forced a fullscreen QImage + bytes copy + 10 MB upload every
+    # tick for nothing (measured 2026-12-16: ~5.9 ms per zoom tick).
+    offset = getattr(ctx, "offset", (0.0, 0.0))
+    ox, oy = float(offset[0]), float(offset[1])
+    scale = float(getattr(ctx, "scale", 1.0))
+    fb = getattr(ctx, "framebuffer_size", (0.0, 0.0))
     layers = []
     for layer in getattr(composition, "layers", ()) or ():
         label = getattr(layer, "label", None)
         text = str(getattr(label, "text", "") or "") if label is not None else ""
+        if not text:
+            continue
         lx, ly, lw, lh = layer.rect
-        fit_x, fit_y = layer_fit_scale(layer.image, lw, lh)
+        cell_y_fb = oy + float(ly) * scale
+        cell_h_fb = float(lh) * scale
         layers.append(
             (
-                int(lx),
-                int(ly),
-                int(lw),
-                int(lh),
                 text,
-                float(getattr(layer, "zoom", 1.0)),
-                float(getattr(layer, "pan_y", 0.0)),
-                float(fit_x),
-                float(fit_y),
+                ox + float(lx) * scale,
+                cell_y_fb,
+                float(lw) * scale,
+                cell_h_fb,
+                _SOURCE._image_bottom_fb(
+                    layer,
+                    cell_y_fb=cell_y_fb,
+                    cell_h_fb=cell_h_fb,
+                    lw=lw,
+                    lh=lh,
+                ),
             )
         )
 
-    offset = getattr(ctx, "offset", (0.0, 0.0))
-    fb = getattr(ctx, "framebuffer_size", (0.0, 0.0))
     return (
         int(getattr(composition, "canvas_w", 1)),
         int(getattr(composition, "canvas_h", 1)),
         tuple(layers),
         settings_sig,
-        float(getattr(ctx, "scale", 1.0)),
-        (float(offset[0]), float(offset[1])),
         (float(fb[0]), float(fb[1])),
     )
 

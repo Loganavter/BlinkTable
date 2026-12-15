@@ -19,6 +19,8 @@ def sync_zoom_indicator(widget) -> None:
     import os as _os
     if _os.environ.get("MC_DIAG_NO_HUD") == "1":
         return
+    if _os.environ.get("MC_DIAG_HUD_FROZEN_AFTER_FIRST") == "1" and getattr(widget, "_diag_hud_frozen", False):
+        return
     indicator = getattr(widget, "zoom_indicator", None)
     if indicator is None:
         return
@@ -78,6 +80,7 @@ def sync_zoom_indicator(widget) -> None:
             widget.canvas.size(),
         )
     indicator.update_zoom(zoom, pan_x, pan_y)
+    widget._diag_hud_frozen = True
 
 
 def dismiss_placeholder_for_dnd(widget) -> bool:

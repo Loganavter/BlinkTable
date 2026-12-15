@@ -162,6 +162,7 @@ class MultiCompareCanvasWidget(QRhiWidget):
         # (stale zoom after reset while render() already drew z=1). Clear color
         # stays in the RHI pass via ``_theme_or_palette_bg()``.
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self._allow_transparent_clear = False
         self.apply_theme_background()
         self._translate = translate or (lambda _key, default=None: default or _key)

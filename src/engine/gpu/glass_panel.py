@@ -288,6 +288,9 @@ class GlassPanelRegistry:
 
     def update_displays(self) -> None:
         """Mark every live panel's display widget dirty (pre-flush)."""
+        import os as _os
+        if _os.environ.get("MC_DIAG_NO_GLASS_DISPLAY_UPDATE") == "1":
+            return
         for display in list(self._displays.values()):
             try:
                 display.update()
