@@ -337,6 +337,9 @@ class MultiCompareCanvasWidget(QRhiWidget):
             self.update()
 
     def render(self, command_buffer) -> None:  # type: ignore[override]  # RHI entrypoint, shadows QWidget.render
+        import os as _os, sys as _sys, time as _time
+        _diag = _os.environ.get("MC_FRAME_TIMING") == "1"
+        _t0 = _time.perf_counter() if _diag else 0.0
         # Match image_compare's CanvasWidget: only a completed beginPass/
         # endPass counts as a real present, and the *first* presented buffer
         # on D3D is often still an alpha hole through the translucent CSD
@@ -353,6 +356,17 @@ class MultiCompareCanvasWidget(QRhiWidget):
         painted = render_or_defer(
             self, "mc-canvas", lambda: self._renderer.render(command_buffer)
         )
+        if _diag:
+            _t1 = _time.perf_counter()
+            _prev = getattr(self, "_diag_prev_end", 0.0)
+            self._diag_prev_end = _t1
+            self._diag_count = getattr(self, "_diag_count", 0) + 1
+            if self._diag_count % 1 == 0:
+                print(
+                    f"[mc-timing] n={self._diag_count} render={( _t1-_t0)*1000:.2f}ms "
+                    f"gap={(_t0-_prev)*1000:.2f}ms painted={painted}",
+                    file=_sys.stderr, flush=True,
+                )
         if not painted:
             mc_first_frame_debug(
                 self, "render() returned NOT-painted (engine not ready yet)"

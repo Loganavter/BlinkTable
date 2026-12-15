@@ -221,19 +221,28 @@ class LayerLabelsPass(CanvasRenderPass):
         # upload). The raster depends only on the value signature below, so
         # an unchanged frame reuses the retained texture: no resolve, no
         # upload -- just keep the shell's active flag in sync with it.
+        import os as _os, sys as _sys, time as _time
+        _diag = _os.environ.get("MC_FRAME_TIMING") == "1"
+        _tl0 = _time.perf_counter() if _diag else 0.0
         signature = raster_signature(ctx)
+        _tl1 = _time.perf_counter() if _diag else 0.0
         cached = self._raster_cache
         if cached is not None and cached[0] == signature:
             frame = cached[1]
             self._shell.active = frame is not None
+            _tl2 = _tl1
         else:
             frame = _frame_resolver()(ctx)
+            _tl2 = _time.perf_counter() if _diag else 0.0
             try:
                 rt = widget.renderTarget() if widget is not None else None
             except Exception:
                 rt = None
             self._shell.upload_frame(resource_updates, rt, frame)
             self._raster_cache = (signature, frame)
+        if _diag:
+            print(f"[mc-timing] labels sig={( _tl1-_tl0)*1000:.2f}ms raster={( _tl2-_tl1)*1000:.2f}ms upload={( _time.perf_counter()-_tl2)*1000:.2f}ms miss={cached is None or cached[0] != signature}",
+                  file=_sys.stderr, flush=True)
 
         if getattr(widget, "_mc_overlay_debug", False):
             if frame is None:

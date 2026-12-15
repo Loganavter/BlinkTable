@@ -44,6 +44,9 @@ class GlassPanelDisplayWidget(QWidget):
         return QSize(1, 1)
 
     def paintEvent(self, event) -> None:  # noqa: D401 - Qt override
+        import os as _os, sys as _sys, time as _time
+        _diag = _os.environ.get("MC_FRAME_TIMING") == "1"
+        _t0 = _time.perf_counter() if _diag else 0.0
         images = getattr(self._source_widget, "_glass_panel_images", None)
         image = images.get(self._panel_key) if images else None
         if image is None or image.isNull():
@@ -61,6 +64,9 @@ class GlassPanelDisplayWidget(QWidget):
                 flush=True,
             )
         painter.drawImage(QPoint(0, 0), image)
+        if _diag:
+            print(f"[mc-timing] hud_display_paint={(_time.perf_counter()-_t0)*1000:.2f}ms",
+                  file=_sys.stderr, flush=True)
 
 
 def create_glass_panel_display_widget(parent: QWidget | None = None) -> QWidget:
