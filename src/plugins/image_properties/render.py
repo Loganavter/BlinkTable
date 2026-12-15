@@ -1,7 +1,7 @@
 """Render ImageProperties as typed help blocks for the painted document.
 
 Mirrors the help viewer's approach (``plugins/help/dialog.py``): one
-``Text(mode="document")`` renders the whole page and owns text selection
+``Text(mode="rich")`` renders the whole page and owns text selection
 across sections, instead of one independently-selectable ``QLabel`` per row.
 Rows render as a ``TableBlock`` — a real bordered table in the document, not
 just tab-aligned columns.

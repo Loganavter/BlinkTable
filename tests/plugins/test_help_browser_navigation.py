@@ -136,7 +136,7 @@ def test_help_document_page_is_text_with_host_owned_toc(qtbot, qapp):
 
     document = dialog._document
     assert isinstance(document, Text)
-    assert document.mode() == "document"
+    assert document.mode() == "rich"
     assert document.panel_fill is True
     assert document.plain_text().strip()
     # One TOC row per ``###`` section; the card is visible on a page with ≥2.
