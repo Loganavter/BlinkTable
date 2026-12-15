@@ -54,11 +54,17 @@ def on_store_change(widget, _action, new_state) -> None:
     if action_type in _VIEW_ONLY_ACTIONS:
         from ui.canvas_infra.rhi.rhi_present_sync import schedule_compositor_sync
 
+        import os as _dos, sys as _dsys, time as _dtime
+        _dd = _dos.environ.get("MC_FRAME_TIMING") == "1"
+        _dt0 = _dtime.perf_counter() if _dd else 0.0
         widget.canvas.request_view_update()
+        _dt1 = _dtime.perf_counter() if _dd else 0.0
         # Flush the Wayland/Vulkan catch-up on gesture settle — otherwise
         # the first flyout after zoom restacks and the image jumps while
         # the zoom % chip stays unchanged.
         schedule_compositor_sync(widget.canvas, reason=action_type)
+        if _dd:
+            print(f"[mc-timing] dview req={(_dt1-_dt0)*1000:.2f}ms comp_sync={(_dtime.perf_counter()-_dt1)*1000:.2f}ms", file=_dsys.stderr, flush=True)
     else:
         widget.sync_divider_toolbar()
     if widget._font_popup_open:

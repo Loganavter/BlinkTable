@@ -242,6 +242,14 @@ class MultiCompareCanvasWidget(QRhiWidget):
             _diag_install_probe(_QApp.instance())
         except Exception:
             pass
+        import os as _os_auto
+        _auto_ms = int(_os_auto.environ.get("MC_DIAG_AUTO_REDRAW_MS", "0") or 0)
+        if _auto_ms > 0:
+            _auto_timer = QTimer(self)
+            _auto_timer.setInterval(_auto_ms)
+            _auto_timer.timeout.connect(self.update)
+            _auto_timer.start()
+            self._diag_auto_timer = _auto_timer
         mc_first_frame_debug(self, "canvas constructed")
 
     def update(self, *args):  # noqa: D401 - Qt update() overloads
@@ -286,6 +294,9 @@ class MultiCompareCanvasWidget(QRhiWidget):
         self.update()
 
     def _flush_composition(self) -> None:
+        import os as _dos, sys as _dsys, time as _dtime
+        _dd = _dos.environ.get("MC_FRAME_TIMING") == "1"
+        _dt0 = _dtime.perf_counter() if _dd else 0.0
         if not _is_canvas_visible(self):
             self._composition_stale = True
             try:
@@ -296,8 +307,12 @@ class MultiCompareCanvasWidget(QRhiWidget):
                 pass
             return
         self._sync_textures()
+        _dt1 = _dtime.perf_counter() if _dd else 0.0
         self._rebuild_composition()
+        _dt2 = _dtime.perf_counter() if _dd else 0.0
         self.request_view_update()
+        if _dd:
+            print(f"[mc-timing] flush_comp sync={(_dt1-_dt0)*1000:.2f}ms rebuild={(_dt2-_dt1)*1000:.2f}ms", file=_dsys.stderr, flush=True)
 
     def is_current_stack_page(self) -> bool:
         return _is_canvas_visible(self)
@@ -872,7 +887,12 @@ class MultiCompareCanvasWidget(QRhiWidget):
     # --- chrome input (stubs → canvas/interaction.py) ---
 
     def wheelEvent(self, event: QWheelEvent) -> None:
+        import os as _dos, sys as _dsys, time as _dtime
+        _dd = _dos.environ.get("MC_FRAME_TIMING") == "1"
+        _dt0 = _dtime.perf_counter() if _dd else 0.0
         canvas_interaction.handle_wheel_event(self, event)
+        if _dd:
+            print(f"[mc-timing] wheelEvent={(_dtime.perf_counter()-_dt0)*1000:.2f}ms", file=_dsys.stderr, flush=True)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         canvas_interaction.handle_mouse_press_event(self, event)
