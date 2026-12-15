@@ -243,6 +243,36 @@ class MultiCompareCanvasWidget(QRhiWidget):
         except Exception:
             pass
         import os as _os_auto
+        _wheel_ms = int(_os_auto.environ.get("MC_DIAG_WHEEL_TIMER_MS", "0") or 0)
+        if _wheel_ms > 0:
+            from PySide6.QtGui import QWheelEvent as _QWE
+            from PySide6.QtCore import QPointF as _QPF, QPoint as _QP
+            from PySide6.QtWidgets import QApplication as _QApp2
+            _state = {"n": 0}
+            def _wheel_fire():
+                if not self.isVisible():
+                    return
+                rects = self._leaf_rects()
+                if not rects:
+                    return
+                r = rects[0][1]
+                if r.width() <= 0 or r.height() <= 0:
+                    return
+                _state["n"] += 1
+                delta = 120 if (_state["n"] // 20) % 2 == 0 else -120
+                cpos = r.center()
+                ev = _QWE(
+                    _QPF(cpos), _QPF(self.mapToGlobal(cpos)),
+                    _QP(0, 0), _QP(0, delta),
+                    Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                    Qt.ScrollPhase.NoScrollPhase, False,
+                )
+                _QApp2.sendEvent(self, ev)
+            _wt = QTimer(self)
+            _wt.setInterval(_wheel_ms)
+            _wt.timeout.connect(_wheel_fire)
+            _wt.start()
+            self._diag_wheel_timer = _wt
         _auto_ms = int(_os_auto.environ.get("MC_DIAG_AUTO_REDRAW_MS", "0") or 0)
         if _auto_ms > 0:
             _auto_timer = QTimer(self)
