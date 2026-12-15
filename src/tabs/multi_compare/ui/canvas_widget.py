@@ -188,6 +188,24 @@ class MultiCompareCanvasWidget(QRhiWidget):
 
         mc_first_frame_debug(self, "canvas constructed")
 
+    def update(self, *args):  # noqa: D401 - Qt update() overloads
+        """Mark live glass HUD displays dirty in the same pre-flush turn.
+
+        Their sprites are CPU readbacks of this widget's own rendered
+        texture (``render_backdrops`` -> ``_glass_panel_images``); painting
+        them in the same backingstore flush, after this canvas's paintEvent
+        (they stack above it), shows the fresh backdrop without a second
+        full-window flush. Do NOT drive the display from ``frameSubmitted``:
+        that signal fires on every top-level flush for every texture child,
+        so a display.update() there loops forever (see
+        ``GlassPanelRegistry.update_displays``).
+        """
+        registry = getattr(self, "glass_panels", None)
+        update_displays = getattr(registry, "update_displays", None)
+        if callable(update_displays):
+            update_displays()
+        super().update(*args)
+
     def set_state(self, state: MultiCompareState) -> None:
         """Assign new state immediately (cheap); defer the expensive
         texture-sync/composition-rebuild to a single coalesced flush per
