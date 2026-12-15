@@ -36,6 +36,21 @@ class _Pyramid:
         return self._complete
 
 
+class _DemandPyramid:
+    """Pyramid double carrying a recorded demand target for the gate."""
+
+    def __init__(self, *, built=(0,), target=None, complete=False) -> None:
+        self._built = set(built)
+        self.demand_target = target
+        self._complete = complete
+
+    def is_level_built(self, k) -> bool:
+        return k in self._built
+
+    def is_complete(self) -> bool:
+        return self._complete
+
+
 class _SizedStore(TiledPixelStore):
     """Store with a fixed frame size (preview is 64x48, so tier flips show)."""
 
@@ -157,3 +172,23 @@ def test_tierless_path_resolves_imageless():
     c = mc_cache.MultiComparePixelCache()
     assert c.resolve(None) is None
     assert c.source_size(None) is None
+
+
+def test_demand_target_built_opens_the_gate(monkeypatch):
+    """An incomplete pyramid whose demanded tier is built is display-ready."""
+    pyr = _DemandPyramid(built=(0, 1), target=1, complete=False)
+    c, path = _cache_with(_Store(), _preview(), monkeypatch, pyramid=pyr)
+    assert c.resolve(path) is c.get_pixel(path)
+
+
+def test_demand_target_unbuilt_keeps_preview(monkeypatch):
+    pyr = _DemandPyramid(built=(0, 1), target=2, complete=False)
+    c, path = _cache_with(_Store(), _preview(), monkeypatch, pyramid=pyr)
+    assert c.resolve(path) == c.get_preview(path)
+
+
+def test_demand_target_zero_opens_without_derived_levels(monkeypatch):
+    """k=0 (base store is the fit tier) opens the gate with no worker ever run."""
+    pyr = _DemandPyramid(built=(0,), target=0, complete=False)
+    c, path = _cache_with(_Store(), _preview(), monkeypatch, pyramid=pyr)
+    assert c.resolve(path) is c.get_pixel(path)

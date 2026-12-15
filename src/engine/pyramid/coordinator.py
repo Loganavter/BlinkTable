@@ -330,11 +330,20 @@ class PyramidBuildCoordinator:
         pyramid = get_pyramid(store)
         if pyramid is None:
             return False
+
+        def _note_target(level: int = k, _pyramid=pyramid) -> None:
+            note = getattr(_pyramid, "note_demand_target", None)
+            if callable(note):
+                try:
+                    note(int(level))
+                except Exception:
+                    pass
         try:
             already = bool(pyramid.is_level_built(k))
         except Exception:
             return False
         if already:
+            _note_target()
             if slot_id is not None and self._toast is not None:
                 try:
                     self._toast.finish(slot_id)
@@ -402,6 +411,7 @@ class PyramidBuildCoordinator:
         except Exception:
             self._on_build_finished(uid)
             return False
+        _note_target()
         return True
 
     def _on_build_finished(self, uid: int) -> None:
