@@ -180,10 +180,16 @@ class ZoomIndicator(GlassHUD):
             caller_str() if flyout_debug_enabled() else "",
         )
         self._ensure_overlay_parent(self._target_widget)
+        geometry_before = self.geometry()
         self._position()
         if not was_visible:
             self.show()
-        self._raise_self()
+        # Re-raise only when the HUD newly appears or actually moved/resized:
+        # raising/resizing the overlay child every wheel tick dirtied the
+        # whole composition on each notch (zoom holds the chip visible for
+        # the entire gesture).
+        if not was_visible or self.geometry() != geometry_before:
+            self._raise_self()
         if not was_visible:
             # First time this indicator becomes visible in a while (or ever):
             # a single _position() pass right here can still leave `row`'s
@@ -261,7 +267,9 @@ class ZoomIndicator(GlassHUD):
         margin = scaled_px(_MARGIN)
         x = anchor_rect.right() - w - margin
         y = anchor_rect.top() + margin
-        self.setGeometry(clamp_surface_rect(QRect(x, y, w, h), available))
+        target_geometry = clamp_surface_rect(QRect(x, y, w, h), available)
+        if self.geometry() != target_geometry:
+            self.setGeometry(target_geometry)
         flyout_debug(
             "zoom_indicator: _position() target=%s target.size=%r target.isVisible=%s "
             "overlay_layer=%r anchor_rect=%r available=%r self.parent=%s",

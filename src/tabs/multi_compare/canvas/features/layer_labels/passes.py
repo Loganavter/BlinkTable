@@ -199,6 +199,9 @@ class LayerLabelsPass(CanvasRenderPass):
         self._raster_cache: tuple[tuple, tuple[int, int, bytes] | None] | None = None
 
     def should_paint(self, ctx) -> bool:
+        import os as _os
+        if _os.environ.get("MC_DIAG_NO_LABELS") == "1":
+            return False
         return self._source.should_paint(ctx.composition)
 
     def _raster(self, widget, ctx) -> QImage | None:

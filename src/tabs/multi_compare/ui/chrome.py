@@ -16,6 +16,9 @@ from core.log_names import APP_LOGGER_NAME
 
 
 def sync_zoom_indicator(widget) -> None:
+    import os as _os
+    if _os.environ.get("MC_DIAG_NO_HUD") == "1":
+        return
     indicator = getattr(widget, "zoom_indicator", None)
     if indicator is None:
         return

@@ -46,6 +46,45 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(APP_LOGGER_NAME)
 
+import os as _diag_os
+if _diag_os.environ.get("MC_FRAME_TIMING") == "1":
+    from PySide6.QtCore import QEvent, QObject
+    import collections as _diag_collections
+    _diag_paint_counts = _diag_collections.Counter()
+    _diag_paint_info = {}
+    class _DiagPaintProbe(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.Paint:
+                try:
+                    cls = obj.metaObject().className()
+                    _diag_paint_counts[cls] += 1
+                    if cls in ("MainWindow", "CustomTitleBar", "MultiCompareToolbar", "Button", "ZoomIndicator", "MultiCompareCanvasWidget", "QWidget"):
+                        key = (cls, obj.objectName())
+                        if key not in _diag_paint_info:
+                            reg = event.region().boundingRect() if hasattr(event, "region") else None
+                            _diag_paint_info[key] = (obj.rect().width(), obj.rect().height(), (reg.width(), reg.height()) if reg is not None else None)
+                except Exception:
+                    pass
+            return False
+    _diag_probe = _DiagPaintProbe()
+    def _diag_install_probe(app):
+        if app is not None:
+            try:
+                app.installEventFilter(_diag_probe)
+            except Exception:
+                pass
+    def _diag_take_paints():
+        out = dict(_diag_paint_counts)
+        _diag_paint_counts.clear()
+        info = dict(_diag_paint_info)
+        _diag_paint_info.clear()
+        return out, info
+else:
+    def _diag_install_probe(app):
+        pass
+    def _diag_take_paints():
+        return {}, {}
+
 # Re-exports for feature modules / tests that import from this module.
 __all__ = [
     "INTERNAL_SLOT_MIME",
@@ -186,6 +225,11 @@ class MultiCompareCanvasWidget(QRhiWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
+        try:
+            from PySide6.QtWidgets import QApplication as _QApp
+            _diag_install_probe(_QApp.instance())
+        except Exception:
+            pass
         mc_first_frame_debug(self, "canvas constructed")
 
     def update(self, *args):  # noqa: D401 - Qt update() overloads
@@ -362,9 +406,10 @@ class MultiCompareCanvasWidget(QRhiWidget):
             self._diag_prev_end = _t1
             self._diag_count = getattr(self, "_diag_count", 0) + 1
             if self._diag_count % 1 == 0:
+                _pc, _pi = _diag_take_paints()
                 print(
                     f"[mc-timing] n={self._diag_count} render={( _t1-_t0)*1000:.2f}ms "
-                    f"gap={(_t0-_prev)*1000:.2f}ms painted={painted}",
+                    f"gap={(_t0-_prev)*1000:.2f}ms painted={painted} paints={_pc} info={_pi}",
                     file=_sys.stderr, flush=True,
                 )
         if not painted:
