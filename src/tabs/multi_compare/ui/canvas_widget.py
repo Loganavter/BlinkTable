@@ -51,11 +51,16 @@ if _diag_os.environ.get("MC_FRAME_TIMING") == "1":
     from PySide6.QtCore import QEvent, QObject
     import collections as _diag_collections
     _diag_paint_counts = _diag_collections.Counter()
+    _diag_event_counts = _diag_collections.Counter()
     _diag_paint_info = {}
     _diag_paint_times = _diag_collections.Counter()
     _diag_last_paint = [None, 0.0]
     class _DiagPaintProbe(QObject):
         def eventFilter(self, obj, event):
+            try:
+                _diag_event_counts[event.type().name] += 1
+            except Exception:
+                pass
             if event.type() == QEvent.Type.Paint:
                 try:
                     cls = obj.metaObject().className()
@@ -89,12 +94,14 @@ if _diag_os.environ.get("MC_FRAME_TIMING") == "1":
         times = {k: round(v, 1) for k, v in _diag_paint_times.items()}
         _diag_paint_times.clear()
         _diag_last_paint[0] = None
-        return out, info, times
+        ec = dict(_diag_event_counts)
+        _diag_event_counts.clear()
+        return out, info, times, ec
 else:
     def _diag_install_probe(app):
         pass
     def _diag_take_paints():
-        return {}, {}, {}
+        return {}, {}, {}, {}
 
 # Re-exports for feature modules / tests that import from this module.
 __all__ = [
@@ -267,12 +274,34 @@ class MultiCompareCanvasWidget(QRhiWidget):
                     Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
                     Qt.ScrollPhase.NoScrollPhase, False,
                 )
+                import time as _wt_time
+                _cpu0 = _wt_time.process_time() if _diag_os.environ.get("MC_FRAME_TIMING") == "1" else 0.0
+                _prev_cpu = getattr(self, "_diag_wheel_cpu_end", None)
                 _QApp2.sendEvent(self, ev)
+                if _diag_os.environ.get("MC_FRAME_TIMING") == "1":
+                    _cpu1 = _wt_time.process_time()
+                    _gap_cpu = (_cpu0 - _prev_cpu) * 1000.0 if _prev_cpu is not None else -1.0
+                    print(f"[mc-timing] wfire wheel_cpu={(_cpu1-_cpu0)*1000:.2f}ms paint_cpu={_gap_cpu:.2f}ms", file=__import__('sys').stderr, flush=True)
+                    self._diag_wheel_cpu_end = _cpu1
             _wt = QTimer(self)
             _wt.setInterval(_wheel_ms)
             _wt.timeout.connect(_wheel_fire)
             _wt.start()
             self._diag_wheel_timer = _wt
+        _disp_ms = int(_os_auto.environ.get("MC_DIAG_AUTO_DISPATCH_MS", "0") or 0)
+        if _disp_ms > 0:
+            def _disp_fire():
+                if not self.isVisible() or not self.state.slots:
+                    return
+                from tabs.multi_compare.scene import actions as _mc_actions
+                st = self.state
+                z = st.zoom * 1.1 if st.zoom < 2.0 else st.zoom / 1.1
+                self._do_dispatch(_mc_actions.set_zoom(z, st.pan_x, st.pan_y))
+            _dtmr = QTimer(self)
+            _dtmr.setInterval(_disp_ms)
+            _dtmr.timeout.connect(_disp_fire)
+            _dtmr.start()
+            self._diag_disp_timer = _dtmr
         _auto_ms = int(_os_auto.environ.get("MC_DIAG_AUTO_REDRAW_MS", "0") or 0)
         if _auto_ms > 0:
             _auto_timer = QTimer(self)
@@ -463,10 +492,10 @@ class MultiCompareCanvasWidget(QRhiWidget):
             self._diag_prev_end = _t1
             self._diag_count = getattr(self, "_diag_count", 0) + 1
             if self._diag_count % 1 == 0:
-                _pc, _pi, _pt = _diag_take_paints()
+                _pc, _pi, _pt, _pe = _diag_take_paints()
                 print(
                     f"[mc-timing] n={self._diag_count} render={( _t1-_t0)*1000:.2f}ms "
-                    f"gap={(_t0-_prev)*1000:.2f}ms painted={painted} paints={_pc} ptimes={_pt}",
+                    f"gap={(_t0-_prev)*1000:.2f}ms painted={painted} paints={_pc} ptimes={_pt} events={ {k:v for k,v in _pe.items() if v and k in ('UpdateRequest','Paint','Timer','MetaCall','SocketAct','Wheel','DeferredDelete','LayoutRequest')} }",
                     file=_sys.stderr, flush=True,
                 )
         if not painted:
