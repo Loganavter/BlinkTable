@@ -59,17 +59,25 @@ def watch_target(hud, target_widget) -> None:
             registry.unregister(id(hud))
         if hasattr(previous, "frameSubmitted"):
             try:
-                previous.frameSubmitted.disconnect(hud._display.update)
-            except (RuntimeError, TypeError):
-                pass
-            try:
                 previous.frameSubmitted.disconnect(hud._debug_frame_submitted)
             except (RuntimeError, TypeError):
                 pass
     if target_widget is not None:
         target_widget.installEventFilter(hud)
         if hasattr(target_widget, "frameSubmitted"):
-            target_widget.frameSubmitted.connect(hud._display.update)
+            # Do NOT connect frameSubmitted -> hud._display.update here.
+            # QRhiWidget::frameSubmitted is emitted from
+            # QWidgetRepaintManager::flush's sendComposeStatus/endCompose for
+            # every texture child on EVERY backingstore flush in the window,
+            # not only when the target widget rendered. A display.update()
+            # from that slot schedules another flush, whose endCompose emits
+            # frameSubmitted again -- an unbounded repaint/flush loop while any
+            # GlassHUD is visible (measured 2026-12-16: ~100% CPU, one fresh
+            # Wayland SHM buffer per flush, every zoom tick stuck behind the
+            # loop). The display is instead marked dirty by the canvas's own
+            # update() (GlassPanelRegistry.update_displays), so canvas render
+            # and HUD repaint share one flush and the renderer's fresh
+            # ready_images are painted in that same pass.
             if flyout_debug_enabled():
                 target_widget.frameSubmitted.connect(hud._debug_frame_submitted)
     hud._display.set_source(target_widget, id(hud))

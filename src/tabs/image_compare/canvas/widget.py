@@ -124,6 +124,24 @@ class CanvasWidget(QRhiWidget):
         self._device_size = QSize()
         ic_first_frame_debug(self, "canvas constructed")
 
+    def update(self, *args):  # noqa: D401 - Qt update() overloads
+        """Mark live glass HUD displays dirty in the same pre-flush turn.
+
+        Their sprites are CPU readbacks of this widget's own rendered
+        texture (``render_backdrops`` -> ``_glass_panel_images``); painting
+        them in the same backingstore flush, after this canvas's paintEvent
+        (they stack above it), shows the fresh backdrop without a second
+        full-window flush. Do NOT drive the display from ``frameSubmitted``:
+        that signal fires on every top-level flush for every texture child,
+        so a display.update() there loops forever (see
+        ``GlassPanelRegistry.update_displays``).
+        """
+        registry = getattr(self, "glass_panels", None)
+        update_displays = getattr(registry, "update_displays", None)
+        if callable(update_displays):
+            update_displays()
+        super().update(*args)
+
     def set_store(self, store):
         state = self.runtime_state
         state._store = store

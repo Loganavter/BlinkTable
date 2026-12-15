@@ -256,19 +256,45 @@ class GlassPanelSpec:
 class GlassPanelRegistry:
     """Per-canvas registry of live glass panels, keyed by an opaque id the
     caller controls (``id(hud)``) -- explicit register/unregister, no
-    implied widget-tree lookup."""
+    implied widget-tree lookup.
+
+    Also tracks each panel's CPU-readback display widget (``register_display``):
+    the canvas marks them dirty in its own ``update()`` so the display and the
+    canvas render are painted in the same backingstore flush. Driving
+    ``display.update()`` from ``QRhiWidget.frameSubmitted`` instead made every
+    flush emit ``frameSubmitted`` for every texture child in the window
+    (``QWidgetRepaintManager::flush`` -> ``sendComposeStatus`` ->
+    ``QRhiWidgetPrivate::endCompose``), which re-scheduled the display's
+    flush forever (measured 2026-12-16: 100% CPU loop + a fresh Wayland SHM
+    buffer per flush while the ZoomIndicator was visible)."""
 
     def __init__(self) -> None:
         self._specs: dict[int, GlassPanelSpec] = {}
+        self._displays: dict[int, object] = {}
 
     def register(self, key: int, spec: GlassPanelSpec) -> None:
         self._specs[key] = spec
 
+    def register_display(self, key: int, display: object) -> None:
+        if display is not None:
+            self._displays[key] = display
+
     def unregister(self, key: int) -> None:
         self._specs.pop(key, None)
+        self._displays.pop(key, None)
 
     def items(self) -> list[tuple[int, GlassPanelSpec]]:
         return list(self._specs.items())
+
+    def update_displays(self) -> None:
+        """Mark every live panel's display widget dirty (pre-flush)."""
+        for display in list(self._displays.values()):
+            try:
+                display.update()
+            except RuntimeError:
+                # Display destroyed while its hud key is still registered
+                # (teardown race) -- drop nothing here; unregister owns it.
+                pass
 
 
 class _PanelGpu:
