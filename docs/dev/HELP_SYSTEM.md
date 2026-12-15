@@ -9,7 +9,7 @@ for `help_page` / `help_anchor` on actions.
 Related:
 
 - [tabs/capability-mechanisms.md](./tabs/capability-mechanisms.md) — `notify_all("contribute_help")`
-- Rendering: toolkit `parse_help_blocks` → `Text(mode="document")` hosted by
+- Rendering: toolkit `parse_help_blocks` → `Text(mode="rich")` hosted by
   `HelpDialog` (`src/plugins/help/dialog.py`) — see [Rendering](#rendering)
 
 ---
@@ -472,12 +472,12 @@ Optional later gaps (still budget-0 unless raised):
 ## Rendering
 
 ```text
-markdown subset → parse_help_blocks() → Text(mode="document")
+markdown subset → parse_help_blocks() → Text(mode="rich")
   ├── _HelpToc (host chrome: "On this page", ghost Button rows)
   └── SurfaceScrollArea (host-owned scroll container)
 ```
 
-The body is a toolkit `Text(mode="document")` widget; `HelpDialog(ThemedDialog)`
+The body is a toolkit `Text(mode="rich")` widget; `HelpDialog(ThemedDialog)`
 hosts it in a `SurfaceScrollArea` inside a `SidebarDialogShell`. The toolkit
 `HelpDocumentView` — and with it the `HelpDocumentBodyCanvas` paint surface and <!-- doc-truth:allow: retired names, history only -->
 its private `_LinkLabel` TOC rows — was deleted toolkit-side in `db47b2d`
@@ -586,7 +586,7 @@ into a hub or page.
 - `tests/plugins/test_help_bodies.py` — literal labels (no `{{tr:`), body-relative images <!-- doc-truth:allow -->
 - `tests/plugins/test_help_browser_navigation.py` — navigator / dialog UX (incl. Missing-page)
 - `tests/plugins/test_help_dialog_opens.py` — plugin open path
-- Toolkit: `parse_help_blocks` / `Text(mode="document")` block tests
+- Toolkit: `parse_help_blocks` / `Text(mode="rich")` block tests
   (`tests/plugins/test_help_dialog_anchors.py` drives the toolkit anchor/TOC
   markdown helpers)
 

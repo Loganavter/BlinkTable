@@ -211,7 +211,7 @@ class ImagePropertiesDialog(ThemedDialog):
         scroll.set_reserve_scrollbar_space(False)
         scroll.set_corner_radius(0)
 
-        self.properties_document = Text(mode="document", parent=scroll)
+        self.properties_document = Text(mode="rich", parent=scroll)
         self.properties_document.set_panel_fill(True)
         self.properties_document.textContextMenuRequested.connect(
             self._on_text_context_menu
