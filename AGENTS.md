@@ -95,7 +95,7 @@ Important:
 Read:
 
 1. [docs/dev/HELP_SYSTEM.md](docs/dev/HELP_SYSTEM.md) — host shell, tab `contribute_help`, authoring, figure budgets
-2. [src/plugins/help/dialog.py](src/plugins/help/dialog.py) — `HelpDialog(ThemedDialog)`: a toolkit `Text(mode="document")` inside `SidebarDialogShell` + `SurfaceScrollArea`, with host-owned TOC/figure chrome
+2. [src/plugins/help/dialog.py](src/plugins/help/dialog.py) — `HelpDialog(ThemedDialog)`: a toolkit `Text(mode="rich")` inside `SidebarDialogShell` + `SurfaceScrollArea`, with host-owned TOC/figure chrome
 3. `parse_help_blocks` (`sli_ui_toolkit.ui.widgets.text.engine.markdown`) in the
    external `Loganavter/sli-ui-toolkit` repository — the markdown → block parser
    that feeds that `Text` (the toolkit's old `HelpDocumentView` is retired)

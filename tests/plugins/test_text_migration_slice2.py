@@ -32,7 +32,7 @@ Call sites (all explicit text displays, no factory funnel in these plugins):
   wrapped, ``list_item.text.rating`` colour).
 - ``plugins/help/back_bar.py`` — breadcrumb ``/`` separators (12 px).
 - ``plugins/image_properties/`` — no ``Label`` call site: rows render through
-  the ``Text(mode="document")`` document surface (``plugins/image_properties/
+  the ``Text(mode="rich")`` document surface (``plugins/image_properties/
   render.py``), which is the plan's separate document-surface slice.
 
 Out of scope (deliberately NOT migrated, documented here instead of an
@@ -44,7 +44,7 @@ allowlist entry because the source scan below only matches the toolkit
   overrides ``sizeHint``; it is a pixmap surface, not a text display, and the
   P3 rules exclude ``Label`` subclasses / widgets relied on as a ``Label``
   type.
-- The document surface itself — ``Text(mode="document")`` in the external
+- The document surface itself — ``Text(mode="rich")`` in the external
   toolkit; the app hosts its chrome (TOC / lightbox / scroll area) around it.
 
 Falsification story: pre-migration each replaced attribute was a
@@ -338,7 +338,7 @@ def test_image_properties_has_no_label_migration_target(qapp: QApplication):
         qapp.processEvents()
         document = dialog.properties_document
         assert isinstance(document, Text)
-        assert document.mode() == "document"
+        assert document.mode() == "rich"
         assert document.panel_fill is True
         assert document.plain_text() != ""
     finally:

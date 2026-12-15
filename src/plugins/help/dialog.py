@@ -1,6 +1,6 @@
 """Hierarchical help dialog: hubs, back bar, host-composed document pages.
 
-The page body is ``Text(mode="document")``; the scroll area, the "On this
+The page body is ``Text(mode="rich")``; the scroll area, the "On this
 page" TOC card and the figure lightbox are host-owned chrome around it (the
 toolkit ``Text`` never scrolls itself and owns no TOC/lightbox — see
 ``sli-ui-toolkit docs/dev/TEXT_UNIFICATION.md`` §4/§7).
@@ -814,7 +814,7 @@ class HelpDialog(ThemedDialog):
         self._toc = _HelpToc(self._document_page)
         self._toc.anchorActivated.connect(self._scroll_to_anchor)
         self._document = Text(
-            mode="document",
+            mode="rich",
             parent=self._document_page,
             resolve_asset=self._resolve_asset,
             open_external_links=False,

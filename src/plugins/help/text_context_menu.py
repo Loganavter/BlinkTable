@@ -30,7 +30,7 @@ def open_help_text_context_menu(
 ) -> None:
     """Open the standard in-app context menu for help body text.
 
-    ``document`` is the host's ``Text(mode="document")``. The page source is
+    ``document`` is the host's ``Text(mode="rich")``. The page source is
     host state: ``Text.set_blocks`` clears ``source_markdown`` by design, so
     copy-as-Markdown receives the markdown the dialog rendered from.
     """

@@ -7,7 +7,7 @@ description: Authors and maintains the in-app Help manual (host + tab topics, fs
 
 Improve-ImgSLI ships an illustrated manual (hubs → cards → pages) rendered by
 the app's `HelpDialog` (`src/plugins/help/dialog.py`): toolkit
-`parse_help_blocks` → `Text(mode="document")`, with host-owned TOC card,
+`parse_help_blocks` → `Text(mode="rich")`, with host-owned TOC card,
 scroll area and figure lightbox. Primary discovery stays Find Action; Help
 teaches shape and habits.
 
@@ -27,7 +27,7 @@ its page.
 | Host scan / dialog | `src/plugins/help/` |
 | Host topics + shared assets | `src/resources/help/` (`en|ru|zh|pt_BR/`, `assets/`) |
 | Tab topics | `src/tabs/<tab>/help.py` (`build_help_hub_contribution()` for multi-page hubs, mount = `workspace.<tab>` by convention) + `src/tabs/<tab>/resources/help/` |
-| Rendering | toolkit `parse_help_blocks` → `Text(mode="document")`; dialog, TOC, scroll area and lightbox are app chrome (`src/plugins/help/dialog.py`, `image_lightbox.py`) — read-only from the app side |
+| Rendering | toolkit `parse_help_blocks` → `Text(mode="rich")`; dialog, TOC, scroll area and lightbox are app chrome (`src/plugins/help/dialog.py`, `image_lightbox.py`) — read-only from the app side |
 
 Tabs publish hub presentation via `create_service("contribute_help")`; the
 Help plugin never imports `tabs.*`. Structure itself is scanned from the
