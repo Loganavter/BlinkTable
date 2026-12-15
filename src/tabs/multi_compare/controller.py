@@ -108,7 +108,11 @@ class MultiCompareController:
             canvas = getattr(self.widget, "canvas", None)
             if canvas is not None:
                 try:
-                    canvas.request_view_update()
+                    refresh = getattr(canvas, "request_composition_refresh", None)
+                    if callable(refresh):
+                        refresh()
+                    else:
+                        canvas.request_view_update()
                 except Exception:
                     pass
 
