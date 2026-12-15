@@ -292,9 +292,13 @@ def _pyramid_ready(store: Any) -> bool:
     """True when a pixel-tier store may go on screen (IC pick parity).
 
     Non-store entries keep today's behavior (returned as-is); an untracked
-    store (no pyramid yet — build not kicked) or an incomplete pyramid holds
-    the preview. Fail-open True on any introspection error so a broken
-    registry can never blank a slot.
+    store (no pyramid yet — build not kicked) or a pyramid whose demanded
+    level is not built holds the preview. Uses the shared readiness rule
+    (``display_image_picker.pyramid_is_display_ready``): the demand target
+    from the fit view is the gate, not full completion — demanding k=0/1
+    never builds unused coarser levels, and requiring ``is_complete()`` held
+    the 1024 px preview forever on those images. Fail-open True on any
+    introspection error so a broken registry can never blank a slot.
     """
     try:
         from engine.store.tiled_pixel_store import TiledPixelStore
@@ -303,15 +307,9 @@ def _pyramid_ready(store: Any) -> bool:
     if not isinstance(store, TiledPixelStore):
         return True
     try:
-        from engine.store.pyramid_registry import pyramid_for
+        from engine.cache.display_image_picker import pyramid_is_display_ready
 
-        pyramid = pyramid_for(store)
-    except Exception:
-        return True
-    if pyramid is None:
-        return False
-    try:
-        return bool(pyramid.is_complete())
+        return bool(pyramid_is_display_ready(store))
     except Exception:
         return True
 

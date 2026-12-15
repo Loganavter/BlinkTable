@@ -283,6 +283,18 @@ class MultiCompareCanvasWidget(QRhiWidget):
             return
         self.update()
 
+    def request_composition_refresh(self) -> None:
+        """Re-resolve slot sources and rebuild the composition next tick.
+
+        An async pyramid level landing can open the preview→pixel-tier gate
+        without any state dispatch; a plain ``update()`` would keep drawing
+        the preview-resolution composition (its layer rects/source image were
+        baked at flush time). Request the same coalesced flush a state change
+        uses so the new tier reaches layers, textures and draw plan together.
+        """
+        self._composition_flush.request()
+        self.update()
+
     def is_color_buffer_frozen(self) -> bool:
         fixed = self.fixedColorBufferSize()
         return bool(fixed.isValid() and fixed.width() > 0 and fixed.height() > 0)
