@@ -64,8 +64,9 @@ def test_mime_carries_exact_set_in_order() -> None:
 def test_mime_set_urls_equal_same_files() -> None:
     paths = [Path("/c.png"), Path("/a.png")]
     mime = build_gallery_drag_mime(paths)
-    urls = [u.toLocalFile() for u in mime.urls()]
-    assert urls == [str(p) for p in paths]
+    # Compare paths, not spellings: QUrl round-trips a separator-only path
+    # through its own URL form (e.g. "/solo.png" on Windows).
+    assert [Path(u.toLocalFile()) for u in mime.urls()] == paths
 
 
 def test_mime_single_press_case_is_one_path() -> None:
@@ -74,7 +75,7 @@ def test_mime_single_press_case_is_one_path() -> None:
     assert bytes(mime.data(GALLERY_PATHS_MIME)).decode("utf-8") == QUrl.fromLocalFile(
         str(only)
     ).toString()
-    assert [u.toLocalFile() for u in mime.urls()] == [str(only)]
+    assert [Path(u.toLocalFile()) for u in mime.urls()] == [only]
 
 
 def test_drag_threshold_gates_kickoff(qtbot) -> None:
@@ -212,9 +213,13 @@ def test_build_card_drag_arms_single_selection(qtbot) -> None:
     qtbot.addWidget(card)
     drag = view.build_card_drag(card, QPoint(5000, 5000))
     assert drag is not None
-    assert armed == [["/b.png"]]
+    assert armed == [[str(Path("/b.png"))]]
     raw = bytes(drag.mimeData().data(GALLERY_PATHS_MIME)).decode("utf-8")
-    assert raw == QUrl.fromLocalFile("/b.png").toString()
+    # Decode the URL back to a path: the URL spelling of a separator-only
+    # path is host-dependent, the path it names is not.
+    assert [Path(QUrl(line).toLocalFile()) for line in raw.split("\n")] == [
+        Path("/b.png")
+    ]
 
 
 def test_build_card_drag_group_press_keeps_selection(qtbot) -> None:
@@ -245,9 +250,9 @@ def test_build_card_drag_group_press_keeps_selection(qtbot) -> None:
     assert drag is not None
     assert armed == []
     raw = bytes(drag.mimeData().data(GALLERY_PATHS_MIME)).decode("utf-8").split("\n")
-    assert raw == [
-        QUrl.fromLocalFile("/b.png").toString(),
-        QUrl.fromLocalFile("/a.png").toString(),
+    assert [Path(QUrl(line).toLocalFile()) for line in raw] == [
+        Path("/b.png"),
+        Path("/a.png"),
     ]
 
 

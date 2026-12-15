@@ -135,7 +135,7 @@ def test_posix_fallback_is_still_node_and_uid(tmp_path, monkeypatch) -> None:
         "_MACHINE_ID_FILES",
         (str(tmp_path / "absent-1"), str(tmp_path / "absent-2")),
     )
-    monkeypatch.setattr(os, "getuid", lambda: 4242)
+    monkeypatch.setattr(os, "getuid", lambda: 4242, raising=False)
 
     assert secret_store._machine_id() == f"{platform.node()}:4242".encode("utf-8")
 

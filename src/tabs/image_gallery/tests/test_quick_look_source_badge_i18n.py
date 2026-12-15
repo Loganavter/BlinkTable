@@ -195,7 +195,9 @@ def test_every_locale_carries_the_badge_keys() -> None:
     root = repo / "src/tabs/image_gallery/resources/i18n"
     assert root.is_dir(), root
     for locale in ("en", "ru", "zh", "pt_BR"):
-        data = json.loads((root / locale / "image_gallery.json").read_text())
+        data = json.loads(
+                (root / locale / "image_gallery.json").read_text(encoding="utf-8")
+            )
         badge = data.get("image_gallery", {}).get("badge", {})
         assert badge.get("source"), f"{locale}: badge.source missing"
         assert badge.get("best"), f"{locale}: badge.best missing"

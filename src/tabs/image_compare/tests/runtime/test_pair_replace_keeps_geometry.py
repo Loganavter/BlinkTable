@@ -44,6 +44,7 @@ capturable focus; after the unconditional ``clear()`` it carries ``None`` /
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -353,7 +354,7 @@ def test_pair_load_into_a_pristine_session_clears_nothing():
     assert destructive == []
     # The load itself still landed (append + current index).
     assert [item.path for item in store._document.image_list1] == [
-        "/pair-replace/first.png"
+        str(Path("/pair-replace/first.png"))
     ]
     assert store._document.current_index1 == 0
 

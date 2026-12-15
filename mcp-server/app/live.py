@@ -1,12 +1,17 @@
-"""Client + adapter for the app's live control socket (Phase 2 channel).
+r"""Client + adapter for the app's live control channel (Phase 2).
 
 Phase 1 (``backend.py``) can only boot throwaway headless apps; this module
 attaches to an *already running* instance over the frozen in-app control
 protocol and proxies the MCP tool surface onto it:
 
-- **Transport** — a Qt QLocalServer unix socket in the app. Newline-delimited
+- **Transport** — a Qt QLocalServer endpoint in the app. Newline-delimited
   JSON: one request ``{"id", "method", "params"}`` per line, one response
-  ``{"id", "ok": true, "result"}`` / ``{"id", "ok": false, "error", "hint"}``.
+  ``{"id": 0, "ok": true, "result"}`` / ``{"id": …, "ok": false, "error", "hint"}``.
+  The endpoint has one spelling per platform (:func:`control_endpoint`, the
+  same rule the app applies): a unix socket path on POSIX, and on Windows a
+  named pipe — Qt's ``QLocalServer`` there — opened at
+  ``\\.\pipe\<name>`` with :func:`pipe_device_path`. The wire protocol is
+  identical; only the handle underneath changes.
 - **Discovery** — ``IMGSLI_MCP_CONTROL_SOCKET`` (explicit socket path) →
   ``IMGSLI_CONTROL_DIR`` (explicit dir) → ``$XDG_RUNTIME_DIR`` when it is
   writable **and private** (owner, no group/other access — the app's own rule,
@@ -15,13 +20,15 @@ protocol and proxies the MCP tool surface onto it:
   serving; both names come from ``core.log_names``, read not spelled). The
   socket is ``control.sock`` and a pointer file ``instance.json`` holds
   ``{pid, socket, started, version, uid}``; a pointer recording another ``uid``
-  is not a live instance.
-  A pointer is stale only when its socket is unusable: the pid is a hint, not
-  the verdict (Flatpak apps live in their own PID namespace), and a socket
-  nobody listens on is "no live instance" — never a user-visible error.
+  is not a live instance, and a pointer with **no** ``uid`` (Windows, where
+  there is no uid) is not refused for that absence alone.
+  A pointer is stale only when its endpoint is unusable: the pid is a hint, not
+  the verdict (Flatpak apps live in their own PID namespace), and an endpoint
+  nobody answers on is "no live instance" — never a user-visible error.
 - **Degrading cleanly** — the app refuses connections from another uid (its own
-  SO_PEERCRED check, not ours) and may close the socket at any time; every
-  failure surfaces as ``LiveUnavailable`` so the caller falls back to Phase 1.
+  SO_PEERCRED check on POSIX, its pipe DACL on Windows) and may close the
+  endpoint at any time; every failure surfaces as ``LiveUnavailable`` so the
+  caller falls back to Phase 1.
 - **A death is not an absence** — an EOF *after* the request left this process,
   with the socket node no longer answering, means the app died under it. That
   failure carries the request it was handling (a redacted digest — never a
@@ -34,6 +41,7 @@ Stdlib only, like the rest of ``mcp-server/app``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -130,6 +138,25 @@ _SECRET_VALUE_RE = re.compile(
 #: be verified. A unix-socket connect returns immediately; the timeout only
 #: bounds a pathological listener backlog.
 PID_PROBE_TIMEOUT_S = 0.25
+
+#: Platform seam for the transport rule (tests drive either arm from POSIX).
+_IS_WINDOWS = os.name == "nt"
+
+#: Transport kinds: a unix socket (POSIX) or a Windows named pipe.
+UNIX_SOCKET = "unix"
+NAMED_PIPE = "pipe"
+
+#: Poll interval while waiting for a named pipe to become readable. A pipe
+#: handle has no ``settimeout``; readiness is polled with ``PeekNamedPipe``.
+_PIPE_POLL_S = 0.01
+
+#: Name prefix of the Windows pipe; the directory digest keeps instances apart
+#: (must match ``core.control.discovery.control_endpoint`` byte for byte).
+_PIPE_LABEL = "control"
+_PIPE_DIGEST_CHARS = 16
+
+#: Windows namespace every named pipe lives in.
+_PIPE_NAMESPACE = "\\\\.\\pipe\\"
 
 
 class LiveUnavailable(Exception):
@@ -413,7 +440,7 @@ def prefer_existing(current: Path, legacy: Path) -> Path:
 
 
 def _is_private_dir(path: Path) -> bool:
-    """True iff *path* is a directory we own with no group/other access.
+    """True iff *path* is a directory this user may look for the channel in.
 
     The same predicate the app applies in
     ``core.control.discovery._is_private_dir`` (the app owns that copy because
@@ -421,6 +448,12 @@ def _is_private_dir(path: Path) -> bool:
     agree in BOTH directions: a shared dir the app refuses must not be probed
     here either, or the client looks in a place the app never publishes in and
     silently falls back to headless (measured 2026-10-21).
+
+    POSIX: owned by this uid, no group/other access. Windows: there is no uid
+    to compare (``stat`` reports ``st_uid`` as ``0``) and no POSIX mode bits,
+    so the real question — "may this user write here" — is what is asked; the
+    channel's actual boundary there is the pipe DACL, not the directory mode
+    (see ``core.control.discovery._is_private_dir``).
     """
     try:
         info = path.stat()
@@ -428,9 +461,72 @@ def _is_private_dir(path: Path) -> bool:
         return False
     if not stat.S_ISDIR(info.st_mode):
         return False
-    if info.st_uid != os.getuid():
+    if _IS_WINDOWS:
+        return os.access(path, os.W_OK)
+    if info.st_uid != current_uid():  # type: ignore[operator] — POSIX has a uid
         return False
     return stat.S_IMODE(info.st_mode) & 0o077 == 0
+
+
+def current_uid() -> int | None:
+    """This process's uid, or ``None`` on a platform without one (Windows).
+
+    A pointer whose ``uid`` is absent (or ``null``) is "not stated", never a
+    mismatch: Windows has no uid to publish, and refusing those pointers would
+    make the platform's channel undiscoverable.
+
+    The platform decision is ``_IS_WINDOWS``, not the *presence* of
+    ``os.getuid``: on a POSIX host running the Windows arm (tests pin the arm),
+    a shimmed ``getuid`` must not be consulted at all — the arm has no uid to
+    report, whatever the host's module happens to carry.
+    """
+    if _IS_WINDOWS:
+        return None
+    getuid = getattr(os, "getuid", None)
+    return int(getuid()) if callable(getuid) else None
+
+
+def default_transport() -> str:
+    """The transport this platform speaks for the control channel.
+
+    POSIX: a unix domain socket (:data:`UNIX_SOCKET`). Windows: no
+    ``socket.AF_UNIX`` exists at all, so the endpoint is a named pipe
+    (:data:`NAMED_PIPE`) — the same object Qt's ``QLocalServer`` creates there.
+    """
+    return NAMED_PIPE if _IS_WINDOWS else UNIX_SOCKET
+
+
+def control_endpoint(directory: Path | str, *, windows: bool | None = None) -> str:
+    r"""The control endpoint this platform addresses, for one control dir.
+
+    POSIX: ``<directory>/control.sock`` — byte-identical to the app's
+    ``core.control.discovery.control_endpoint`` and to the path it publishes.
+
+    Windows: a flat named-pipe **name** (a backslash terminates a pipe name, so
+    no filesystem path can be one). It is derived from the control directory
+    itself — ``APP_NAME`` plus a short digest of its normalized absolute form —
+    so the client reaches the app's pipe without a node to stat, and two
+    instances (the current build vs a still-running pre-rename one) get
+    different names. :func:`pipe_device_path` turns it into what ``open()``
+    takes.
+    """
+    win = _IS_WINDOWS if windows is None else bool(windows)
+    base = Path(directory)
+    if not win:
+        return str(base / CONTROL_SOCKET_NAME)
+    key = os.path.normcase(os.path.abspath(str(base)))
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:_PIPE_DIGEST_CHARS]
+    return f"{APP_NAME}-{_PIPE_LABEL}-{digest}"
+
+
+def pipe_device_path(endpoint: str) -> str:
+    r"""The ``\\.\pipe\<name>`` device path a Windows client opens.
+
+    Idempotent, so a pointer written by the app (which publishes the bare name)
+    and one that already spells the device path are both usable.
+    """
+    text = str(endpoint)
+    return text if text.startswith("\\\\") else _PIPE_NAMESPACE + text
 
 
 def control_dirs(env: Mapping[str, str] | None = None) -> list[Path]:
@@ -467,13 +563,19 @@ def control_dirs(env: Mapping[str, str] | None = None) -> list[Path]:
 
 
 def _socket_answers(path: Path, *, timeout: float = PID_PROBE_TIMEOUT_S) -> bool:
-    """True when something accepts a connection on ``path`` right now.
+    r"""True when something accepts on ``path`` right now, on either transport.
 
-    A bare connect is enough: it proves a listener owns the node, which is the
-    only fact staleness is allowed to rest on (see ``_pointer_socket``). Any
-    ``OSError`` — missing node, ``ECONNREFUSED``, not a socket — means there is
-    nothing to attach to.
+    A bare connect is enough: it proves a listener owns the endpoint, which is
+    the only fact staleness is allowed to rest on (see ``_pointer_socket``).
+    Any ``OSError`` — missing node, ``ECONNREFUSED``, not a socket, no such
+    pipe — means there is nothing to attach to.
+
+    The pipe arm opens ``\\.\pipe\<name>`` and closes it at once; a synchronous
+    pipe open has no connect deadline, so ``timeout`` bounds only the POSIX
+    probe (a pathological listener backlog there).
     """
+    if default_transport() == NAMED_PIPE:
+        return _pipe_answers(path)
     try:
         probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     except OSError:  # pragma: no cover - platform without AF_UNIX
@@ -488,12 +590,26 @@ def _socket_answers(path: Path, *, timeout: float = PID_PROBE_TIMEOUT_S) -> bool
     return True
 
 
+def _pipe_answers(endpoint: Path) -> bool:
+    """Open (then close) the named pipe *endpoint* resolves to; ``True`` if it did."""
+    device = pipe_device_path(_pipe_endpoint(endpoint))
+    try:
+        handle = _open_pipe(device)
+    except OSError:
+        return False
+    try:
+        handle.close()
+    except OSError:  # pragma: no cover - best effort
+        pass
+    return True
+
+
 def _pointer_uid(data: Mapping[str, Any] | None) -> int | None:
     """The pointer's recorded owning uid, or ``None`` when it does not say.
 
-    Absence is not a refusal (pointers written before the field existed, or by
-    a sandbox that maps uids, stay usable); a present integer that is not ours
-    is.
+    Absence is not a refusal (pointers written before the field existed, by a
+    sandbox that maps uids, or by the Windows build — which has no uid and
+    writes ``null`` — stay usable); a present integer that is not ours is.
     """
     uid = (data or {}).get("uid")
     if isinstance(uid, int) and not isinstance(uid, bool):
@@ -501,28 +617,50 @@ def _pointer_uid(data: Mapping[str, Any] | None) -> int | None:
     return None
 
 
-def _pointer_socket(directory: Path) -> tuple[Path | None, bool]:
-    """``(socket, stale)`` for a control dir with an ``instance.json`` pointer.
+def _pointer_endpoint(directory: Path, field: Any) -> Path:
+    r"""The endpoint a pointer names, in its **control-dir spelling**.
 
-    ``socket`` is the pointer's ``socket`` field, falling back to the sibling
-    ``control.sock``. ``stale`` means "nothing usable here": the pointer is
-    reported as "no live instance" and must not be trusted.
+    POSIX: the pointer's ``socket`` field verbatim (falling back to the sibling
+    ``control.sock``) — the app publishes the exact path it bound.
+
+    Windows: the app publishes the pipe *name*, which is not a filesystem path,
+    so the field cannot be used as one. Identity there is the directory that
+    holds the pointer, and the endpoint is its pure function
+    (:func:`control_endpoint`) — the same derivation the app used to create the
+    pipe. The returned path is never opened; the transport turns its directory
+    into ``\\.\pipe\<name>``.
+    """
+    if default_transport() == NAMED_PIPE:
+        return directory / CONTROL_SOCKET_NAME
+    if isinstance(field, str) and field.strip():
+        return Path(field.strip()).expanduser()
+    return directory / CONTROL_SOCKET_NAME
+
+
+def _pointer_socket(directory: Path) -> tuple[Path | None, bool]:
+    """``(endpoint, stale)`` for a control dir with an ``instance.json`` pointer.
+
+    ``endpoint`` is the pointer's ``socket`` field in the control-dir spelling
+    (:func:`_pointer_endpoint`), falling back to the sibling ``control.sock``.
+    ``stale`` means "nothing usable here": the pointer is reported as "no live
+    instance" and must not be trusted.
 
     A foreign ``uid`` is stale before anything else is considered: the app
     publishes the pointer for its own user only, and handing another user's
-    socket to the request layer would earn a bare ``SO_PEERCRED`` refusal
-    instead of the honest "no live instance".
+    endpoint to the request layer would earn a bare refusal instead of the
+    honest "no live instance". A pointer with **no** uid (Windows) is not
+    foreign — there is nothing to compare.
 
     The pid is a *hint, never the verdict*. A Flatpak-installed app runs in its
     own PID namespace, so ``pid_alive`` on the host may raise
     ``ProcessLookupError`` for a perfectly live sandboxed app (the pointer
     records the sandbox-local pid) or see a foreign pid as ``PermissionError``.
-    Judging the pointer stale from that alone hides a working socket and the
+    Judging the pointer stale from that alone hides a working endpoint and the
     server answers "no live instance" while the app is up and connectable.
-    Staleness therefore requires a dead-looking pid **and** a probe connect that
-    fails: a dead pid with no socket stays "no live instance", a socket nobody
-    listens on is not live either (the attach probe fails), but an unverifiable
-    pid whose socket answers is used.
+    Staleness therefore requires a dead-looking pid **and** a probe that fails:
+    a dead pid with nothing answering stays "no live instance", an endpoint
+    nobody answers on is not live either, but an unverifiable pid whose
+    endpoint answers is used.
     """
     pointer = directory / INSTANCE_POINTER_NAME
     if not pointer.is_file():
@@ -531,13 +669,10 @@ def _pointer_socket(directory: Path) -> tuple[Path | None, bool]:
     if data is None:
         return None, False
     owner = _pointer_uid(data)
-    if owner is not None and owner != os.getuid():
+    mine = current_uid()
+    if owner is not None and mine is not None and owner != mine:
         return None, True
-    field = data.get("socket")
-    if isinstance(field, str) and field.strip():
-        candidate = Path(field.strip()).expanduser()
-    else:
-        candidate = directory / CONTROL_SOCKET_NAME
+    candidate = _pointer_endpoint(directory, data.get("socket"))
     pid = _pointer_pid(data)
     if pid is not None and not pid_alive(pid) and not _socket_answers(candidate):
         return None, True
@@ -545,7 +680,7 @@ def _pointer_socket(directory: Path) -> tuple[Path | None, bool]:
 
 
 def _socket_in_dir(directory: Path) -> Path | None:
-    """The live control socket inside ``directory``, or ``None``."""
+    """The live control endpoint inside ``directory``, or ``None``."""
     if not directory.is_dir():
         return None
     candidate, stale = _pointer_socket(directory)
@@ -553,11 +688,15 @@ def _socket_in_dir(directory: Path) -> Path | None:
         return None
     if candidate is None:
         candidate = directory / CONTROL_SOCKET_NAME
+    if default_transport() == NAMED_PIPE:
+        # No node to stat: a pipe (or an old socket left by another build) is
+        # only live if something answers on the derived endpoint.
+        return candidate if _socket_answers(candidate) else None
     return candidate if _is_socket(candidate) else None
 
 
 def discover_socket(env: Mapping[str, str] | None = None) -> Path | None:
-    """Locate a live instance's control socket, or ``None`` when there is none.
+    """Locate a live instance's control endpoint, or ``None`` when there is none.
 
     Priority: ``IMGSLI_MCP_CONTROL_SOCKET`` (an explicit socket path, honoured
     alone), ``IMGSLI_CONTROL_DIR`` (an explicit control dir, honoured alone),
@@ -566,12 +705,23 @@ def discover_socket(env: Mapping[str, str] | None = None) -> Path | None:
     the pre-rename one as a last resort. An override that points at nothing
     plausible yields ``None`` — the caller treats that as "no live instance",
     not an error.
+
+    The returned path is the endpoint in its control-dir spelling on every
+    platform: the socket itself on POSIX, the directory on Windows (where
+    :func:`control_endpoint` derives the pipe from it). ``Path.parent`` is
+    therefore always the control dir, which is where the pointer lives.
     """
     source = dict(os.environ) if env is None else env
 
     explicit = (source.get(SOCKET_OVERRIDE_ENV) or "").strip()
     if explicit:
         path = Path(explicit).expanduser()
+        if default_transport() == NAMED_PIPE:
+            # A bare pipe name has no directory part; its parent is the
+            # client's own cwd, so only a path inside a control dir is usable.
+            if path.parent == Path("."):
+                return None
+            return path if _socket_answers(path) else None
         return path if _is_socket(path) else None
 
     override_dir = (source.get(CONTROL_DIR_ENV) or "").strip()
@@ -585,16 +735,122 @@ def discover_socket(env: Mapping[str, str] | None = None) -> Path | None:
     return None
 
 
+
 # ---------------------------------------------------------------------------
 # Client
 # ---------------------------------------------------------------------------
 
 
+def _open_pipe(device: str):
+    r"""Open one ``\\.\pipe\<name>`` handle for the newline protocol.
+
+    The one call site is here so tests can observe the device path the client
+    builds without a Windows host (they replace this function). Unbuffered
+    binary: the client owns framing, and Qt's server writes raw bytes.
+    """
+    return open(device, "r+b", buffering=0)  # noqa: SIM115 — closed by the client
+
+
+class _PipeStream:
+    """A named-pipe handle wearing the socket methods ``LiveClient`` uses.
+
+    ``sendall``/``recv``/``settimeout``/``close`` are the whole surface, so the
+    request/response loop is shared with the unix arm instead of duplicated.
+    A pipe handle has no ``settimeout``: :meth:`recv` polls ``PeekNamedPipe``
+    for readable bytes and raises ``TimeoutError`` at the deadline, which the
+    loop already treats as a transport timeout. A closed (or vanished) pipe
+    reads as EOF — the app went away mid-request, not a silent hang.
+    """
+
+    def __init__(self, handle: Any, device: str, *, timeout: float) -> None:
+        self._handle = handle
+        self.device = device
+        self._timeout = float(timeout)
+
+    def settimeout(self, value: float) -> None:
+        self._timeout = float(value)
+
+    def sendall(self, data: bytes) -> None:
+        view = memoryview(data)
+        while view:
+            try:
+                written = self._handle.write(view)
+            except ValueError as exc:  # a closed/invalid handle is a transport fault
+                raise OSError(f"control pipe {self.device} is not writable: {exc}")
+            if not written:  # pragma: no cover - the OS refuses silently
+                raise OSError(f"control pipe {self.device} accepted no bytes")
+            view = view[written:]
+
+    def recv(self, size: int) -> bytes:
+        deadline = time.monotonic() + max(self._timeout, 0.0)
+        while not _pipe_readable(self._handle):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("timed out waiting for the control pipe")
+            time.sleep(_PIPE_POLL_S)
+        try:
+            return self._handle.read(size)
+        except ValueError as exc:  # a closed/invalid handle is a transport fault
+            raise OSError(f"control pipe {self.device} is not readable: {exc}")
+
+    def close(self) -> None:
+        try:
+            self._handle.close()
+        except OSError:  # pragma: no cover - best effort
+            pass
+
+
+def _pipe_readable(handle: Any) -> bool:
+    """True when *handle* has bytes (or EOF) to read; blocking otherwise.
+
+    On Windows ``PeekNamedPipe`` answers both: a byte count, or a failed call
+    once the pipe is broken (``ERROR_BROKEN_PIPE``) — in which case the
+    following ``read`` returns ``b""`` and the loop sees an honest EOF instead
+    of spinning. Where the peek itself is unavailable (a non-Windows test that
+    injects the pipe transport, or a handle Windows will not describe), say
+    "readable" and let the read decide: the peek is an optimization for the
+    deadline, never a transport verdict of its own.
+    """
+    if not _IS_WINDOWS:  # pragma: no cover - exercise aid, never production
+        return True
+    import ctypes  # noqa: PLC0415 - Windows-only import cost
+    from ctypes import wintypes
+
+    try:
+        available = wintypes.DWORD(0)
+        ok = ctypes.windll.kernel32.PeekNamedPipe(
+            wintypes.HANDLE(int(handle.fileno())),
+            None,
+            0,
+            None,
+            ctypes.byref(available),
+            None,
+        )
+    except (AttributeError, OSError, ValueError):  # pragma: no cover - no peek
+        return True
+    # A failed peek means the pipe is gone: let the read produce EOF.
+    return not ok or available.value > 0
+
+
+def _pipe_endpoint(endpoint: Path | str) -> str:
+    """The bare pipe name for *endpoint*'s spelling.
+
+    A bare name is kept; a path (the control-dir spelling) contributes its
+    directory, which is what the name is derived from — the same rule the app
+    applied when it created the pipe.
+    """
+    text = str(endpoint)
+    if text.startswith("\\\\"):
+        return text[len(_PIPE_NAMESPACE):] if text.startswith(_PIPE_NAMESPACE) else text
+    if "/" in text or "\\" in text:
+        return control_endpoint(Path(text).parent, windows=True)
+    return text
+
+
 class LiveClient:
-    """One connection to the app's control socket.
+    """One connection to the app's control endpoint (socket or named pipe).
 
     ``call`` raises ``LiveUnavailable`` on any transport failure (missing or
-    stale socket, refused/closed connection, timeout, unparseable frame) and
+    stale endpoint, refused/closed connection, timeout, unparseable frame) and
     ``LiveError`` when the app answers ``ok: false`` — the caller's cue to fall
     back or to surface the app's own error message respectively.
     """
@@ -605,24 +861,39 @@ class LiveClient:
         *,
         timeout: float = DEFAULT_TIMEOUT_S,
         pid: int | None = None,
+        transport: str | None = None,
     ) -> None:
         self.socket_path = Path(socket_path)
         self.timeout = float(timeout)
         #: The pid the discovery pointer named, if any — a hint for the death
         #: report, never a verdict (a sandboxed pointer pid may not resolve here).
         self.pid = pid
-        self._sock: socket.socket | None = None
+        #: ``UNIX_SOCKET`` or ``NAMED_PIPE``; injectable for the platform tests.
+        self.transport = transport or default_transport()
+        self._sock: Any = None
         self._buffer = b""
         self._counter = 0
 
     # -- transport ---------------------------------------------------------
 
-    def _connect(self) -> socket.socket:
+    def _connect(self) -> Any:
         if self._sock is not None:
             return self._sock
+        if self.transport == NAMED_PIPE:
+            sock = self._connect_pipe()
+        else:
+            sock = self._connect_unix()
+        self._sock = sock
+        self._buffer = b""
+        return sock
+
+    def _connect_unix(self) -> socket.socket:
         if not self.socket_path.exists():
             raise LiveUnavailable(f"{NOT_SENT}: no control socket at {self.socket_path}")
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        except OSError as exc:  # pragma: no cover - platform without AF_UNIX
+            raise LiveUnavailable(f"{NOT_SENT}: no unix sockets here: {exc}")
         try:
             sock.settimeout(self.timeout)
             sock.connect(str(self.socket_path))
@@ -631,11 +902,17 @@ class LiveClient:
             raise LiveUnavailable(
                 f"{NOT_SENT}: cannot connect to the control socket: {exc}"
             )
-        self._sock = sock
-        self._buffer = b""
         return sock
 
-    def _read_message(self, sock: socket.socket, request_id: Any) -> dict:
+    def _connect_pipe(self) -> _PipeStream:
+        device = pipe_device_path(_pipe_endpoint(self.socket_path))
+        try:
+            handle = _open_pipe(device)
+        except OSError as exc:
+            raise LiveUnavailable(f"{NOT_SENT}: no control pipe at {device}: {exc}")
+        return _PipeStream(handle, device, timeout=self.timeout)
+
+    def _read_message(self, sock: Any, request_id: Any) -> dict:
         deadline = time.monotonic() + self.timeout
         skipped = 0
         while True:
@@ -739,14 +1016,26 @@ class LiveClient:
                 sent=True,
             )
             raise self._explain_transport(failure, method, params)
-        if message.get("ok") is not True:
-            raise LiveError(str(message.get("error") or f"{method} failed"), _hint(message))
-        result = message.get("result")
-        if result is None:
-            return {}
-        if not isinstance(result, dict):
-            raise LiveError(f"{method} returned a non-object result", "report an app-side bug")
-        return result
+        try:
+            if message.get("ok") is not True:
+                raise LiveError(
+                    str(message.get("error") or f"{method} failed"), _hint(message)
+                )
+            result = message.get("result")
+            if result is None:
+                return {}
+            if not isinstance(result, dict):
+                raise LiveError(
+                    f"{method} returned a non-object result", "report an app-side bug"
+                )
+            return result
+        finally:
+            if self.transport == NAMED_PIPE:
+                # One pipe handle per exchange: ``_open_pipe`` hands back a file
+                # object, and the common one-shot caller (``LiveClient(path).call``)
+                # would otherwise leave it open until garbage collection holds a
+                # server-side connection slot.
+                self.close()
 
     def _explain_transport(
         self, exc: LiveUnavailable, method: str, params: dict | None

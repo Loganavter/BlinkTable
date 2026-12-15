@@ -1,4 +1,4 @@
-# Audit-Meta: pattern=single-resolver reason="one secret backend resolver: the mode probe, the keyring/encrypted-file/session implementations, the legacy migration and the test-isolation guard must agree about which backend is active; splitting them would reintroduce the stale-probe class this file exists to centralise."
+# Audit-Meta: pattern=single-resolver reason="one secret backend resolver: the mode probe, the keyring/dpapi/encrypted-file/session implementations, the legacy migration and the test-isolation guard must agree about which backend is active; splitting them would reintroduce the stale-probe class this file exists to centralise."
 """Encrypted-at-rest storage for the few secrets the app persists.
 
 Why this module exists: the AI provider key used to be written into the AI
@@ -8,18 +8,26 @@ that could read the file (backups, synced folders, a screenshot of the config)
 and the settings page had to warn about it. A warning is not a fix, so the key
 moved here and the warning is gone.
 
-Three backends, chosen at runtime in this order:
+Four backends, chosen at runtime in this order:
 
-1. **OS keyring** (``secret-tool``, libsecret/Secret Service) — the desktop
-   case: the secret is owned by the login keyring and never touches our files.
-2. **Encrypted file** — ``cryptography`` present but no keyring: a Fernet key
-   in ``<app data>/secrets/api_key.key`` (0600) encrypts the value, and the
+1. **OS keyring** (``secret-tool``, libsecret/Secret Service) — the POSIX
+   desktop case: the secret is owned by the login keyring and never touches our
+   files. There is no ``secret-tool`` on Windows, so this backend reports
+   unavailable there instead of pretending ``shutil.which`` says otherwise.
+2. **DPAPI** (Windows) — ``CryptProtectData`` user-scoped (the
+   ``CRYPTPROTECT_LOCAL_MACHINE`` flag is deliberately off, so the blob decrypts
+   for this account only) via ``ctypes``; the ciphertext is one file under
+   ``<app data>/secrets/``. This is the platform's own per-user encryption: no
+   extra dependency, and the blob is useless on another machine *and* another
+   account. Selected first on Windows, never on POSIX.
+3. **Encrypted file** — ``cryptography`` present but no keyring/DPAPI: a Fernet
+   key in ``<app data>/secrets/api_key.key`` (0600) encrypts the value, and the
    *effective* key is bound to this machine (``/etc/machine-id`` on POSIX, the
    ``Cryptography\\MachineGuid`` registry value on Windows). Copying the two
    files to another machine therefore fails closed: the value decrypts to
    nothing and the user is asked for the key again.
-3. **Session only** — neither available (a headless box, a container): the key
-   is kept in memory for this process and never written to disk. That is the
+4. **Session only** — none available (a headless box, a container): the key is
+   kept in memory for this process and never written to disk. That is the
    honest choice: no plaintext, and the cost is re-entering the key per run.
 
 ``active_mode()`` reports which backend serves the running process, so callers
@@ -31,6 +39,8 @@ from __future__ import annotations
 from shared.hidden_process import hidden_process_kwargs
 
 import base64
+import ctypes
+import ctypes.wintypes
 import hashlib
 import logging
 import os
@@ -44,6 +54,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 MODE_KEYRING = "keyring"
+MODE_DPAPI = "dpapi"
 MODE_ENCRYPTED_FILE = "encrypted-file"
 MODE_SESSION = "session"
 
@@ -225,6 +236,11 @@ def _pytest_without_sandbox() -> bool:
 
 
 def keyring_available() -> bool:
+    if sys_platform() == "windows":
+        # libsecret/Secret Service is a POSIX desktop service. Saying "yes" here
+        # would route Windows through a backend that cannot exist; the truthful
+        # answer lets active_mode() pick DPAPI instead of degrading silently.
+        return False
     if _pytest_without_sandbox():
         return False
     return _secret_tool() is not None
@@ -315,6 +331,163 @@ def _fernet() -> Any:
     from cryptography.fernet import Fernet
 
     return Fernet
+
+
+# ---------------------------------------------------------------------------
+# DPAPI (Windows): user-scoped CryptProtectData/CryptUnprotectData
+# ---------------------------------------------------------------------------
+
+#: DPAPI flags. ``CRYPTPROTECT_UI_FORBIDDEN`` asks for a failure instead of a
+#: modal prompt (this runs from a settings save, not from a user gesture).
+#: ``CRYPTPROTECT_LOCAL_MACHINE`` (0x4) is deliberately **not** set: the blob
+#: must decrypt for this account only, not for every account on the box.
+_DPAPI_UI_FORBIDDEN = 0x1
+_DPAPI_LOCAL_MACHINE = 0x4
+
+
+class _DataBlob(ctypes.Structure):
+    """``DATA_BLOB`` from ``dpapi.h`` (the shape CryptProtectData expects)."""
+
+    _fields_ = [
+        ("cbData", ctypes.wintypes.DWORD),
+        ("pbData", ctypes.POINTER(ctypes.c_char)),
+    ]
+
+
+def _windll() -> Any:
+    """``ctypes.windll`` on Windows, ``None`` everywhere else.
+
+    The one seam through which DPAPI and ``LocalFree`` are reached, so a test
+    can hand in a ``windll``-shaped stand-in and exercise the real plumbing on
+    Linux (where ``ctypes.windll`` does not exist).
+    """
+    try:
+        return getattr(ctypes, "windll", None)
+    except Exception:  # pragma: no cover - ctypes is always importable
+        return None
+
+
+def _crypt32() -> Any:
+    windll = _windll()
+    return getattr(windll, "crypt32", None) if windll is not None else None
+
+
+def dpapi_available() -> bool:
+    """True only where DPAPI exists: a Windows host with a usable ``crypt32``."""
+    if sys_platform() != "windows":
+        return False
+    return _crypt32() is not None
+
+
+def _dpapi_free(blob: _DataBlob) -> None:
+    """Release a DPAPI-allocated output blob; never raises.
+
+    DPAPI hands the ciphertext back in memory allocated by the system, so it is
+    freed with ``LocalFree`` (kernel32), not by us.
+    """
+    if not blob.pbData:
+        return
+    local_free = getattr(getattr(_windll(), "kernel32", None), "LocalFree", None)
+    if local_free is None:  # pragma: no cover - exercised by the fake without LocalFree
+        return
+    try:
+        local_free(blob.pbData)
+    except Exception:
+        pass
+
+
+def _dpapi_protect(plaintext: bytes) -> bytes:
+    """User-scoped DPAPI blob for *plaintext*; ``b""`` when unavailable/refused."""
+    crypt32 = _crypt32()
+    if crypt32 is None or not plaintext:
+        return b""
+    # ``buffer`` must outlive the call: it owns the bytes the input blob points at.
+    buffer = ctypes.create_string_buffer(plaintext, len(plaintext))
+    in_blob = _DataBlob(len(plaintext), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)))
+    out_blob = _DataBlob()
+    try:
+        ok = crypt32.CryptProtectData(
+            ctypes.byref(in_blob),
+            None,  # description: the keyring label is not stored in the blob
+            None,  # optional entropy
+            None,  # reserved
+            None,  # prompt struct
+            _DPAPI_UI_FORBIDDEN,
+            ctypes.byref(out_blob),
+        )
+    except Exception:
+        return b""
+    if not ok:
+        return b""
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        _dpapi_free(out_blob)
+
+
+def _dpapi_unprotect(blob: bytes) -> bytes:
+    """Plaintext for a DPAPI *blob*; ``b""`` on any failure (fail closed)."""
+    crypt32 = _crypt32()
+    if crypt32 is None or not blob:
+        return b""
+    buffer = ctypes.create_string_buffer(blob, len(blob))
+    in_blob = _DataBlob(len(blob), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)))
+    out_blob = _DataBlob()
+    try:
+        ok = crypt32.CryptUnprotectData(
+            ctypes.byref(in_blob),
+            None,  # description out
+            None,  # entropy
+            None,  # reserved
+            None,  # prompt struct
+            _DPAPI_UI_FORBIDDEN,
+            ctypes.byref(out_blob),
+        )
+    except Exception:
+        return b""
+    if not ok:
+        return b""
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        _dpapi_free(out_blob)
+
+
+def _dpapi_value_path() -> Path:
+    """The single ciphertext file (no pre-rename twin: DPAPI is a new backend)."""
+    return secrets_dir() / f"{_SECRET_NAME}.dpapi"
+
+
+def _dpapi_store(value: str) -> bool:
+    blob = _dpapi_protect(value.encode("utf-8"))
+    if not blob:
+        return False
+    _mkdir_private(secrets_dir())
+    _write_private(_dpapi_value_path(), blob)
+    return True
+
+
+def _dpapi_load() -> str:
+    try:
+        blob = _dpapi_value_path().read_bytes()
+    except OSError:
+        return ""
+    if not blob:
+        return ""
+    plaintext = _dpapi_unprotect(blob)
+    if not plaintext:
+        logger.warning(
+            "AI API key could not be decrypted by DPAPI; treating it as unset"
+        )
+        return ""
+    return plaintext.decode("utf-8", errors="replace")
+
+
+def _dpapi_clear() -> None:
+    try:
+        _dpapi_value_path().unlink()
+    except OSError:
+        pass
 
 
 def _effective_key(base_key: bytes) -> bytes:
@@ -435,7 +608,11 @@ def active_mode() -> str:
     """Which backend this process uses (resolved once)."""
     global _resolved_mode
     if _resolved_mode is None:
-        if keyring_available():
+        if dpapi_available():
+            # Windows: the platform's own per-user encryption beats a keyring
+            # that cannot exist there and a machine-bound file we manage.
+            _resolved_mode = MODE_DPAPI
+        elif keyring_available():
             _resolved_mode = MODE_KEYRING
         elif cryptography_available():
             _resolved_mode = MODE_ENCRYPTED_FILE
@@ -462,6 +639,13 @@ def store(secret: str) -> str:
         return active_mode()
 
     mode = active_mode()
+    if mode == MODE_DPAPI:
+        if _dpapi_store(secret):
+            _session[_SECRET_NAME] = secret
+            return mode
+        # DPAPI refused (policy, an unwritable app-data dir): fall through to
+        # the file backend rather than keep the key in memory unannounced.
+        mode = MODE_ENCRYPTED_FILE if cryptography_available() else MODE_SESSION
     if mode == MODE_KEYRING:
         if _keyring_store(secret):
             _session[_SECRET_NAME] = secret
@@ -488,6 +672,19 @@ def load() -> str:
     if _SECRET_NAME in _session:
         return _session[_SECRET_NAME]
     mode = active_mode()
+    if mode == MODE_DPAPI:
+        value = _dpapi_load()
+        if value:
+            _session[_SECRET_NAME] = value
+            return value
+        if cryptography_available():
+            # A key stored before DPAPI was selected, or one DPAPI cannot read
+            # on this account: the file backend may still hold it.
+            value = _file_load()
+            if value:
+                _session[_SECRET_NAME] = value
+                return value
+        return ""
     if mode == MODE_KEYRING:
         value = _keyring_load()
         if value:
@@ -510,6 +707,7 @@ def load() -> str:
 def clear() -> None:
     _session.pop(_SECRET_NAME, None)
     _keyring_clear()
+    _dpapi_clear()
     _file_clear()
 
 

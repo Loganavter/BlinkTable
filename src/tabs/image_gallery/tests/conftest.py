@@ -153,3 +153,141 @@ def _reset_gallery_theme_manager():
             saved[2],
             saved[3],
         )
+
+
+def _stat_reports_change_time(root: str) -> bool:
+    """True when the filesystem's ``st_ctime_ns`` moves when a file is rewritten.
+
+    On POSIX it is the inode CHANGE time, so it answers "these bytes are not
+    the previous bytes". On Windows ``st_ctime`` is the CREATION time, so a
+    same-size rewrite (with the mtime restored, as ``unzip`` / ``cp -p`` do)
+    leaves every stat field identical. That difference decides which content
+    identity the gallery's stat-keyed digest index is able to provide.
+    """
+    import os
+
+    probe = os.path.join(root, "change-time-probe.bin")
+    try:
+        with open(probe, "wb") as handle:
+            handle.write(b"first-bytes")
+        before = os.stat(probe).st_ctime_ns
+        with open(probe, "wb") as handle:
+            handle.write(b"other-bytes")  # same length
+        os.utime(probe, ns=(1700000000000000000, 1700000000000000000))
+        return os.stat(probe).st_ctime_ns != before
+    finally:
+        try:
+            os.unlink(probe)
+        except OSError:
+            pass
+
+
+@pytest.fixture
+def requires_change_time(tmp_path):
+    """Skip the stat-index content tests where no change time exists.
+
+    Those tests rewrite a file with the SAME size and a restored mtime and
+    expect the digest index to notice. That is exactly what ``st_ctime_ns``
+    buys on POSIX; on Windows nothing in ``stat`` moves, so the only way to
+    notice would be to re-read every file on every cache lookup.
+
+    Restored by: a change-time source on that platform (NTFS file-basic-info
+    ChangeTime or the USN journal), or by making the index read the bytes on
+    every hit (which gives up the whole point of the index).
+    """
+    if not _stat_reports_change_time(str(tmp_path)):
+        pytest.skip(
+            "st_ctime_ns is creation time here, not change time: a same-size "
+            "rewrite with a restored mtime is invisible to stat"
+        )
+    yield
+
+
+def _script_tool_runs(root: str) -> bool:
+    """True when a ``#!/usr/bin/env python3`` file named ``secret-tool`` executes.
+
+    Every keyring test here fakes the backend with a POSIX script on ``PATH``
+    because the product's keyring backend IS ``secret-tool`` (libsecret). That
+    mechanism needs a platform that (a) resolves an extension-less executable
+    on ``PATH`` and (b) honours a shebang; Windows does neither.
+    """
+    import os
+    import shutil
+    import subprocess
+
+    tool = os.path.join(root, "secret-tool")
+    try:
+        with open(tool, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write('#!/usr/bin/env python3\nprint("ok")\n')
+        os.chmod(tool, 0o755)
+    except OSError:
+        return False
+    found = shutil.which("secret-tool", path=root)
+    if not found:
+        return False
+    try:
+        done = subprocess.run([found], capture_output=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0 and done.stdout.strip() == b"ok"
+
+
+@pytest.fixture
+def requires_script_keyring(tmp_path):
+    """Skip keyring-backend tests where the script keyring cannot run.
+
+    The tests fake ``secret-tool`` with a ``#!/usr/bin/env python3`` file. That
+    is the same mechanism a Linux desktop provides, but it is not a portable
+    one: Windows cannot execute it, and the product has no Windows keyring
+    backend either (the AI key degrades to the encrypted-file backend, or to
+    memory when ``cryptography`` is absent). The rest of the suite covers those
+    backends without a keyring.
+
+    Restored by: a Windows secret backend (DPAPI / Credential Manager) in
+    ``core.secret_store`` plus a Windows-runnable fake, or by injecting the
+    keyring call as a Python seam instead of exec'ing a binary.
+    """
+    if not _script_tool_runs(str(tmp_path)):
+        pytest.skip(
+            "the fake keyring is a POSIX script on PATH; this platform cannot "
+            "execute it and has no secret-tool backend"
+        )
+    yield
+
+
+def _windows_offscreen_without_rhi() -> bool:
+    """True on a Windows host whose QPA platform cannot present QRhi widgets.
+
+    The Quick Look preview is a ``QRhiWidget``. Under ``QT_QPA_PLATFORM=offscreen``
+    on Windows it never gets a device (``QRhiWidget: No QRhi``,
+    ``renderFailed ... actual=Direct3D11``), so the overlay renders no preview
+    and its report column is laid out narrow (measured: 329 px against a
+    591 px content hint, metric value labels elided to the ellipsis).
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        from PySide6.QtGui import QGuiApplication
+
+        return (QGuiApplication.platformName() or "").lower() == "offscreen"
+    except Exception:
+        return False
+
+
+@pytest.fixture
+def requires_rendered_overlay():
+    """Skip overlay pixel/geometry assertions where the RHI canvas cannot render.
+
+    Restored by: running on a Windows host with a live graphics session
+    (``QT_QPA_PLATFORM=windows``), or by decoupling the report column's width
+    from the preview canvas so the assertions hold without a presentable
+    surface.
+    """
+    if _windows_offscreen_without_rhi():
+        pytest.skip(
+            "the Quick Look preview is a QRhiWidget and cannot present under "
+            "the Windows offscreen platform (No QRhi / Direct3D11); these "
+            "assertions read painted pixels and the column layout that "
+            "depends on it"
+        )
+    yield

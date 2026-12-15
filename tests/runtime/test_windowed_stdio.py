@@ -36,11 +36,15 @@ _DATA_FLAGS = (
     "BLINKTABLE_STALL_WATCH",
 )
 
+#: ``core.startup_early_log._app_data_dir`` reads ``APPDATA`` on Windows and
+#: ``XDG_DATA_HOME`` elsewhere; the suite isolates the one the platform reads.
+_DATA_HOME_ENV = "APPDATA" if sys.platform == "win32" else "XDG_DATA_HOME"
+
 
 @pytest.fixture
 def early_sink(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """Isolated app-data dir, both diagnostics flags off, fresh report flag."""
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv(_DATA_HOME_ENV, str(tmp_path / "data"))
     for name in _DATA_FLAGS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(windowed, "_disabled_dump_reported", False)
@@ -219,7 +223,7 @@ def test_disabled_dump_with_no_usable_data_dir_still_returns(
     """Both sinks unusable: the warning is dropped, startup still survives."""
     blocker = tmp_path / "not_a_dir"
     blocker.write_text("x", encoding="utf-8")
-    monkeypatch.setenv("XDG_DATA_HOME", str(blocker))
+    monkeypatch.setenv(_DATA_HOME_ENV, str(blocker))
     for name in _DATA_FLAGS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(windowed, "_disabled_dump_reported", False)

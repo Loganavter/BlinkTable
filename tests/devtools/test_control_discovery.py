@@ -30,6 +30,13 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from core.control import discovery
 from core.log_names import APP_NAME, LEGACY_LOG_DIR_NAME
+from _platform_capabilities import requires_af_unix
+
+# The control channel is a unix-socket transport end to end: the runtime dir's
+# privacy checks are POSIX ownership/mode checks and the pointer carries
+# ``os.getuid()``. Windows has neither, so the behaviour under test does not
+# exist there yet (see the PRODUCT GAP in the portability report).
+pytestmark = requires_af_unix
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MCP_DIR = REPO_ROOT / "mcp-server"

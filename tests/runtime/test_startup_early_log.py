@@ -44,11 +44,15 @@ _FLAG_NAMES = (
     "IMGSLI_STARTUP_EARLY_SELFTEST_SLEEP_MS",
 )
 
+#: ``core.startup_early_log._app_data_dir`` reads ``APPDATA`` on Windows and
+#: ``XDG_DATA_HOME`` elsewhere; the suite isolates the one the platform reads.
+_DATA_HOME_ENV = "APPDATA" if sys.platform == "win32" else "XDG_DATA_HOME"
+
 
 @pytest.fixture(autouse=True)
 def _isolated_sink(monkeypatch, tmp_path):
     """Point the sink at a temp data dir and start each test with the flags off."""
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv(_DATA_HOME_ENV, str(tmp_path / "data"))
     for name in _FLAG_NAMES:
         monkeypatch.delenv(name, raising=False)
     early._reload_for_tests()
@@ -136,7 +140,7 @@ def test_unusable_data_dir_disables_the_sink_silently(monkeypatch, tmp_path):
     """A file where the directory should be: no raise, sink simply off."""
     blocker = tmp_path / "not_a_dir"
     blocker.write_text("x", encoding="utf-8")
-    monkeypatch.setenv("XDG_DATA_HOME", str(blocker))
+    monkeypatch.setenv(_DATA_HOME_ENV, str(blocker))
     monkeypatch.setenv("IMGSLI_STARTUP_TRACE", "1")
 
     assert early._reload_for_tests() is None
@@ -154,7 +158,7 @@ def test_legacy_log_dir_is_used_until_migration_runs(monkeypatch, tmp_path):
     data = tmp_path / "data"
     legacy = data / LEGACY_LOG_DIR_NAME
     legacy.mkdir(parents=True)
-    monkeypatch.setenv("XDG_DATA_HOME", str(data))
+    monkeypatch.setenv(_DATA_HOME_ENV, str(data))
     monkeypatch.setenv("IMGSLI_STARTUP_TRACE", "1")
 
     path = early._reload_for_tests()
@@ -226,7 +230,7 @@ def _subprocess_env(tmp_path: Path, **extra: str) -> dict[str, str]:
             "PYTHONPATH": str(REPO / "src"),
             "PYTHONDONTWRITEBYTECODE": "1",
             "QT_QPA_PLATFORM": "offscreen",
-            "XDG_DATA_HOME": str(tmp_path / "data"),
+            _DATA_HOME_ENV: str(tmp_path / "data"),
         }
     )
     env.update(extra)

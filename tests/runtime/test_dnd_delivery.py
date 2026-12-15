@@ -406,7 +406,12 @@ def test_drop_fallback_skips_after_session_switch(qapp, tmp_path, monkeypatch):
     # Same session still active → loads with drop-time payload identity.
     state["active"] = SimpleNamespace(session_type="x", id="s1")
     fn()
-    assert loads == [([img], 1)]
+    # ``QUrl.toLocalFile()`` spells the path with ``/`` on Windows; compare the
+    # file it names, and keep the slot assertion exact.
+    assert len(loads) == 1, loads
+    loaded_paths, slot = loads[0]
+    assert [Path(p) for p in loaded_paths] == [Path(img)]
+    assert slot == 1
 
 
 def test_drop_fallback_guards_dead_controller(qapp, tmp_path, monkeypatch):

@@ -28,7 +28,7 @@ def iter_py(root: Path) -> list[Path]:
 
 def rel(p: Path) -> str:
     try:
-        return str(p.relative_to(ROOT))
+        return p.relative_to(ROOT).as_posix()
     except ValueError:
         return str(p)
 

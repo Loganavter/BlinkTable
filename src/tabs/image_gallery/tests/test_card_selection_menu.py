@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tabs.image_gallery.tests._path_keys import path_key
 from tabs.image_gallery.ui.card.context_menu import (
     _selection_count,
     _selection_label,
@@ -177,7 +178,7 @@ def test_group_reject_sets_all_selected(monkeypatch) -> None:
     )
     captured["on_triggered"]("gallery.reject", None)
     flags = {str(it.path): it.rejected for it in owner.state.items}
-    assert flags == {"/a.png": True, "/b.png": True}
+    assert flags == {path_key("/a.png"): True, path_key("/b.png"): True}
 
 
 def test_group_reject_unrejects_when_all_rejected(monkeypatch) -> None:
@@ -192,7 +193,7 @@ def test_group_reject_unrejects_when_all_rejected(monkeypatch) -> None:
     )
     captured["on_triggered"]("gallery.reject", None)
     flags = {str(it.path): it.rejected for it in owner.state.items}
-    assert flags == {"/a.png": False, "/b.png": False}
+    assert flags == {path_key("/a.png"): False, path_key("/b.png"): False}
 
 
 def test_click_outside_selection_acts_single(monkeypatch) -> None:
@@ -207,7 +208,11 @@ def test_click_outside_selection_acts_single(monkeypatch) -> None:
     )
     captured["on_triggered"]("gallery.reject", None)
     flags = {str(it.path): it.rejected for it in owner.state.items}
-    assert flags == {"/a.png": False, "/b.png": False, "/c.png": True}
+    assert flags == {
+        path_key("/a.png"): False,
+        path_key("/b.png"): False,
+        path_key("/c.png"): True,
+    }
 
 
 def test_group_remove_uses_batch(monkeypatch) -> None:
@@ -229,7 +234,7 @@ def test_group_remove_uses_batch(monkeypatch) -> None:
         SimpleNamespace(), owner, Path("/a.png"), global_pos=None, selection_count=2,
     )
     captured["on_triggered"]("gallery.remove", None)
-    assert calls == [("batch", ["/a.png", "/b.png"])]
+    assert calls == [("batch", [path_key("/a.png"), path_key("/b.png")])]
 
     calls.clear()
     owner = _owner(set())
@@ -237,7 +242,7 @@ def test_group_remove_uses_batch(monkeypatch) -> None:
         SimpleNamespace(), owner, Path("/a.png"), global_pos=None, selection_count=0,
     )
     captured["on_triggered"]("gallery.remove", None)
-    assert calls == [("single", "/a.png")]
+    assert calls == [("single", path_key("/a.png"))]
 
 
 def test_group_make_best_loops_selection(monkeypatch) -> None:
@@ -254,7 +259,7 @@ def test_group_make_best_loops_selection(monkeypatch) -> None:
         SimpleNamespace(), owner, Path("/a.png"), global_pos=None, selection_count=2,
     )
     captured["on_triggered"]("gallery.make_best", None)
-    assert sorted(calls) == ["/a.png", "/b.png"]
+    assert sorted(calls) == [path_key("/a.png"), path_key("/b.png")]
 
 
 def _action_text(entries, action_id: str) -> str:

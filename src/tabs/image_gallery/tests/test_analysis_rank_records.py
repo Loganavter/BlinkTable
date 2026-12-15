@@ -33,6 +33,7 @@ from tabs.image_gallery.services import rank_fusion
 from tabs.image_gallery.services.metric_profile import axis_spreads
 from tabs.image_gallery.services.metric_scores import score_for, spec_for
 from tabs.image_gallery.services.rank_fusion import item_quality, rank_series
+from tabs.image_gallery.tests._path_keys import path_key
 
 
 # ---------------------------------------------------------------------------
@@ -100,10 +101,10 @@ def test_records_reproduce_the_legacy_rank_and_qualities():
     recorded_ranks = rank_series(recorded, mode="fidelity")
     assert recorded_ranks == legacy_ranks
     assert recorded_ranks == {
-        "/gallery/a.png": 1,
-        "/gallery/b.png": 2,
-        "/gallery/c.png": 3,
-        "/gallery/d.png": 4,
+        path_key("/gallery/a.png"): 1,
+        path_key("/gallery/b.png"): 2,
+        path_key("/gallery/c.png"): 3,
+        path_key("/gallery/d.png"): 4,
     }
 
 
@@ -164,9 +165,9 @@ def test_a_records_only_item_is_measurable_and_ranks():
     assert records_only.metrics == {}
     assert item_quality(records_only, mode="batch_synthetic") == 100.0
     ranks = rank_series([unmeasured, legacy_low, records_only], mode="batch_synthetic")
-    assert ranks["/gallery/records.png"] == 1
-    assert ranks["/gallery/legacy.png"] == 2
-    assert ranks["/gallery/unmeasured.png"] == 3
+    assert ranks[path_key("/gallery/records.png")] == 1
+    assert ranks[path_key("/gallery/legacy.png")] == 2
+    assert ranks[path_key("/gallery/unmeasured.png")] == 3
 
 
 # ---------------------------------------------------------------------------
@@ -221,4 +222,4 @@ def test_records_win_over_metrics_when_they_disagree():
     assert item_quality(a, mode="fidelity") == 10.0
     assert item_quality(b, mode="fidelity") == 90.0
     # The legacy order (a first) is inverted by the records.
-    assert rank_series([a, b], mode="fidelity")["/gallery/b.png"] == 1
+    assert rank_series([a, b], mode="fidelity")[path_key("/gallery/b.png")] == 1

@@ -113,4 +113,7 @@ def test_sync_source_badge_moves_source_now(qtbot) -> None:
     assert (other.badge, other.badge_kind) == ("SOURCE", KIND_SOURCE)
     assert (src.badge, src.badge_kind) == ("#1", KIND_RANK)
     assert w._source_path == Path("/gallery/o.png")
-    assert repainted and set(repainted[0]) == {"/gallery/src.png", "/gallery/o.png"}
+    assert repainted and set(repainted[0]) == {
+        str(Path("/gallery/src.png")),
+        str(Path("/gallery/o.png")),
+    }

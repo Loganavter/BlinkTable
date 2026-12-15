@@ -484,7 +484,9 @@ def _write_frame(path: Path, data: bytes = _FRAME) -> Path:
     return path
 
 
-def test_a_rewrite_that_restores_the_mtime_is_a_miss(tmp_path, monkeypatch, _content_index) -> None:
+def test_a_rewrite_that_restores_the_mtime_is_a_miss(
+    tmp_path, monkeypatch, _content_index, requires_change_time
+) -> None:
     """The owner's symptom: the old scorecard must not survive a content change."""
     _cache_dir(tmp_path, monkeypatch)
     path = _write_frame(tmp_path / "frame.png")

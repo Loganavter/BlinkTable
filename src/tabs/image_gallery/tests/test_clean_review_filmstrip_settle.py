@@ -20,6 +20,7 @@ the shrink direction.
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
@@ -35,7 +36,7 @@ def _make_owner(rejected_paths: list[str]):
         SimpleNamespace(
             rejected=True,
             path=p,
-            name=p.rsplit("/", 1)[-1],
+            name=Path(p).name,  # platform-true basename
             thumbnail=None,
             provenance_series_id="series_1",
         )

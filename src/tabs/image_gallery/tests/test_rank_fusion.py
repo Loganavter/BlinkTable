@@ -30,6 +30,7 @@ from tabs.image_gallery.services.rank_fusion import (
     measured_axes_for,
     rank_series,
 )
+from tabs.image_gallery.tests._path_keys import path_key
 
 TYPICALITY_KEY = "embedding_dist_to_centroid"
 
@@ -97,7 +98,11 @@ def test_rank_series_is_permutation_invariant():
 def test_rank_series_orders_by_quality_not_arrival_or_path():
     got = rank_series(_series(), mode="fidelity")
     # b.png is alphabetically first but a.png measures better → a is rank 1.
-    assert got == {"/gallery/a.png": 1, "/gallery/b.png": 2, "/gallery/c.png": 3}
+    assert got == {
+        path_key("/gallery/a.png"): 1,
+        path_key("/gallery/b.png"): 2,
+        path_key("/gallery/c.png"): 3,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -127,8 +132,8 @@ def test_unmeasured_item_reports_none_and_ranks_last():
     unmeasured = items[2]
     assert item_quality(unmeasured, mode="fidelity") is None
     ranks = rank_series(items, mode="fidelity")
-    assert ranks["/gallery/c.png"] == 3
-    assert all(ranks[f"/gallery/{n}.png"] < 3 for n in "ab")
+    assert ranks[path_key("/gallery/c.png")] == 3
+    assert all(ranks[path_key(f"/gallery/{n}.png")] < 3 for n in "ab")
 
 
 def test_missing_axis_is_excluded_not_scored_zero():
@@ -163,8 +168,8 @@ def test_worst_axis_cap_can_flip_a_rank_vs_the_plain_mean():
     spiky = _item("spiky.png", ssim=1.0, noise=0.0, delta_e=10)  # 100,100,0
     ranks = rank_series([balanced, spiky], mode="fidelity")
     # The uncapped mean would promote spiky (66.7 > 60); the cap demotes it.
-    assert ranks["/gallery/balanced.png"] == 1
-    assert ranks["/gallery/spiky.png"] == 2
+    assert ranks[path_key("/gallery/balanced.png")] == 1
+    assert ranks[path_key("/gallery/spiky.png")] == 2
 
 
 # --------------------------------------------------------------------------
@@ -194,9 +199,9 @@ def test_zero_weight_removes_the_axis_from_the_aggregate(monkeypatch):
 def test_axis_weights_can_flip_a_rank(monkeypatch):
     a = _item("a.png", ssim=0.60, noise=0.0)  # ssim 60, noise 100 → 80
     b = _item("b.png", ssim=0.90, noise=0.40)  # ssim 90, noise 60 → 75
-    assert rank_series([a, b], mode="fidelity")["/gallery/a.png"] == 1
+    assert rank_series([a, b], mode="fidelity")[path_key("/gallery/a.png")] == 1
     monkeypatch.setitem(rank_fusion.RANK_AXIS_WEIGHTS, "fidelity", {"ssim": 5.0})
-    assert rank_series([a, b], mode="fidelity")["/gallery/b.png"] == 1
+    assert rank_series([a, b], mode="fidelity")[path_key("/gallery/b.png")] == 1
 
 
 # --------------------------------------------------------------------------
