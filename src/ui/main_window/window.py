@@ -206,6 +206,9 @@ class MainWindow(QWidget):
         self.setAcceptDrops(True)
 
     def paintEvent(self, event):
+        import os as _os, sys as _sys, time as _time
+        _diag = _os.environ.get("MC_FRAME_TIMING") == "1"
+        _t0 = _time.perf_counter() if _diag else 0.0
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QPainter
 
@@ -226,6 +229,9 @@ class MainWindow(QWidget):
             )
         finally:
             painter.end()
+        if _diag:
+            r = event.region().boundingRect()
+            print(f"[mc-timing] mainwindow_paint={(_time.perf_counter()-_t0)*1000:.2f}ms region=({r.width()}x{r.height()})", file=_sys.stderr, flush=True)
 
     def _sync_csd_content_band(self) -> None:
         """Zero the root-layout band inset in maximized/fullscreen.

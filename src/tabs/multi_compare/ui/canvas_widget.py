@@ -52,11 +52,19 @@ if _diag_os.environ.get("MC_FRAME_TIMING") == "1":
     import collections as _diag_collections
     _diag_paint_counts = _diag_collections.Counter()
     _diag_paint_info = {}
+    _diag_paint_times = _diag_collections.Counter()
+    _diag_last_paint = [None, 0.0]
     class _DiagPaintProbe(QObject):
         def eventFilter(self, obj, event):
             if event.type() == QEvent.Type.Paint:
                 try:
                     cls = obj.metaObject().className()
+                    import time as _t
+                    now = _t.perf_counter()
+                    if _diag_last_paint[0] is not None:
+                        _diag_paint_times[_diag_last_paint[0]] += (now - _diag_last_paint[1]) * 1000.0
+                    _diag_last_paint[0] = cls
+                    _diag_last_paint[1] = now
                     _diag_paint_counts[cls] += 1
                     if cls in ("MainWindow", "CustomTitleBar", "MultiCompareToolbar", "Button", "ZoomIndicator", "MultiCompareCanvasWidget", "QWidget"):
                         key = (cls, obj.objectName())
@@ -78,12 +86,15 @@ if _diag_os.environ.get("MC_FRAME_TIMING") == "1":
         _diag_paint_counts.clear()
         info = dict(_diag_paint_info)
         _diag_paint_info.clear()
-        return out, info
+        times = {k: round(v, 1) for k, v in _diag_paint_times.items()}
+        _diag_paint_times.clear()
+        _diag_last_paint[0] = None
+        return out, info, times
 else:
     def _diag_install_probe(app):
         pass
     def _diag_take_paints():
-        return {}, {}
+        return {}, {}, {}
 
 # Re-exports for feature modules / tests that import from this module.
 __all__ = [
@@ -407,10 +418,10 @@ class MultiCompareCanvasWidget(QRhiWidget):
             self._diag_prev_end = _t1
             self._diag_count = getattr(self, "_diag_count", 0) + 1
             if self._diag_count % 1 == 0:
-                _pc, _pi = _diag_take_paints()
+                _pc, _pi, _pt = _diag_take_paints()
                 print(
                     f"[mc-timing] n={self._diag_count} render={( _t1-_t0)*1000:.2f}ms "
-                    f"gap={(_t0-_prev)*1000:.2f}ms painted={painted} paints={_pc} info={_pi}",
+                    f"gap={(_t0-_prev)*1000:.2f}ms painted={painted} paints={_pc} ptimes={_pt}",
                     file=_sys.stderr, flush=True,
                 )
         if not painted:
