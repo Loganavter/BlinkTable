@@ -396,55 +396,31 @@ def analysis_cache_identity(
 ) -> dict[str, object]:
     """The cache identity of one analysis: "what produced this scorecard".
 
-    ``settings`` is an ``AiSettings`` (or ``None``); ``mode`` is ACCEPTED FOR
-    CALL-SITE COMPATIBILITY AND IGNORED (owner, 2026-10-26: "why camera? it is
-    not needed in VLM mode, neither in code nor otherwise"). The scorecard's axis
-    set is the ACTIVE PROFILE's own list (``scorecard_axis_ids`` uses
-    ``profile.axis_ids`` whenever a profile is given, and the analyse path always
-    passes one), so the gallery mode does not change the question the model is
-    asked — while the analyse path filled it inconsistently (``''`` on one card,
-    ``'camera'`` on the next, measured in ONE live run), which split the cache
-    into two unreadable halves. ``profile`` the active ``MetricProfile``,
-    ``reasoning_effort`` the effort sent with the request (defaults to
-    ``settings.reasoning_effort``), ``schema_version`` the prompt revision
-    (defaults to :data:`PROMPT_SCHEMA_VERSION`).
+    ``settings`` is an ``AiSettings`` (or ``None``), ``profile`` the active ``MetricProfile``, ``reasoning_effort`` the sent effort (default
+    ``settings.reasoning_effort``), ``schema_version`` the prompt revision (default :data:`PROMPT_SCHEMA_VERSION`). Decision 2026-10-26:
+    ``mode`` is accepted for call-site compatibility and ignored — the active profile's axis list is the question, so gallery mode never changes
+    the VLM question; the analyse path used to fill it inconsistently and split one cache into two unreadable halves.
 
-    The returned mapping has two kinds of keys, and the difference is the
-    contract:
+    Two kinds of keys, and the difference is the contract: the KEY fields
+    (:data:`_IDENTITY_FIELDS` — model, base_url, effort, sampling k/temperature/
+    seed, sampling depth, prompt revision) are compared and hashed into the
+    filename, so they define "the same analysis"; ``mode`` is deliberately not
+    one. ``"profile"`` is the axis set as a RECORD (:func:`profile_record`):
+    NOT compared, NOT hashed, NOT part of the payload identity — the axis set
+    is the ANSWER, and re-rolling it must not re-key an entry. It travels here
+    because the identity is the ONE object every cache touch already carries.
 
-    - the KEY fields (:data:`_IDENTITY_FIELDS`) — model, base_url, effort,
-      sampling (k/temperature/seed), the sampling depth and the prompt revision.
-      The gallery ``mode`` is deliberately NOT one of them (see above).
-      They are compared and hashed into the filename, so they define "the same
-      analysis".
-    - ``"profile"`` — the axis set this request asks about, as a RECORD
-      (:func:`profile_record`). It is NOT compared, NOT hashed and NOT part of
-      the payload identity: the axis set is the ANSWER, and re-rolling it must
-      not re-key an entry (see the module docstring). It travels here because the
-      identity is the ONE object every cache touch already carries, so the entry
-      can record what page it answered without a second parameter through
-      ``ai_analysis``.
+    ``k``/``temperature``/``seed`` are the sampling configuration (plan P3-D,
+    gate GA4): default to ``AiSettings`` and are always PRESENT, so the draw
+    count can never be unknown. ``k`` is the DECLARED CAP; with no settings it
+    is :data:`UNKNOWN_SAMPLE_COUNT` (ONE), never fabricated. ``effective_k`` is
+    the depth: a request carries the full budget (default = cap),
+    :func:`save_analysis` rewrites the stored payload to the draws that
+    actually produced the scorecard; below-cap depth is a HIT, only a RAISED
+    cap deepens an entry (``k`` semantics).
 
-    ``k`` / ``temperature`` / ``seed`` are the sampling configuration (plan P3-D,
-    gate GA4). They default to the ``AiSettings`` values and are always PRESENT
-    in the returned mapping, so "how many draws produced this scorecard" can
-    never be unknown. ``k`` is the DECLARED CAP (the user's picker); with no
-    settings passed the cap is unknown and declared as
-    :data:`UNKNOWN_SAMPLE_COUNT` (ONE) rather than fabricated.
-
-    ``effective_k`` is the sampling depth: a REQUEST's identity carries the full
-    budget it needs there (default = the cap), while :func:`save_analysis`
-    rewrites it in the stored payload to the number of draws that actually
-    produced the scorecard (the adaptive stop may settle early). A stored depth
-    below its own cap is a HIT; only a RAISED declared cap deepens an entry — see
-    the module docstring.
-    Both tokens are canonicalized the same way (``k`` semantics), so a caller
-    can never smuggle "3 draws" past the comparison as ``3.0``/``" 3"``.
-
-    Stable, JSON-serializable and comparable: the same request configuration
-    yields an equal dict. **``api_key`` is never part of it** — the identity is
-    hashed into the filename and stored in the cache payload, so a secret would
-    leak into both. Never raises; unknown fields are treated as absent.
+    Stable, JSON-serializable, comparable. **``api_key`` is never part of it** —
+    hashed into the filename and stored in the payload, so a secret would leak into both. Never raises; unknown fields are absent.
     """
     effort = reasoning_effort
     if effort is None:

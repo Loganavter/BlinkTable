@@ -172,8 +172,11 @@ def _strip_badge_fit(text: str, *, scaled=None, px=None):
     label was both clipped and visibly off-centre — live report 2026-10-22,
     ru ``ИСТОЧНИК``). Try the design font ladder (``BADGE_FONT_SIZES``) and
     take the first face whose ``advance + BADGE_H_PAD`` fits
-    ``thumb - 2px``; if even the smallest does not, cap at the container and
-    let the toolkit elide (``ButtonRow(elide=True)``) — never a silent cut.
+    ``thumb - 2px``. If even the smallest face plus the full pad overflows but
+    the TEXT itself still fits, the pill caps at the container and gives up
+    padding, not glyphs — eliding only when the advance alone is too wide
+    (measured: a Windows host's wider fallback face put ru ``ИСТОЧНИК`` in
+    exactly that band, so the label was elided while it still fit).
 
     Design px in, scaled px out (the same contract as the pill's
     ``_design_fixed_size``), so a UiScale change re-derives the same fit.
@@ -204,7 +207,16 @@ def _strip_badge_fit(text: str, *, scaled=None, px=None):
             want = max(min_w, adv + pad)
             if want <= thumb_room:
                 return int(size), want, False
-        return int(BADGE_FONT_SIZES[-1]), max(min_w, thumb_room), True
+        smallest = int(BADGE_FONT_SIZES[-1])
+        try:
+            adv = int(
+                QFontMetrics(ui_font(pixel_size=smallest)).horizontalAdvance(text)
+            )
+        except Exception:
+            adv = 0
+        if adv and adv <= thumb_room:
+            return smallest, max(min_w, thumb_room), False
+        return smallest, max(min_w, thumb_room), True
     except Exception:
         return 11, 0, False
 def _strip_family(overlay):

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -50,7 +51,7 @@ def _make_owner(tmp_path, rejected_paths: list[str], folder: str | None = None):
         SimpleNamespace(
             rejected=True,
             path=p,
-            name=p.rsplit("/", 1)[-1],
+            name=Path(p).name,  # platform-true basename
             thumbnail=None,
             provenance_series_id="series_1",
         )

@@ -118,6 +118,10 @@ jobs:
             --extra-root ../sli-ui-toolkit/src \
             --allow scripts/comment_citations_allow.txt
 
+      - name: Check comment residue
+        working-directory: app
+        run: python scripts/check_comment_residue.py --root src --root tests --root scripts --baseline scripts/comment_residue_baseline.txt
+
   full:
     name: Full suite (nightly)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

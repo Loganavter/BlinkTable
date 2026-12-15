@@ -53,7 +53,9 @@ ALLOW_FILE_PATTERNS = [
 ]
 
 def _is_allowed_file(path: Path) -> bool:
-    rel = str(path.relative_to(ROOT))
+    # POSIX-form: the allow-lists and patterns are repo-relative POSIX
+    # paths, and "src\\ui\\x.py" must match "src/ui/.*" on every host.
+    rel = path.relative_to(ROOT).as_posix()
     if rel in ALLOW_PATHS:
         return True
     for pat in ALLOW_FILE_PATTERNS:

@@ -281,7 +281,7 @@ def test_identity_rejects_a_different_base_url(tmp_path, monkeypatch) -> None:
 
 
 def test_the_gallery_mode_does_not_split_the_cache(tmp_path, monkeypatch) -> None:
-    """Owner, 2026-10-26: "why camera? it is not needed in VLM mode."
+    """The mode is not needed in VLM mode (owner decision 2026-10-26).
 
     The mode never reached the question (the axis set is the PROFILE's), yet it
     was the coarsest field in the KEY — and the analyse path filled it
@@ -484,7 +484,9 @@ def _write_frame(path: Path, data: bytes = _FRAME) -> Path:
     return path
 
 
-def test_a_rewrite_that_restores_the_mtime_is_a_miss(tmp_path, monkeypatch, _content_index) -> None:
+def test_a_rewrite_that_restores_the_mtime_is_a_miss(
+    tmp_path, monkeypatch, _content_index, requires_change_time
+) -> None:
     """The owner's symptom: the old scorecard must not survive a content change."""
     _cache_dir(tmp_path, monkeypatch)
     path = _write_frame(tmp_path / "frame.png")

@@ -209,5 +209,10 @@ def test_session_picker_retranslate_keeps_cards_alive(qapp):
     from PySide6.QtCore import Qt
 
     assert widget.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground) is False
-    assert widget._page_content.autoFillBackground() is True
+    # The page content is an ``_OpaqueFillWidget``: it paints its own fill
+    # because palette+autoFillBackground is documented-unreliable across a
+    # live theme switch. The contract is "opaque surface", not that mechanism.
+    content = widget._page_content
+    assert content._fill.alpha() == 255, "the page fill must stay opaque"
+    assert content.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground) is False
     widget.deleteLater()

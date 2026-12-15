@@ -382,10 +382,42 @@ class _InvalidParams(ToolError):
         self.code = INVALID_PARAMS
 
 
+def _force_utf8(stream: IO[str]) -> None:
+    """Make a stdio stream speak UTF-8, whatever the host locale says.
+
+    JSON-RPC on stdio is UTF-8 by definition (MCP transport), but a *redirected*
+    child writes through the host locale's encoding. Measured on a cp1251 pipe:
+    the first reply carrying a catalog string outside that code page
+    (``catalog.TOOLS`` uses ``→``) raised ``UnicodeEncodeError`` inside the
+    write, so the client saw a server that died mid-answer instead of an error.
+    ``errors="replace"`` keeps a lone surrogate from killing the loop; it cannot
+    fire for ordinary text because UTF-8 encodes all of it.
+
+    Guarded because the stream may not support ``reconfigure`` (an injected
+    ``StringIO``, an interpreter older than 3.7, ``sys.stdout is None`` under a
+    GUI launcher): the loop then writes exactly as before.
+    """
+    reconfigure = getattr(stream, "reconfigure", None)
+    if reconfigure is None:
+        return
+    try:
+        reconfigure(encoding="utf-8", errors="replace")
+    except (OSError, ValueError):
+        # A closed/detached stream is the caller's failure to report, not a
+        # transport error to retry: leave the encoding as it was.
+        pass
+
+
 def serve_stdio(protocol: MCPProtocol, stdin: IO[str] | None = None, stdout: IO[str] | None = None) -> int:
-    """Newline-delimited JSON-RPC loop; returns a process exit code."""
+    """Newline-delimited JSON-RPC loop; returns a process exit code.
+
+    The streams are pinned to UTF-8 before the first line — see
+    :func:`_force_utf8` for the code page this avoids.
+    """
     in_stream = stdin if stdin is not None else sys.stdin
     out_stream = stdout if stdout is not None else sys.stdout
+    _force_utf8(in_stream)
+    _force_utf8(out_stream)
     for line in in_stream:
         line = line.strip()
         if not line:

@@ -32,6 +32,7 @@ from tabs.image_gallery.models import AiAxisProposal
 from tabs.image_gallery.services import jev_client, rank_fusion
 from tabs.image_gallery.services.metric_profile import MetricProfile
 from tabs.image_gallery.ui.widget_parts import view_prefs
+from tabs.image_gallery.tests._path_keys import path_key
 
 
 @pytest.fixture(autouse=True)
@@ -153,8 +154,8 @@ def test_the_judges_axes_never_leak_into_the_algorithms_vector():
 
     order = rank_fusion.rank_series(items, mode="camera", profile=profile)
     assert order, order
-    assert order["/gallery/b.png"] == 1, "the sharpest must lead the local rank"
-    assert order["/gallery/a.png"] == 3, order
+    assert order[path_key("/gallery/b.png")] == 1, "the sharpest must lead the local rank"
+    assert order[path_key("/gallery/a.png")] == 3, order
 
     vector = jev_client.build_measured_vector(
         items, mode="camera", domain="algorithms", profile=profile

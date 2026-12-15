@@ -30,7 +30,9 @@ from tabs.image_compare.canvas.rhi_renderer.renderer import (
 
 # repo src regardless of test location (tests/render vs src/tabs/.../tests/render)
 _p = Path(__file__).resolve()
-if "src/tabs" in str(_p):
+# ``as_posix``: a raw Windows path spells this "src\\tabs", which would
+# send the lookup to the wrong parent.
+if "src/tabs" in _p.as_posix():
     SRC = _p.parents[4]  # .../Improve-ImgSLI/src
 else:
     SRC = _p.parents[2] / "src"

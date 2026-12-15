@@ -961,7 +961,6 @@ def _update_host_height_for_series(view, total_rows: int) -> None:
     # Approximate: total_rows includes header rows (1 row each) + card rows.
     # For precise height, sum header heights + card rows heights + spacings.
     num_headers = len(self._series_headers)
-    # total_rows = num_headers + card_grid_rows
     card_rows = total_rows - num_headers
     header_h = scaled_px(24)
     card_h = self._card_height_px()
@@ -973,7 +972,6 @@ def _update_host_height_for_series(view, total_rows: int) -> None:
         needed += num_headers * header_h
     if card_rows > 0:
         needed += card_rows * card_h
-    # spacings = max(0, total_rows -1) * spacing
     if total_rows > 1:
         needed += (total_rows - 1) * spacing
     try:

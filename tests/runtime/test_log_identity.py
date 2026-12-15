@@ -38,6 +38,32 @@ SRC_ROOT = Path(__file__).resolve().parents[2] / "src"
 LEGACY_LOGGER_CALL = re.compile(r"getLogger\(\s*[\"']ImproveImgSLI")
 
 
+def _can_symlink(tmp_path: Path) -> bool:
+    """Probe directory-symlink creation (Windows needs Developer Mode/admin)."""
+    target = tmp_path / "_symlink_probe_target"
+    link = tmp_path / "_symlink_probe_link"
+    target.mkdir()
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        return False
+    finally:
+        try:
+            link.unlink()
+        except OSError:
+            pass
+    return True
+
+
+def _require_symlinks(tmp_path: Path) -> None:
+    if not _can_symlink(tmp_path):
+        pytest.skip(
+            "directory symlinks are unavailable (Windows without Developer Mode/"
+            "SeCreateSymbolicLinkPrivilege); restore with a privileged runner or "
+            "a junction-based alias in core.log_dir_migration"
+        )
+
+
 def test_constant_names_the_blinktable_logger() -> None:
     assert APP_NAME == "BlinkTable"
     assert APP_LOGGER_NAME == "BlinkTable"
@@ -76,7 +102,8 @@ def _write_marker(directory: Path, name: str = "log.txt") -> Path:
     return path
 
 
-def test_migration_links_legacy_directory_on_posix(app_data) -> None:
+def test_migration_links_legacy_directory_on_posix(app_data, tmp_path) -> None:
+    _require_symlinks(tmp_path)
     new_dir, old_dir = app_data("linux")
     marker = _write_marker(old_dir)
 
@@ -132,13 +159,14 @@ def test_migration_swallows_link_failure(app_data, monkeypatch) -> None:
     assert (old_dir / "log.txt").is_file()
 
 
-def test_migration_drops_a_dangling_alias(app_data) -> None:
+def test_migration_drops_a_dangling_alias(app_data, tmp_path) -> None:
     """A symlink whose legacy target was deleted must not block logging.
 
     ``setup_logging`` cannot create a file behind a dead link (makedirs on the
     dangling path fails), so a stale alias would cost the process its log file
     on every start. The link carries no data — replacing it is safe.
     """
+    _require_symlinks(tmp_path)
     new_dir, old_dir = app_data("linux")
     new_dir.symlink_to(old_dir, target_is_directory=True)
     assert os.path.lexists(new_dir) and not new_dir.exists()

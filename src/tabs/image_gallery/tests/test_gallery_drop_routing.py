@@ -331,6 +331,15 @@ def test_single_image_opens_file_not_parent_on_both_paths(qapp, qtbot, tmp_path)
     assert noted == []
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "mkfifo"),
+    reason=(
+        "needs a FIFO (os.mkfifo) as the 'existing path that is not a file': "
+        "POSIX-only filesystem capability. Restored by a Windows equivalent "
+        "in the drop-routing test (a named pipe, or any existing non-file "
+        "path the router maps to its parent)."
+    ),
+)
 def test_stray_path_falls_back_to_parent_not_itself(qapp, tmp_path):
     from tabs.image_gallery.ui import drag_drop as dnd
 

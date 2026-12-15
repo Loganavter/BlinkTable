@@ -1,0 +1,2 @@
+# Comment-residue baseline; regenerate with --update-baseline after a reviewed prune.
+src/ui/widgets/unified_list_picker/style.py	2

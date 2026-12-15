@@ -34,6 +34,12 @@ from core.control.server import ControlServer, LogRing
 from core.store import Store
 from ui.actions.registry import ActionRegistry
 from core.log_names import APP_LOGGER_NAME
+from _platform_capabilities import requires_af_unix
+
+# ``ControlServer.start`` resolves the POSIX runtime dir (owner/mode checks)
+# and binds a unix socket; peer-uid refusal is ``SO_PEERCRED``. None of that
+# exists on Windows (see the PRODUCT GAP in the portability report).
+pytestmark = requires_af_unix
 
 _CONNECTED = QLocalSocket.LocalSocketState.ConnectedState
 

@@ -218,6 +218,11 @@ def test_help_toc_click_owns_the_scroll_over_its_own_focus_reveal(qtbot, qapp):
     _ensure_visible(row)  # the reveal that handoff causes
     qapp.processEvents()  # the anchor re-assert lands after it
 
+    # Re-clamp against the LIVE range: focusing the row can grow the document
+    # (a wider host font re-wraps the page), so the pre-click maximum is only
+    # a lower bound. The order property under test is unchanged — the final
+    # position is the ANCHOR target, not the reveal's row position.
+    expected = max(bar.minimum(), min(dialog._document_scroll_target(y), bar.maximum()))
     assert bar.value() == expected
 
 

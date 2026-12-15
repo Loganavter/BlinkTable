@@ -33,8 +33,10 @@ from tabs.image_gallery.tests._gallery_dispatch_doubles import (
     make_gallery_context,
 )
 
-A1, A2 = "/pics/a1.png", "/pics/a2.png"
-B1 = "/other/b1.png"
+# Path-key form: the mirror snapshots ``str(item.path)``, so the expected
+# values must come from the same ``Path`` (a POSIX literal is host-specific).
+A1, A2 = str(Path("/pics/a1.png")), str(Path("/pics/a2.png"))
+B1 = str(Path("/other/b1.png"))
 
 
 @pytest.fixture(scope="module")
@@ -287,7 +289,9 @@ def test_retriage_quiet_regroups_restored_pool(monkeypatch) -> None:
     )
     assert ctrl.retriage_quiet() is True
     assert len(calls) == 1 and calls[0][1] is False
-    assert [str(it.path) for it in calls[0][0]] == [f"/p/{n}.png" for n in range(3)]
+    assert [str(it.path) for it in calls[0][0]] == [
+        str(Path(f"/p/{n}.png")) for n in range(3)
+    ]
 
 
 def test_retriage_quiet_skips_empty_and_running(monkeypatch) -> None:

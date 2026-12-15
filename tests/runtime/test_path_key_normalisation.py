@@ -52,16 +52,28 @@ def test_folds_case_only_when_the_platform_does(case_insensitive):
     assert fs_path_key(r"C:\A\x.png") == fs_path_key(r"c:\a\x.png")
 
 
+#: Does this platform fold case in path identities (Windows, default macOS)?
+_PLATFORM_FOLDS_CASE = os.path.normcase("A") != "A"
+
+
 def test_case_sensitive_filesystem_keeps_files_distinct():
     """``normcase`` is the identity on POSIX — exact case is identity."""
+    if _PLATFORM_FOLDS_CASE:
+        pytest.skip(
+            "this platform folds case in path identities, so two case spellings "
+            "ARE one file; restore with a case-sensitive filesystem"
+        )
     assert fs_path_key("/a/x.png") != fs_path_key("/A/x.png")
 
 
 def test_heals_textual_variants_and_path_objects():
-    assert fs_path_key("/a/./x.png") == fs_path_key("/a/x.png")
-    assert fs_path_key("/a/b/../x.png") == fs_path_key("/a/x.png")
-    assert fs_path_key(Path("/a/x.png")) == fs_path_key("/a/x.png") == "/a/x.png"
-    assert fs_path_key(os.fsencode("/a/x.png")) == "/a/x.png"
+    # The canonical spelling is the PLATFORM's (native separators on Windows);
+    # the point here is that every variant collapses to it.
+    canonical = str(Path("/a/x.png"))
+    assert fs_path_key("/a/./x.png") == canonical
+    assert fs_path_key("/a/b/../x.png") == canonical
+    assert fs_path_key(Path("/a/x.png")) == canonical
+    assert fs_path_key(os.fsencode("/a/x.png")) == canonical
 
 
 def test_never_raises_on_a_non_path_value():
@@ -122,6 +134,16 @@ def test_key_builders_agree_on_one_spelling(case_insensitive):
     assert mc_cache_key_for_path(upper) == mc_cache_key_for_path(lower)
 
 
+def _filesystem_is_case_sensitive(directory: Path) -> bool:
+    """Probe the filesystem, not the platform: SMB/APFS mounts fold too."""
+    probe = directory / "case-probe-a"
+    probe.write_text("x", encoding="utf-8")
+    try:
+        return not (directory / "CASE-PROBE-A").exists()
+    finally:
+        probe.unlink(missing_ok=True)
+
+
 def test_two_genuinely_different_files_stay_different(tmp_path):
     """(b) Distinct files never collapse — even at equal size."""
     first = tmp_path / "a.png"
@@ -134,10 +156,14 @@ def test_two_genuinely_different_files_stay_different(tmp_path):
     assert cache_key_for_path(first) != cache_key_for_path(second)
     assert fs_path_key(first) != fs_path_key(second)
 
-    # A case-differing pair is two files on a case-sensitive filesystem.
     third = tmp_path / "A.png"
     third.write_bytes(b"same-bytes")
-    assert cache_key_for_path(third) != cache_key_for_path(first)
+    if _filesystem_is_case_sensitive(tmp_path):
+        # Two files: they must never share a key.
+        assert cache_key_for_path(third) != cache_key_for_path(first)
+    else:
+        # One file under two spellings: it must map to ONE key.
+        assert cache_key_for_path(third) == cache_key_for_path(first)
 
 
 def test_path_object_and_its_str_form_are_one_key(tmp_path):

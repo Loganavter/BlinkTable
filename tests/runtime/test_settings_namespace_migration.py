@@ -46,9 +46,34 @@ _SRC = Path(__file__).resolve().parents[2] / "src"
 # ---------------------------------------------------------------------------
 
 
+def _native_store_is_file_backed() -> bool:
+    """Does the platform's NATIVE org/app store live in an INI-style file?
+
+    Probed from the resolved ``fileName()`` (``.ini``/``.conf``), never from
+    ``sys.platform``: on Windows the native format is the registry, whose
+    ``fileName()`` is an ``HKEY_...`` path and which ``QSettings.setPath``
+    cannot redirect. The suite seeds/inspects the store's bytes, so it has no
+    analogue there.
+    """
+    store = QSettings(
+        QSettings.Format.NativeFormat,
+        QSettings.Scope.UserScope,
+        LEGACY_SETTINGS_ORG,
+        LEGACY_SETTINGS_APP,
+    )
+    return Path(store.fileName()).suffix.lower() in {".ini", ".conf"}
+
+
 @pytest.fixture
 def qsettings_home(tmp_path):
     """Point every org/app QSettings at ``tmp_path`` and restore afterwards."""
+    if not _native_store_is_file_backed():
+        pytest.skip(
+            "the native org/app QSettings store is the registry on this "
+            "platform; QSettings.setPath cannot redirect it and these tests "
+            "seed/inspect INI bytes — restore by teaching the suite a "
+            "registry-backed seed/inspect path"
+        )
     previous_format = QSettings.defaultFormat()
     previous_path = QStandardPaths.writableLocation(
         QStandardPaths.StandardLocation.ConfigLocation
