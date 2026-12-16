@@ -1,7 +1,9 @@
-"""QDrag delivery of tab-content image paths onto the workspace tab strip.
+"""Delivery of tab-content image paths onto the workspace tab strip.
 
 Origin: Wave C (gallery cards). Multi Compare slots joined the same wire —
 one gesture reorders inside the tab and hands the image to another tab.
+The row-drag ghost (list rows) reuses the same strip router and the shared
+active-canvas helper without a QDrag event.
 
 The strip (``ui/widgets/workspace_tab_strip.py``) stays a thin owner: it
 only claims the path-drag mime on enter/move and delegates drop events here
@@ -120,13 +122,27 @@ def parse_card_paths(mime) -> list[Path]:
     return out
 
 
-def deliver_gallery_drop(main_window, store, tabs, global_pos, paths) -> bool:
+def deliver_gallery_drop(
+    main_window,
+    store,
+    tabs,
+    global_pos,
+    paths,
+    *,
+    source_session_id: str | None = None,
+) -> bool:
     """Deliver dragged *paths* at *global_pos* onto the tab strip.
 
     Returns True when a pending insert was scheduled on the target tab.
     Fail-closed everywhere else (no paths, unknown session, declining tab,
     drop-back onto the drag-source tab) with one log line on each silent
     branch — drops never vanish without a trace.
+
+    ``source_session_id`` names the drag-source session when the caller
+    knows it (row-drag). QDrag stays source-less: its source tab is active
+    for the whole gesture, so target == active is drop-back. A row-drag can
+    dwell-switch onto another tab, making target == active while active is
+    not the source — that one still delivers.
     """
     try:
         if tabs is None or store is None:
@@ -193,16 +209,20 @@ def deliver_gallery_drop(main_window, store, tabs, global_pos, paths) -> bool:
         except Exception:
             active_id = None
         if session_id == active_id:
-            # Drop-back: the QDrag source tab stays active for the whole
-            # gesture, so target == active is the tab the cards came from.
-            # Intra-tab moves belong to that tab's own drop path — the strip
-            # has no per-card target to offer, so ignore + log.
-            logger.debug(
-                "TabStripDrop: drop back on the drag-source tab — ignore",
-            )
-            return False
-
-        switched = _switch_session(main_window, store, tabs, session_id, index)
+            if source_session_id is None or active_id == source_session_id:
+                # Drop-back: the QDrag source tab stays active for the whole
+                # gesture, so target == active is the tab the cards came from.
+                # Intra-tab moves belong to that tab's own drop path — the strip
+                # has no per-card target to offer, so ignore + log.
+                logger.debug(
+                    "TabStripDrop: drop back on the drag-source tab — ignore",
+                )
+                return False
+            # Row-drag that dwell-switched: active is the hovered target, not
+            # the source tab — deliver to it without switching again.
+            switched = True
+        else:
+            switched = _switch_session(main_window, store, tabs, session_id, index)
         if not switched:
             try:
                 gone = store.get_workspace_session(session_id) is None
@@ -260,13 +280,89 @@ def _switch_session(main_window, store, tabs, session_id: str, tab_index: int) -
         return False
 
 
+def widget_belongs_to_active_canvas(tab, widget) -> bool:
+    """True when *widget* belongs to *tab*'s page (not an overlay/flyout)."""
+    if tab is None or widget is None:
+        return False
+    try:
+        if hasattr(tab, "owns_widget") and tab.owns_widget(widget):
+            return True
+    except Exception:
+        pass
+    page = None
+    try:
+        from tabs.registry import TabRegistry
+
+        page = TabRegistry().get_page(getattr(tab, "session_type", ""))
+    except Exception:
+        page = None
+    if page is None:
+        return False
+    w = widget
+    while w is not None:
+        if w is page:
+            return True
+        w = w.parentWidget() if hasattr(w, "parentWidget") else None
+    return False
+
+
+def deliver_drop_to_active_canvas(store, global_pos, paths) -> bool:
+    """Deliver *paths* onto the active tab's content surface under *global_pos*.
+
+    Shared by image carry (click-to-deliver) and the row-drag ghost: the
+    active tab must accept the paths and the topmost widget under the cursor
+    must belong to that tab's page (not a flyout/overlay or another tab's
+    chrome). Returns True when the tab's pending-insert UX started.
+    """
+    try:
+        if store is None:
+            return False
+        targets = [p if isinstance(p, Path) else Path(p) for p in (paths or [])]
+        if not targets:
+            return False
+        try:
+            session = store.get_active_workspace_session()
+        except Exception:
+            session = None
+        if session is None:
+            return False
+        session_type = getattr(session, "session_type", "") or ""
+
+        from tabs.registry import TabRegistry
+
+        registry = TabRegistry()
+        tab = registry.get_tab(session_type)
+        try:
+            accepted = bool(tab is not None and tab.accepts_drop(list(targets)))
+        except Exception:
+            accepted = False
+        if not accepted:
+            return False
+
+        from PySide6.QtWidgets import QApplication
+
+        try:
+            widget_at = QApplication.widgetAt(global_pos)
+        except Exception:
+            widget_at = None
+        if not widget_belongs_to_active_canvas(tab, widget_at):
+            return False
+
+        from events.image_carry import _schedule_pending_insert
+
+        return bool(_schedule_pending_insert(session_type, list(targets)))
+    except Exception:
+        logger.exception("TabStripDrop: active-canvas delivery failed")
+        return False
+
+
 def install_tab_dwell_switch(main_window, store) -> bool:
     """Bind the strip's hold-to-open hook (browser parity).
 
-    Holding a tab-content drag over a tab for the strip's dwell interval
-    activates that tab, so the drop lands on the tab's own content surface
-    (grid/canvas drop squares, same as files from the OS) instead of the
-    strip router. Skips the already-active tab (drop-back). Idempotent.
+    Holding a drag (QDrag or row-drag) over a tab for the strip's dwell
+    interval activates that tab, so the drop lands on the tab's own content
+    surface (grid/canvas drop squares, same as files from the OS) instead of
+    the strip router. Skips the already-active tab (drop-back). Idempotent.
     """
     try:
         ui = getattr(main_window, "ui", None)

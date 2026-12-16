@@ -67,11 +67,11 @@ class WorkspaceTabStrip(ThemedWidget, AdaptiveTabStrip):
             pass
 
     def set_tab_dwell_switch_handler(self, handler) -> None:
-        """Browser-like dwell switch: holding a tab-content drag over a tab
-        for ``TAB_DWELL_SWITCH_MS`` activates that tab, so the drop can
-        land on the tab's own content surface (grid/canvas) instead of the
-        strip router. ``callable(index)``; None disables. The strip never
-        resolves sessions itself — the installed hook does.
+        """Browser-like dwell switch: holding a drag (QDrag or row-drag)
+        over a tab for ``TAB_DWELL_SWITCH_MS`` activates that tab, so the
+        drop can land on the tab's own content surface (grid/canvas) instead
+        of the strip router. ``callable(index)``; None disables. The strip
+        never resolves sessions itself — the installed hook does.
         """
         try:
             self._tab_dwell_switch_handler = handler if callable(handler) else None
@@ -147,11 +147,48 @@ class WorkspaceTabStrip(ThemedWidget, AdaptiveTabStrip):
                 idx = -1
         except Exception:
             idx = -1
+        return self._arm_dwell_for_hovered(idx)
+
+    def set_drag_hover_from_global(self, global_pos) -> int:
+        """Highlight the tab under a non-QDrag drag (row-drag ghost) and arm
+        the dwell switch from global coordinates.
+
+        Same hover + hold-to-open behaviour as the QDrag path; QDrag carries
+        its own events while the row-drag flows through the app-wide mouse
+        override. Returns the hovered tab index (-1 when off the bar).
+        """
+        try:
+            bar = self.tab_bar
+        except Exception:
+            return -1
+        if not hasattr(bar, "set_hover_from_global"):
+            return -1
+        try:
+            pos = global_pos
+            if hasattr(pos, "toPoint"):
+                pos = pos.toPoint()
+            bar.set_hover_from_global(pos)
+        except Exception:
+            return -1
+        try:
+            bar_pos = bar.mapFromGlobal(pos)
+            idx = bar.tabAt(bar_pos)
+            if not bar.rect().contains(bar_pos):
+                idx = -1
+        except Exception:
+            idx = -1
+        return self._arm_dwell_for_hovered(idx)
+
+    def _arm_dwell_for_hovered(self, idx: int) -> int:
         try:
             self._arm_dwell_switch(idx)
         except Exception:
             pass
         return idx
+
+    def clear_drag_hover(self) -> None:
+        """Drop drag hover (and any armed dwell switch) for the row-drag path."""
+        self._clear_drag_hover()
 
     #: Hold-to-open delay for a tab-content drag hovering a tab (browser parity).
     TAB_DWELL_SWITCH_MS = 700

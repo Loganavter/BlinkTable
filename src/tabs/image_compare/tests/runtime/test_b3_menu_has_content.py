@@ -41,7 +41,11 @@ def test_begin_duplicate_nothing_to_do_is_silent():
 
 
 def test_carry_gates_stay_path_only():
-    """Carry needs a path (pixels alone are not carryable) — unchanged."""
+    """Carry needs a path (pixels alone are not carryable) — unchanged.
+
+    The list-row Move action is gone (rows use the drag gesture instead);
+    only the canvas slot Move action remains.
+    """
     provider = _provider(image1_path="")
     assert provider._begin_carry_slot(1) is None
-    assert provider._begin_carry_list_item(1, 0) is None
+    assert not hasattr(provider, "_begin_carry_list_item")
