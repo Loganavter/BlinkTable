@@ -246,3 +246,5 @@ test_reset_reenters_the_rebuild
 texture_fidelity
 too_small
 vlm_save
+# Qt C++ runtime stack symbols cited as evidence in glass_panel.py (not Python symbols).
+sendComposeStatus
