@@ -239,7 +239,7 @@ class FilenameOverlayPass(CanvasRenderPass):
 
         name1 = str(getattr(cfg, "name1", "") or "")
         name2 = str(getattr(cfg, "name2", "") or "")
-        divider_thickness_px = float(
+        divider_thickness_content_px = float(
             (
                 ctx.scene_frame.feature_payloads.get("filename_divider_thickness", 0)
                 if isinstance(ctx.scene_frame.feature_payloads, dict)
@@ -247,6 +247,21 @@ class FilenameOverlayPass(CanvasRenderPass):
             )
             or 0
         )
+        # Label geometry lives in the fit-content rect space (``_to_screen_rect``
+        # applies the camera zoom afterwards), so the divider half-line offset
+        # needs the fit scale alone to match the content-space divider stroke.
+        try:
+            divider_fit_scale = float(
+                getattr(
+                    getattr(ctx, "render_metrics", None), "canvas_to_view", 1.0
+                )
+                or 1.0
+            )
+        except (TypeError, ValueError):
+            divider_fit_scale = 1.0
+        if not (divider_fit_scale > 0.0):
+            divider_fit_scale = 1.0
+        divider_thickness_px = divider_thickness_content_px * divider_fit_scale
         max_name_length = int(getattr(cfg, "max_name_length", 50))
         if single_preview == 1:
             name1 = limit_name(name1, max_name_length)
