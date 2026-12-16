@@ -167,7 +167,9 @@ class TabContract(ABC):
 
         ``hint`` carries host-side context (e.g. ``{"is_left_area": bool}``
         from mouse position) so the tab can route the drop without the host
-        embedding tab-specific concepts.
+        embedding tab-specific concepts. ``{"pending_insert": True}`` marks a
+        path drop with no canvas position (in-window strip/canvas delivery):
+        the tab owns its insertion UX (e.g. Image Compare's side chooser).
         """
 
     def apply_appearance(self, host_window) -> None:

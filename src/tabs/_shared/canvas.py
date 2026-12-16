@@ -20,8 +20,7 @@ instead of::
 Host→tab path stays on ``TabRegistry.create_service`` /
 ``create_startup_service`` (``plugins.settings.canvas_feature_gateway``,
 ``ui/main_window/ui.py:123`` ``toast_anchor_widget``,
-``services/io/project_preview.py:143`` ``capture_preview_image``,
-``src/ui/main_window/tab_strip_drop.py`` ``schedule_pending_insert``) — this module
+``services/io/project_preview.py:143`` ``capture_preview_image``) — this module
 decouples only the tab→tab / intra-tab route. See
 ``docs/dev/tabs/capability-mechanisms.md:48`` and
 ``docs/dev/tabs/isolation.md:83``.

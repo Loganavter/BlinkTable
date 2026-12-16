@@ -83,24 +83,26 @@ def test_finish_ignored_until_armed(carry_service, monkeypatch):
     assert not service.is_active()
 
 
-def test_schedule_pending_insert_prefers_tab_service(monkeypatch):
+def test_schedule_pending_insert_routes_through_tab_handle_drop(monkeypatch):
     import tabs.registry as registry_mod
     from ui.main_window.tab_strip_drop import schedule_pending_insert
 
     calls: list[tuple] = []
 
     class FakeRegistry:
-        def create_service_for(self, session_type, service_id, paths):
-            calls.append((session_type, service_id, list(paths)))
-            return True
+        def create_service_for(self, *_a, **_k):
+            raise AssertionError("no tab-specific insert service should be used")
 
-        def route_drop(self, *_a, **_k):
-            raise AssertionError("route_drop should not be used when insert starts")
+        def route_drop(self, session_type, paths, hint=None):
+            calls.append((session_type, list(paths), hint))
+            return True
 
     monkeypatch.setattr(registry_mod, "TabRegistry", FakeRegistry)
 
     assert schedule_pending_insert("image_compare", [Path("/tmp/a.png")])
-    assert calls == [("image_compare", "begin_pending_image_insert", [Path("/tmp/a.png")])]
+    assert calls == [
+        ("image_compare", [Path("/tmp/a.png")], {"pending_insert": True})
+    ]
 
 
 def test_router_forwards_carry_before_flyout_dnd(qapp, monkeypatch):

@@ -127,21 +127,29 @@ def parse_card_paths(mime) -> list[Path]:
 
 
 def schedule_pending_insert(session_type: str, paths: list[Path]) -> bool:
-    """Start tab-owned insert UX; fall back to route_drop if unimplemented."""
+    """Deliver *paths* through the target tab's own ``handle_drop`` contract.
+
+    No tab-specific insert service: ``route_drop`` checks ``accepts_drop`` and
+    calls the tab's ``handle_drop`` with the position-less in-window hint
+    ``{"pending_insert": True}``. Each tab owns its UX — Image Compare asks the
+    placement side, Multi Compare auto-loads, Image Gallery opens the files.
+    """
     from tabs.registry import TabRegistry
 
     registry = TabRegistry()
     try:
-        started = registry.create_service_for(
-            session_type, "begin_pending_image_insert", paths
+        return bool(
+            registry.route_drop(
+                session_type,
+                list(paths),
+                hint={"pending_insert": True},
+            )
         )
-        if started:
-            return True
     except Exception:
         logger.exception(
-            "TabStripDrop: begin_pending_image_insert failed for %s", session_type
+            "TabStripDrop: drop delivery failed for %s", session_type
         )
-    return bool(registry.route_drop(session_type, paths))
+        return False
 
 
 def _workspace_tabs(main_window):
