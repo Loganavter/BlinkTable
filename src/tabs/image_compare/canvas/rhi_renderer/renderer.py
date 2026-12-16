@@ -4,11 +4,15 @@ from __future__ import annotations
 import logging
 import time
 
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QRhiCommandBuffer, QRhiDepthStencilClearValue, QRhiViewport
 
 from ui.canvas_infra.rhi.rhi_backend import query_max_texture_size
 from ui.canvas_infra.rhi.render_executor import iter_active_render_passes
-from engine.cache.tile_constants import MIPS_CASCADE_TIME_BUDGET_MS
+from engine.cache.tile_constants import (
+    LOD_FETCH_SETTLE_MS,
+    MIPS_CASCADE_TIME_BUDGET_MS,
+)
 from shared.debug_flags import env_value as _env_value
 from engine.cache.tile_debug import (
     log_tile_event,
@@ -184,6 +188,9 @@ class RhiCanvasRenderer:
         self._lod_pending_keys: tuple[object, object] | None = None
         self._lod_pending_since: float = 0.0
         self._lod_committed_keys: tuple[object, object] | None = None
+        # One deferred repaint outstanding for the LOD settle window (see
+        # _request_lod_settle_rekick): coalesces bursts to at most one arm.
+        self._lod_settle_kick_pending = False
         # Identity (id()) of the PIL/TiledPixelStore objects `texture_keys`
         # resolved against when _lod_committed_keys was last set. Detects an
         # actual image replacement (not just a LOD level change on the same
@@ -407,6 +414,45 @@ class RhiCanvasRenderer:
         widget.update()
         return True
 
+    def _request_lod_settle_rekick(self, widget) -> bool:
+        """Ask for exactly one deferred repaint when the LOD settle window holds new keys.
+
+        Both canvases are on-demand. ``commit_lod_keys`` holds the previous
+        committed level until the raw target has been stable for
+        ``LOD_FETCH_SETTLE_MS``, but a single discrete zoom change (zoom
+        reset 10% -> 100%, one keyboard/wheel notch) produces exactly one
+        repaint: without a follow-up frame the committed level stays on the
+        old coarse key until another wheel/pan/resize. One singleShot for the
+        remaining settle time, coalesced by a pending flag; the settle frame
+        itself re-arms only if the target is still changing.
+        """
+        pending = self._lod_pending_keys
+        if pending is None or pending == self._lod_committed_keys:
+            return False
+        if self._lod_settle_kick_pending:
+            return False
+        remaining_ms = LOD_FETCH_SETTLE_MS - (
+            time.monotonic() - self._lod_pending_since
+        ) * 1000.0
+        delay_ms = max(1, int(remaining_ms + 0.999))
+        self._lod_settle_kick_pending = True
+        self.frame_context.record_invalidation(
+            "lod_settle_deferred",
+            f"LOD target differs from committed keys; settle window"
+            f" {remaining_ms:.1f}ms remaining -- re-kicking render for the"
+            " deferred settle frame",
+            ids=make_ids(
+                self.frame_context.frame_id, tuple(str(k) for k in pending)
+            ),
+        )
+
+        def _settle():
+            self._lod_settle_kick_pending = False
+            widget.update()
+
+        QTimer.singleShot(delay_ms, _settle)
+        return True
+
     def render(self, widget, command_buffer, clear_color) -> bool:
         """Record one frame. Returns True after a completed beginPass/endPass.
 
@@ -616,6 +662,11 @@ class RhiCanvasRenderer:
         # Bounded re-kick: one update() at most, and only while a cascade
         # group is still deferred (IC has no other retry for the 8 ms budget).
         self._request_cascade_rekick(widget)
+        if should_draw:
+            # Same on-demand retry for the LOD settle window: commit_lod_keys
+            # only runs when should_draw, so stale pending state from a
+            # no-draw frame must not arm a timer.
+            self._request_lod_settle_rekick(widget)
         updates = self.rhi.nextResourceUpdateBatch()
 
         # Draw submit — thin owner (CODE_PATTERNS). Body lives in use_cases/draw.py
