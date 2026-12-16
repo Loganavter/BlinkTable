@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QPainter
 
 from tabs.multi_compare.scene.projection import layer_fit_scale
 from tabs.multi_compare.ui.layer_labels import LayerLabelStyle, paint_layer_label
-from ui.canvas_infra.rhi.render_metrics import resolve_relative_px
+from engine.cache.render_metrics import resolve_relative_px
 
 
 class LabelsOverlaySource:
