@@ -171,14 +171,13 @@ def test_multi_compare_widget_registers_as_in_window_drop_target(qapp, monkeypat
 
 
 def test_drag_overlay_hint_elides_for_narrow_side_zone(qapp):
-    from PySide6.QtGui import QFont, QFontMetrics
+    from PySide6.QtGui import QFontMetrics
+    from sli_ui_toolkit.managers import ui_font
 
     from tabs.multi_compare.scene.passes.drag_overlay import DragDropOverlaySource
 
     source = DragDropOverlaySource()
-    font = QFont()
-    font.setPointSize(12)
-    font.setBold(True)
+    font = ui_font(pixel_size=12, bold=True)
     hint = source._fit_hint_text(font, "Drop image here", 72)
     assert hint
     assert hint != "Drop image here"
