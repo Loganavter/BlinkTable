@@ -585,10 +585,7 @@ class ImageCompareContextMenuProvider:
         image = self._peek_image(slot)
         from events.image_carry import begin_image_carry
 
-        # ``tab_hint=False``: Image Compare's Move must not decorate the
-        # workspace tab strip (owner decision 2026-10-25). Delivery on a tab
-        # click is unchanged — only the wiggle overlay is suppressed.
-        begin_image_carry([path], image=image, tab_hint=False)
+        begin_image_carry([path], image=image)
 
     def _rating_for(self, slot: int) -> int | None:
         document = self.store.get_session_state_slot("document")

@@ -1,10 +1,11 @@
 """Move an image under the cursor (DragGhost) for delivery to another tab.
 
 Path-based Move gesture. Presentation is owned by
-``ui.widgets.image_ghost_center`` and workspace routing by
-``ui.main_window.tab_strip_drop`` — the same shared owners used by row-drag and
-QDrag drops. This module only owns gesture lifecycle (arming, cursor tracking,
-tab-hint teardown) and delegates delivery to that one router.
+``ui.widgets.image_ghost_center``; workspace-tab interaction (hover highlight,
+dwell switch, drop-back and session switch) by ``ui.main_window.tab_strip_drop``;
+and registered in-window drop targets by ``events.drag_drop_handler`` — the same
+shared owners used by row-drag and QDrag. This module only owns gesture
+lifecycle (arming and cursor tracking).
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPoint, Qt
+from PySide6.QtCore import QObject, QPoint
 from PySide6.QtGui import QCursor, QPixmap
 from PySide6.QtWidgets import QApplication
 from core.log_names import APP_LOGGER_NAME
@@ -43,7 +44,6 @@ class ImageCarryService(QObject):
         self.main_window = parent
         self._active = False
         self._armed = False
-        self._hint_enabled = True
         self._arm_origin = QPoint()
         self._paths: list[Path] = []
         self._source_session_id: str | None = None
@@ -51,7 +51,6 @@ class ImageCarryService(QObject):
 
         # Shared image-ghost look: center hotspot, window scope, opacity 1.0.
         self._ghost = create_image_ghost_service()
-        self._tab_hint = None
 
     def is_active(self) -> bool:
         return self._active
@@ -62,15 +61,8 @@ class ImageCarryService(QObject):
         *,
         pixmap: QPixmap | None = None,
         image=None,
-        tab_hint: bool = True,
     ) -> bool:
-        """Start Move mode. Returns False if paths/preview are unusable.
-
-        *tab_hint* toggles the workspace-tab wiggle that advertises which
-        tabs accept the drop. Image Compare passes ``False``: its Move action
-        must not decorate the tab strip (owner decision 2026-10-25) — the
-        gesture stays identical, delivery still works on a tab click.
-        """
+        """Start Move mode. Returns False if paths/preview are unusable."""
         if self._active:
             self.cancel()
 
@@ -104,7 +96,6 @@ class ImageCarryService(QObject):
         self._paths = resolved
         self._active = True
         self._armed = False
-        self._hint_enabled = bool(tab_hint)
         cursor = QCursor.pos()
         self._arm_origin = QPoint(cursor)
         if not show_image_ghost(
@@ -121,22 +112,23 @@ class ImageCarryService(QObject):
             )
         except Exception:
             self._source_session_id = None
-        if self._hint_enabled:
-            self._start_tab_hint()
         return True
 
     def update_position(self, event) -> None:
         if not self._active:
             return
-        global_pos = event.globalPosition().toPoint()
+        global_pos_f = event.globalPosition()
+        global_pos = global_pos_f.toPoint()
         if not self._armed:
             delta = global_pos - self._arm_origin
             threshold = QApplication.startDragDistance()
             if delta.manhattanLength() >= threshold:
                 self._armed = True
         self._ghost.move(global_pos)
-        if self._tab_hint is not None:
-            self._tab_hint.update_hover(global_pos)
+        from ui.main_window.tab_strip_drop import update_drag_tab_hover
+
+        update_drag_tab_hover(self.main_window, global_pos_f)
+        self._update_registered_target(global_pos_f)
 
     def finish(self, event) -> None:
         if not self._active:
@@ -145,8 +137,7 @@ class ImageCarryService(QObject):
         # immediately drop onto the canvas under the menu.
         if not self._armed:
             return
-        global_pos = event.globalPosition().toPoint()
-        delivered = self._try_deliver(global_pos)
+        delivered = self._try_deliver(event.globalPosition())
         if delivered:
             self._cleanup()
         # Non-target click keeps the ghost so the user can try again.
@@ -156,45 +147,58 @@ class ImageCarryService(QObject):
             return
         self._cleanup()
 
-    def _start_tab_hint(self) -> None:
+    def _drop_payload(self) -> dict:
+        return {"paths": list(self._paths)}
+
+    def _drag_drop_service(self):
         try:
-            from ui.main_window.workspace_tab_carry_hint import WorkspaceTabCarryHint
+            from events.drag_drop_handler import DragAndDropService
 
-            hint = WorkspaceTabCarryHint()
-            hint.start(self.main_window, self.store, list(self._paths))
-            self._tab_hint = hint
+            return DragAndDropService.get_instance()
         except Exception:
-            logger.exception("ImageCarry: tab hint failed to start")
-            self._tab_hint = None
+            return None
 
-    def _try_deliver(self, global_pos: QPoint) -> bool:
-        from ui.main_window.tab_strip_drop import (
-            deliver_drop_to_active_canvas,
-            deliver_gallery_drop,
+    def _update_registered_target(self, global_pos) -> None:
+        dnd = self._drag_drop_service()
+        if dnd is None:
+            return
+        try:
+            dnd.update_path_drop_target(self._drop_payload(), global_pos)
+        except Exception:
+            logger.exception("ImageCarry: drop target update failed")
+
+    def _try_deliver(self, global_pos) -> bool:
+        payload = self._drop_payload()
+        dnd = self._drag_drop_service()
+        if dnd is not None:
+            try:
+                if dnd.finish_path_drop_target(payload, global_pos):
+                    return True
+            except Exception:
+                logger.exception("ImageCarry: drop target finish failed")
+        from ui.main_window.tab_strip_drop import deliver_drop_to_workspace
+
+        return deliver_drop_to_workspace(
+            self.main_window,
+            self.store,
+            global_pos,
+            list(self._paths),
+            source_session_id=self._source_session_id,
         )
 
-        window = self.main_window
-        ui = getattr(window, "ui", None) if window is not None else None
-        tabs = getattr(ui, "workspace_tabs", None) if ui is not None else None
-        paths = list(self._paths)
-        if tabs is not None and deliver_gallery_drop(
-            window,
-            self.store,
-            tabs,
-            global_pos,
-            paths,
-            source_session_id=self._source_session_id,
-        ):
-            return True
-        return deliver_drop_to_active_canvas(self.store, global_pos, paths)
-
     def _cleanup(self) -> None:
-        if self._tab_hint is not None:
+        dnd = self._drag_drop_service()
+        if dnd is not None:
             try:
-                self._tab_hint.stop()
+                dnd.clear_path_drop_target()
             except Exception:
                 pass
-            self._tab_hint = None
+        try:
+            from ui.main_window.tab_strip_drop import clear_drag_tab_hover
+
+            clear_drag_tab_hover(self.main_window)
+        except Exception:
+            pass
         try:
             self._ghost.hide()
         except Exception:
@@ -204,7 +208,6 @@ class ImageCarryService(QObject):
         self._arm_origin = QPoint()
         self._paths = []
         self._source_session_id = None
-        self._hint_enabled = True
 
 
 def preview_pixmap_for_path(path: Path, *, width: int = _PREVIEW_WIDTH) -> QPixmap:
@@ -224,16 +227,11 @@ def begin_image_carry(
     *,
     image=None,
     pixmap: QPixmap | None = None,
-    tab_hint: bool = True,
 ) -> bool:
-    """Convenience entry for context menus (resolves the singleton).
-
-    *tab_hint* reaches :meth:`ImageCarryService.begin`; ``False`` keeps the
-    workspace tab strip undecorated for the caller's Move action.
-    """
+    """Convenience entry for context menus (resolves the singleton)."""
     try:
         service = ImageCarryService.get_instance()
     except RuntimeError:
         logger.warning("ImageCarryService unavailable")
         return False
-    return service.begin(paths, pixmap=pixmap, image=image, tab_hint=tab_hint)
+    return service.begin(paths, pixmap=pixmap, image=image)

@@ -5,9 +5,6 @@ CLAMP ONLY, NO REPARENT. Global menus/dialogs/CSD untouched.
 - Content-anchored popups (``AnchoredPopupBubbleController.show`` with the
   anchor in the below-strip subtree) never overlap the tab-strip band.
 - Global-chrome anchors (startup, menus, CSD) keep byte-identical geometry.
-- ``WorkspaceTabCarryHint`` paints ON the strip tabs BY DESIGN (the
-  intentional exception); its overlay geometry is narrowed to the tabs rect
-  with identical tab-target mapping.
 - Startup / non-widget doubles fail open, never crash.
 """
 
@@ -26,7 +23,6 @@ from shared_toolkit.ui.overlay_layer import (
 from ui.managers.transient_ui_parts.anchored_popup import (
     AnchoredPopupBubbleController,
 )
-from ui.main_window.workspace_tab_carry_hint import _TabCarryHintOverlay
 
 WINDOW_W, WINDOW_H = 800, 600
 STRIP_H = 100  # tab-strip band on top; content lives strictly below it.
@@ -112,29 +108,6 @@ def test_global_anchored_popup_geometry_unchanged(qapp):
         window.deleteLater()
 
 
-def test_carry_overlay_geometry_is_tabs_rect(qapp):
-    """Overlay shrinks to the tabs rect; tab targets map identically."""
-    host = QWidget()
-    host.setGeometry(0, 0, WINDOW_W, WINDOW_H)
-    tabs = QWidget(host)
-    tabs.setGeometry(0, 0, WINDOW_W, STRIP_H)
-    host.ui = SimpleNamespace(workspace_tabs=tabs)
-    overlay = _TabCarryHintOverlay(host)
-    try:
-        targets = [(QRect(10, 10, 80, 80), False), (QRect(100, 10, 80, 80), True)]
-        overlay.set_targets(targets, phase=0.0)
-        expected = QRect(tabs.mapTo(host, QPoint(0, 0)), tabs.size())
-        assert overlay.geometry() == expected
-        assert overlay.geometry() != host.rect()
-        # Identical tab-target mapping: overlay-local + origin == parent coords.
-        origin = overlay.geometry().topLeft()
-        for (original, _hovered), (stored, _s_hovered) in zip(targets, overlay._rects):
-            assert QRect(stored.topLeft() + origin, stored.size()) == original
-    finally:
-        overlay.deleteLater()
-        host.deleteLater()
-
-
 def test_startup_and_non_widget_doubles_do_not_crash(qapp):
     """Fail-open everywhere: no host, no content, non-widget anchors."""
     window = QWidget()
@@ -155,15 +128,5 @@ def test_startup_and_non_widget_doubles_do_not_crash(qapp):
             assert controller.show(anchor_widget=None, size=QSize(60, 30)) is False
         finally:
             controller.hide()
-        # Carry overlay without any tabs attrs falls back to the host rect.
-        bare_host = QWidget()
-        bare_host.setGeometry(0, 0, WINDOW_W, WINDOW_H)
-        overlay = _TabCarryHintOverlay(bare_host)
-        try:
-            overlay.set_targets([(QRect(5, 5, 40, 40), False)], phase=0.0)
-            assert overlay.geometry() == bare_host.rect()
-        finally:
-            overlay.deleteLater()
-            bare_host.deleteLater()
     finally:
         window.deleteLater()

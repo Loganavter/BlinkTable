@@ -21,6 +21,11 @@ owner `ui/widgets/image_ghost_center.py` (`image_ghost_for_sources`,
 `set_drag_source_active`), shared by gallery card drags, Image Compare
 list-row drags, Multi Compare slot drags and Image Carry/Move.
 
+Delivery and tab interaction are also shared: `events/image_carry.py` drives
+the same `WorkspaceTabStrip` hover/dwell and registered drop-target protocol
+as `events/drag_drop_handler.py`; the retired `WorkspaceTabCarryHint` wiggle
+overlay is gone.
+
 ## Inspection
 
 Family `DragGhostWidget` (config auto-derives; transient widget, state

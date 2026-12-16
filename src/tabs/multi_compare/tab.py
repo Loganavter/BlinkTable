@@ -456,8 +456,8 @@ class MultiCompareTab(TabContract):
         # P3A: load directly like IC — auto-place via the P2 async path
         # (imageless slot + toast now, preview worker decode). No
         # begin_pending_paste arming, so no click-to-place and no Esc
-        # cancel; the chrome/carry hint carries no canvas position and is
-        # ignored for placement. Same placement UX as external canvas DnD.
+        # cancel; the chrome/direct-load route carries no canvas position and
+        # is ignored for placement. Same placement UX as external canvas DnD.
         # A ``side`` hint is the one exception: a mouse drop never sends it
         # (no position on the chrome-wide overlay), but the control surface's
         # ``open_folder(side=...)`` does — it picks the split axis so a

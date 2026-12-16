@@ -14,8 +14,10 @@ from PySide6.QtWidgets import QWidget
 @pytest.fixture
 def carry_service(qapp, monkeypatch, tmp_path):
     import events.image_carry as carry_mod
+    from events.drag_drop_handler import DragAndDropService
 
     monkeypatch.setattr(carry_mod.ImageCarryService, "_instance", None)
+    monkeypatch.setattr(DragAndDropService, "_instance", None)
     window = QWidget()
     store = SimpleNamespace(
         workspace=SimpleNamespace(active_session_id="s1", sessions=[]),
@@ -263,32 +265,62 @@ def test_carry_release_over_source_tab_is_drop_back_and_other_tab_delivers(
     assert scheduled == [("image_compare", [img])]
 
 
-def test_tab_hint_defaults_on_and_is_suppressed_on_request(
-    carry_service, monkeypatch
-):
-    """Image Compare's Move hides the tab-strip wiggle; gallery keeps it.
+def test_carry_move_uses_shared_strip_hover_and_clears_on_unwind(carry_service):
+    service, img, window = carry_service
+    calls: list = []
+    strip = SimpleNamespace(
+        set_drag_hover_from_global=lambda pos: calls.append(("hover", pos)) or -1,
+        clear_drag_hover=lambda: calls.append(("clear",)),
+    )
+    window.ui = SimpleNamespace(workspace_tabs=strip)
 
-    ``tab_hint=False`` (IC slot/list Move) must leave the strip undecorated
-    while delivery stays identical — the hint overlay only advertises targets.
-    """
-    import ui.main_window.workspace_tab_carry_hint as hint_mod
-
-    started: list[object] = []
-
-    def _record_start(self, *_args, **_kwargs):
-        started.append(self)
-
-    monkeypatch.setattr(hint_mod.WorkspaceTabCarryHint, "start", _record_start)
-
-    service, img, _window = carry_service
     assert service.begin([img]) is True
-    assert len(started) == 1, "default carry must advertise the tab targets"
+    pos = QPointF(40, 30)
+    service.update_position(SimpleNamespace(globalPosition=lambda: pos))
+    assert calls == [("hover", pos)]
     service.cancel()
+    assert calls[-1] == ("clear",)
 
-    assert service.begin([img], tab_hint=False) is True
-    assert len(started) == 1, "IC Move must not decorate the tab strip"
-    assert service._tab_hint is None
-    service.cancel()
 
-    # Cancel restores the default so the next carry is not silently muted.
-    assert service._hint_enabled is True
+def test_carry_uses_registered_path_drop_target(carry_service, monkeypatch):
+    from events.drag_drop_handler import DragAndDropService
+    from PySide6.QtWidgets import QApplication
+
+    service, img, window = carry_service
+    record: list = []
+    target = SimpleNamespace(
+        isVisible=lambda: True,
+        mapFromGlobal=lambda _p: QPoint(1, 1),
+        rect=lambda: QRect(0, 0, 10, 10),
+        can_accept_drop=lambda payload: "paths" in payload,
+        update_drop_indicator=lambda pos: record.append(("update", pos)),
+        clear_drop_indicator=lambda: record.append(("clear",)),
+        handle_drop=lambda payload, pos: record.append(
+            ("drop", list(payload["paths"]), pos)
+        ),
+    )
+    dnd = DragAndDropService(SimpleNamespace(), window)
+    dnd._drop_targets = [target]
+    monkeypatch.setattr(QApplication, "widgetAt", staticmethod(lambda _p: None))
+
+    assert service.begin([img]) is True
+    pos = QPointF(40, 30)
+    service.update_position(SimpleNamespace(globalPosition=lambda: pos))
+    assert any(entry[0] == "update" for entry in record)
+
+    service._armed = True
+    release = QMouseEvent(
+        QEvent.Type.MouseButtonRelease,
+        QPointF(5, 5),
+        pos,
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    service.finish(release)
+    assert not service.is_active()
+    assert [entry for entry in record if entry[0] == "drop"] == [
+        ("drop", [img], pos)
+    ]
+    assert ("clear",) in record
+    dnd._cleanup()
