@@ -396,16 +396,17 @@ def maybe_dump_trace(
     every: int = TRACE_DUMP_EVERY_N_FRAMES,
     path: str | None = None,
 ) -> int:
-    """Serialize the context ring periodically + shortly after wheel input.
+    """Serialize the context ring periodically + on the first frame after wheel input.
 
     Call unconditionally at the end of every render: bumps the context's
     ``perf_trace_tick`` counter and delegates to :func:`write_trace`
     (which checks the ``IMGSLI_PERF_TRACE`` gate — off means no file,
     return 0) when either the N-frame schedule hits OR a wheel tick
-    arrived since the last dump and at least 3 frames have passed (so
-    short open-zoom-close sessions still leave a file: the ring holds
-    the burst frames). Returns the event count written (0 off-schedule
-    or gated off). Open the result in Perfetto UI.
+    arrived since the last dump. A wheel-driven probe therefore leaves a
+    file on the very first rendered frame after the input: a missing file
+    with the gate on means no frame rendered, never "renders happened but
+    the dump threshold was not reached". Returns the event count written
+    (0 off-schedule or gated off). Open the result in Perfetto UI.
     """
     tick = frame_context.bump("perf_trace_tick")
     wheel = frame_context.count("ic.wheel_tick") + frame_context.count(
@@ -413,9 +414,7 @@ def maybe_dump_trace(
     )
     last_tick = frame_context.counters.get("perf_trace_dump_tick", 0)
     last_wheel = frame_context.counters.get("perf_trace_dump_wheel", 0)
-    if tick - last_tick >= every or (
-        wheel > last_wheel and tick - last_tick >= 3
-    ):
+    if tick - last_tick >= every or wheel > last_wheel:
         frame_context.counters["perf_trace_dump_tick"] = tick
         frame_context.counters["perf_trace_dump_wheel"] = wheel
         return write_trace(path or default_trace_path(), [frame_context])
