@@ -731,6 +731,7 @@ class TileResidencyRealizer(TileResidencyRealizerBase):
                 )
 
         contexts = []
+        _atomic_upload_keys: set[object] = set()
         for entry in resolved:
             key = entry["key"]
             letterbox = entry["letterbox"]
@@ -759,6 +760,7 @@ class TileResidencyRealizer(TileResidencyRealizerBase):
                         is_tiled_store=is_tiled_store,
                     ):
                         self.last_content_replaced_keys.add(key)
+                        _atomic_upload_keys.add(key)
                     grid = self._stash.rekey_or_restore(
                         tile_service,
                         key,
@@ -844,7 +846,13 @@ class TileResidencyRealizer(TileResidencyRealizerBase):
                 except Exception:
                     crop_source = pil_source
             specs.append(
-                ResidencySpec(key=key, grid=grid, visible_rect=visible_rect, crop_source=crop_source)
+                ResidencySpec(
+                    key=key,
+                    grid=grid,
+                    visible_rect=visible_rect,
+                    crop_source=crop_source,
+                    atomic_upload=key in _atomic_upload_keys,
+                )
             )
 
         # Extra protects are only known after this call's registration ran
