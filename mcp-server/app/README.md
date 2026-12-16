@@ -1,7 +1,7 @@
-# Improve-ImgSLI app MCP server
+# BlinkTable app MCP server
 
 A **local stdio MCP server** that lets an LLM agent drive and inspect the
-Improve-ImgSLI desktop app: list/run Find Actions, open tabs, read Store
+BlinkTable desktop app: list/run Find Actions, open tabs, read Store
 settings and workspace sessions, dump the widget tree, tail the log, query the
 causal tracer, screenshot devtool surfaces, and inventory / click / hover /
 focus UI elements by id in the live window.
@@ -26,8 +26,8 @@ server:
     "app": {
       "type": "local",
       "command": "python3",
-      "args": ["/abs/path/to/Improve-ImgSLI/mcp-server/app/server.py"],
-      "environment": { "IMGSLI_REPO_ROOT": "/abs/path/to/Improve-ImgSLI" }
+      "args": ["/abs/path/to/BlinkTable/mcp-server/app/server.py"],
+      "environment": { "IMGSLI_REPO_ROOT": "/abs/path/to/BlinkTable" }
     }
   }
 }
@@ -39,7 +39,7 @@ no manual `PYTHONPATH` is needed. Environment knobs:
 | Variable | Meaning | Default |
 |---|---|---|
 | `IMGSLI_REPO_ROOT` | checkout root the server drives | derived from `server.py` |
-| `IMGSLI_MCP_ARTIFACTS` | scratch dir for snapshots / dumps / captures | `$XDG_CACHE_HOME/ImproveImgSLI/mcp` |
+| `IMGSLI_MCP_ARTIFACTS` | scratch dir for snapshots / dumps / captures | `$XDG_CACHE_HOME/BlinkTable/mcp` |
 | `IMGSLI_MCP_TIMEOUT` | headless boot budget (seconds) | `120` |
 | `IMGSLI_MCP_CONTROL_SOCKET` | explicit live-instance socket path | (discovery) |
 | `IMGSLI_CONTROL_DIR` | explicit control dir to discover in | (discovery) |
@@ -109,7 +109,7 @@ the app omits them) so a precondition can be planned around.
 |---|---|
 | action catalog, Store slices, sessions | `python src/__main__.py --dump-app-snapshot <json>` (read-only, ~4 s, cached 30 s) |
 | widget tree | `python src/__main__.py --open-tab <tab> --dump-ui-layout <json>` |
-| log / tracer | `$XDG_DATA_HOME/ImproveImgSLI/{log.txt,trace.jsonl}` read directly |
+| log / tracer | `$XDG_DATA_HOME/BlinkTable/{log.txt,trace.jsonl}` read directly (legacy pre-rename fallback still discovered) |
 | tabs / actions | detached `python src/__main__.py --open-tab <tab> --run-action <id>` |
 | screenshots | `python src/devtools/capture_surface.py <surface> --out <dir>` (private Xvfb) |
 | theme / language | the app's own QSettings keys (`theme`, `language`) via a headless Qt subprocess |

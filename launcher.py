@@ -1,4 +1,4 @@
-"""OS-agnostic dev launcher for Improve-ImgSLI.
+"""OS-agnostic dev launcher for BlinkTable.
 
 Python stdlib-only replacement for the old bash launcher (launcher.sh +
 common_launcher_funcs.sh). Entry points are thin wrappers — ``launcher.sh``
@@ -744,7 +744,7 @@ def run_action(args: argparse.Namespace, extras: list[str], ui: UI) -> int:
     if is_linux():
         desktop_integration(ui, mode="quiet")
 
-    ui.info("Starting Improve ImgSLI...")
+    ui.info("Starting BlinkTable...")
     gui_args: list[str] = []
     if args.ui_inspector:
         gui_args.append("--ui-inspector")
@@ -861,7 +861,7 @@ TOP_HELP = """\
 usage: launcher.sh [run flags] <command> [args...]
        launcher.sh run [flags] [app args...]
 
-Improve-ImgSLI dev launcher: venv bootstrap, app run, tests, cloc context,
+BlinkTable dev launcher: venv bootstrap, app run, tests, cloc context,
 and Linux desktop integration.
 
 Commands:
@@ -954,7 +954,7 @@ Run the test suite (pytest). Extra args pass through, e.g.:
         help="context bundle (git/docs/cloc) for app + sli-ui-toolkit",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="""\
-Context bundle for Improve-ImgSLI and the external sli-ui-toolkit:
+Context bundle for BlinkTable and the external sli-ui-toolkit:
 git metadata, English help, *.md/*.txt docs, and cloc statistics
 (by default the full tree is replaced by unlimited cloc expansion).
 
