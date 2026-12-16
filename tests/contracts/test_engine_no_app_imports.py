@@ -24,6 +24,13 @@ import tokenize
 from ._framework import ROOT, iter_py, parse, rel
 
 ENGINE = ROOT / "src" / "engine"
+# The engine has its own scan above (with its shrink-only legacy shims); these
+# are the other shared canvas layers that must equally stay below tabs/plugins.
+SHARED_LAYER_ROOTS = (
+    ROOT / "src" / "shared",
+    ROOT / "src" / "ui" / "canvas_infra",
+    ROOT / "src" / "ui" / "canvas_presentation",
+)
 
 # Dotted module references / paths the engine must never name. The trailing
 # identifier class keeps generic English ("both canvas tabs.") out of scope:
@@ -158,4 +165,29 @@ def test_engine_strings_and_comments_name_no_app_layer():
                         f"({rx.pattern!r}): {content.strip()[:120]!r}"
                     )
                     break
+    assert not leaks, "\n  - " + "\n  - ".join(leaks)
+
+
+def test_shared_canvas_layers_have_no_app_imports():
+    """Shared canvas layers sit below tabs/plugins, like the engine.
+
+    Scan the roots dynamically (every *.py under them, not a hand-picked file
+    list) so a new module cannot quietly import the tab registry while the
+    gate only knows the files someone remembered.
+    """
+    leaks: list[str] = []
+    scanned = 0
+    for layer_root in SHARED_LAYER_ROOTS:
+        assert layer_root.is_dir(), f"shared layer root missing: {layer_root}"
+        for py in sorted(layer_root.rglob("*.py")):
+            if "__pycache__" in py.parts or "tests" in py.parts:
+                continue
+            scanned += 1
+            for module, lineno in _import_modules(py):
+                if _is_forbidden_import(module):
+                    leaks.append(
+                        f"{rel(py)}:{lineno} imports '{module}' "
+                        "(shared canvas layers must not reference tabs.*/plugins.*/core.store)"
+                    )
+    assert scanned > 0, "shared-layer scan found no Python files — path drift"
     assert not leaks, "\n  - " + "\n  - ".join(leaks)
