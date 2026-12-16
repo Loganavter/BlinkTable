@@ -357,7 +357,7 @@ class _ScrollValueFlyout(BaseFlyout):
                     pass
         super().keyPressEvent(event)
 
-    def show_value(self, text: str, icon=None, anchor: QWidget | None = None) -> None:
+    def _set_value_content(self, text: str, icon=None) -> None:
         if icon is not None:
             from sli_ui_toolkit.icons import resolve_icon
             from sli_ui_toolkit.widgets import normalized_icon_pixmap, widget_dpr
@@ -371,6 +371,13 @@ class _ScrollValueFlyout(BaseFlyout):
         else:
             self._label.clear()
             self._label.setText(text)
+
+    def update_preview(self, text: str, icon=None) -> None:
+        """Replace the visible pill's value without re-showing or re-anchoring."""
+        self._set_value_content(text, icon)
+
+    def show_value(self, text: str, icon=None, anchor: QWidget | None = None) -> None:
+        self._set_value_content(text, icon)
         if anchor is not None:
             # The pill is always a preview: it never steals focus, so the ring
             # stays on the button and Up moves the keyboard into the pill.
@@ -590,6 +597,15 @@ class ScrollValueButton(Button):
         scroll_value_debug("set_value %s→%s emit=%s widget=%s reason=%s", old, clamped, emit, id(self), "api")
         self.setUnderlineThickness(self._underline_thickness_for_value(clamped))
         self._sync_regions()
+        # A visible pill mirrors the control's current state. The toggle
+        # binding writes the hidden zero via set_value(emit=False); without
+        # this refresh the flyout opened by the same press kept showing the
+        # pre-toggle digit over the closed-eye button.
+        if self._flyout is not None and self._flyout.isVisible():
+            if self._is_at_zero():
+                self._flyout.update_preview("", icon=themed_icon(self._zero_icon))
+            else:
+                self._flyout.update_preview(str(self._value))
         if emit:
             scroll_value_debug("valueChanged emit %s widget=%s", clamped, id(self))
             if clamped == 0:

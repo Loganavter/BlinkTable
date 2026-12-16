@@ -196,6 +196,13 @@ def build_settings_panel(dialog):
     )
     dialog.btn_export.set_footer_mode(True)
     apply_button_natural_width(dialog.btn_export)
+    # The export CTA spans the settings form (same width as its rows) instead
+    # of sitting as a small content-sized pill on the panel's left edge. A
+    # natural-width minimum plus Expanding policy fills the row while the
+    # narrow-row squeeze guard from the minimum still holds.
+    dialog.btn_export.setSizePolicy(
+        QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+    )
     dialog.btn_export.setCursor(Qt.CursorShape.PointingHandCursor)
     dialog.btn_export.clicked.connect(dialog._on_export_clicked)
 
@@ -213,6 +220,11 @@ def build_settings_panel(dialog):
     dialog.btn_stop_export.hide()
     # Same row-container wrap as the settings form rows: one nav row.
     dialog.export_row = _wrap_row_container(dialog.btn_export, "export_row")
+    export_row_layout = dialog.export_row.layout()
+    if export_row_layout is not None:
+        export_row_layout.setContentsMargins(
+            scaled_px(12), 0, scaled_px(12), 0
+        )
     sp_layout.addWidget(dialog.export_row)
 
     EXPORT_FOOTER.tag_member(dialog.btn_export, "image_compare.action.export_video")

@@ -807,7 +807,15 @@ class ExportDialog(ThemedDialog):
         self.checkbox_crop_to_image.setVisible(
             bool(getattr(self.dialog_state, "crop_to_image_available", False))
         )
-        self.checkbox_save_view.setVisible(self._save_view_available())
+        # Keep the option discoverable in every export dialog: enabled with a
+        # real view-rect snapshot, disabled (and unchecked) when the current
+        # view is the full frame. Hiding it made users think the tab lacked
+        # "Save view" altogether.
+        save_view_available = self._save_view_available()
+        self.checkbox_save_view.setVisible(True)
+        self.checkbox_save_view.setEnabled(save_view_available)
+        if not save_view_available:
+            self._uncheck_quietly(self.checkbox_save_view)
         self.checkbox_fill_bg.setVisible(has_transparency)
         self.checkbox_fill_bg.setEnabled(fill_allowed)
         if has_transparency and not fill_allowed:
