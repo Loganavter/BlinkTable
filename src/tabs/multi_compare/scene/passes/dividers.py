@@ -12,7 +12,6 @@ from domain.qt_adapters import ensure_visible_qcolor
 from domain.types import Color
 from engine.overlay import RectItem, Rgba, SemanticOverlayItems
 from tabs.multi_compare.models import DEFAULT_DIVIDER_COLOR_RGBA
-from ui.canvas_infra.rhi.render_metrics import resolve_relative_px
 
 # Ctx-first resolver block layout (S2 model-side migrate seam onto the S1
 # engine overlay shell): mat4 clip_matrix (16f) + divider rect in framebuffer
@@ -50,8 +49,6 @@ class DividersOverlaySource:
     same snapshot. ``GridDividersPass`` uploads projected rects as GPU quads;
     ``paint()`` remains for CPU/debug paths and contract tests.
     """
-
-    MIN_THICKNESS_FB = 1.0
 
     def should_paint(self, composition) -> bool:
         if composition is None or not composition.gaps:
@@ -101,14 +98,9 @@ class DividersOverlaySource:
     ) -> tuple[QRectF, ...]:
         if composition is None or not composition.gaps:
             return ()
-        settings = getattr(composition, "divider_settings", None)
-        thickness_override = float(settings.thickness) if settings is not None else None
-        fb_w, fb_h = framebuffer_size
-        short_edge_fb = min(max(0.0, float(fb_w)), max(0.0, float(fb_h)))
+        del framebuffer_size
         return tuple(
-            self._project_gap(
-                gap.direction, gap.rect, scale, offset, thickness_override, short_edge_fb
-            )
+            self._project_gap(gap.direction, gap.rect, scale, offset)
             for gap in composition.gaps
         )
 
@@ -118,37 +110,22 @@ class DividersOverlaySource:
         rect: tuple[int, int, int, int],
         scale: float,
         offset: tuple[float, float],
-        thickness_du: float | None = None,
-        short_edge_fb: float = 1000.0,
     ) -> QRectF:
+        # The gap band is authored and laid out in canvas px at the divider
+        # setting's thickness (composition_builder default = thickness), so
+        # projecting the band itself is the whole stroke: it scales with the
+        # composition camera (scene zoom) and stays WYSIWYG with export. The
+        # framebuffer-relative "du" short-edge override painted a screen-sized
+        # hairline over a much smaller image-space gap when zoomed out.
+        del direction
         ox, oy = offset
         rx, ry, rw, rh = rect
-        x = ox + rx * scale
-        y = oy + ry * scale
-        w = rw * scale
-        h = rh * scale
-        # thickness_du is a "du" value (design units against a 1000px
-        # reference short edge, same convention as image_compare's
-        # guides_stroke_du) — it scales with the current render target
-        # (framebuffer_size), not with the composition's fixed native canvas
-        # size, so preview and export stay visually WYSIWYG.
-        if direction == "h":
-            thickness = max(self.MIN_THICKNESS_FB, w)
-            if thickness_du is not None:
-                thickness = max(
-                    self.MIN_THICKNESS_FB,
-                    resolve_relative_px(thickness_du, short_edge_px=short_edge_fb),
-                )
-            center = x + w * 0.5
-            return QRectF(center - thickness * 0.5, y, thickness, max(1.0, h))
-        thickness = max(self.MIN_THICKNESS_FB, h)
-        if thickness_du is not None:
-            thickness = max(
-                self.MIN_THICKNESS_FB,
-                resolve_relative_px(thickness_du, short_edge_px=short_edge_fb),
-            )
-        center = y + h * 0.5
-        return QRectF(x, center - thickness * 0.5, max(1.0, w), thickness)
+        return QRectF(
+            ox + rx * scale,
+            oy + ry * scale,
+            max(0.0, rw * scale),
+            max(0.0, rh * scale),
+        )
 
     def _divider_color(self, host, composition=None) -> QColor:
         del host  # host palette is no longer used — transparent Mid was invisible
