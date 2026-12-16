@@ -226,15 +226,9 @@ def test_click_to_hide_guides_drives_button_value_to_zero(qtbot, qapp):
         "the click must drive the value to the hidden state too; "
         f"checked icon beside digit {button.get_value()} is a desync"
     )
-    button._hide_flyout()
-    value_region = button.region("value")
-    assert value_region is not None
-    assert [
-        getattr(row, "text", None)
-        for row in (getattr(value_region, "rows", None) or [])
-    ] == [], "at zero the value region shows zero_icon, not a stale digit"
-    assert value_region.icon == "divider_hidden"
-    assert button._show_underline is False
+    # Keep the press-opened pill assertions before _hide_flyout(): dismissing
+    # the pill is the other path this task fixed and would hide the control
+    # under test here.
     flyout = button._flyout
     assert flyout is not None and flyout.isVisible(), (
         "the press-opened value pill is still on screen after the click"
@@ -247,3 +241,12 @@ def test_click_to_hide_guides_drives_button_value_to_zero(qtbot, qapp):
         "the visible pill must refresh to the zero/hidden icon instead of "
         "leaving the old value text"
     )
+    button._hide_flyout()
+    value_region = button.region("value")
+    assert value_region is not None
+    assert [
+        getattr(row, "text", None)
+        for row in (getattr(value_region, "rows", None) or [])
+    ] == [], "at zero the value region shows zero_icon, not a stale digit"
+    assert value_region.icon == "divider_hidden"
+    assert button._show_underline is False

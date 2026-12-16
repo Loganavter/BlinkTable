@@ -106,6 +106,11 @@ class VideoEditorDialogRuntime:
         apply_button_natural_width(getattr(d, "btn_export", None))
         try:
             apply_top_row_geometry(d)
+            row = getattr(d, "export_row", None)
+            row_layout = row.layout() if row is not None else None
+            if row_layout is not None:
+                row_layout.invalidate()
+                row_layout.activate()
         except Exception as exc:
             logger.warning(f"Error calculating panel width: {exc}")
             fallback_width = scaled_px(380)
