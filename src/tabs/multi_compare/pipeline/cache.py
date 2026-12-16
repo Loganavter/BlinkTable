@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 from tabs._shared.loading_pipeline import (
     cache_key_for_path as _seam_cache_key_for_path,
 )
+from engine.cache.preview_backing import pick_display_with_preview_backing
 from core.log_names import APP_LOGGER_NAME
 
 logger = logging.getLogger(APP_LOGGER_NAME)
@@ -98,6 +99,12 @@ class MultiComparePixelCache:
         # key on it and never go stale when an on-disk file replacement (or
         # eviction) swaps the resolved tier without a slot revision bump.
         self._generation = 0
+        # Per-key eviction / clear epochs for the preview-backing tracker:
+        # ONLY invalidation (not tier arrival) changes them, so a re-put
+        # after eviction starts a fresh preview cycle while preview→full
+        # arrival in one flush keeps its applied-preview ledger.
+        self._clear_epoch = 0
+        self._evict_epochs: dict[tuple, int] = {}
 
     @property
     def generation(self) -> int:
@@ -207,6 +214,51 @@ class MultiComparePixelCache:
             except Exception:
                 break
 
+    # -- display gate (render paths: never decodes) --
+
+    def display_tiers(self, path: Path | str | None) -> tuple[Any | None, Any | None]:
+        """``(pixel_hit, preview)`` usable tiers without pyramid or freshness gate."""
+        if path is None:
+            return None, None
+        try:
+            if not Path(path).name:
+                return None, None
+        except Exception:
+            return None, None
+        return self.get_pixel(path), self.get_preview(path)
+
+    def display_epoch(self, path: Path | str) -> tuple[int, int]:
+        """Invalidation token for ``path``'s cached tiers (clear + evict)."""
+        try:
+            key = cache_key_for_path(path)
+            return (self._clear_epoch, self._evict_epochs.get(key, 0))
+        except Exception:
+            return (self._clear_epoch, 0)
+
+    def resolve_display(
+        self,
+        path: Path | str | None,
+        *,
+        last_applied_uid=None,
+        superseded_preview_uid=None,
+        other_slot_applied_uid=None,
+    ) -> Any | None:
+        """Display-tier pick with the shared fresh-preview backing policy.
+
+        Additive to :meth:`resolve` (which keeps its IC-parity pyramid-gate
+        contract): a fresh preview is the first display tier even when the
+        pixel tier's pyramid is already display-ready (e.g. a shared spill
+        whose pyramid another tab completed).
+        """
+        store, preview = self.display_tiers(path)
+        return pick_display_with_preview_backing(
+            store,
+            preview,
+            last_applied_uid=last_applied_uid,
+            superseded_preview_uid=superseded_preview_uid,
+            other_slot_applied_uid=other_slot_applied_uid,
+        )
+
     # -- combined resolve (render paths: never decodes) --
 
     def resolve(self, path: Path | str | None) -> Any | None:
@@ -257,6 +309,7 @@ class MultiComparePixelCache:
         old = self._pixel.pop(key, None)
         self._close_store(old)
         self._preview.pop(key, None)
+        self._evict_epochs[key] = self._evict_epochs.get(key, 0) + 1
         self._bump_generation()
 
     def clear(self) -> None:
@@ -264,6 +317,8 @@ class MultiComparePixelCache:
             self._close_store(store)
         self._pixel.clear()
         self._preview.clear()
+        self._clear_epoch += 1
+        self._evict_epochs.clear()
         self._bump_generation()
 
     @staticmethod

@@ -19,6 +19,7 @@ from ui.canvas_infra.rhi.rhi_backend import configure_rhi_widget
 from ui.canvas_infra.rhi.rhi_render import render_or_defer
 from engine.gpu.coalesced_flush import CoalescedFlush
 from engine.gpu.glass_panel import GlassPanelRegistry
+from engine.cache.preview_backing import PreviewBackingTracker
 
 from tabs.multi_compare.canvas import interaction as canvas_interaction
 from tabs.multi_compare.first_frame_debug import (
@@ -140,6 +141,11 @@ class MultiCompareCanvasWidget(QRhiWidget):
         # this page's MC sessions — keys are content-addressed). ``None``
         # until the controller wires it (headless canvases read imageless).
         self.pixel_cache = None
+        # Fresh-preview display gate ledger + one-source snapshot per flush
+        # (never let the second _slot_sources call inside the same flush see
+        # the preview as already applied and flip tiers mid-flush).
+        self._preview_backing = PreviewBackingTracker()
+        self._display_flush_sources: dict[int, object] | None = None
 
         # Parametric-crop clip views (lane mc-crop-render): sid ->
         # (real_source, box, view), owned here and shared with
@@ -246,9 +252,22 @@ class MultiCompareCanvasWidget(QRhiWidget):
             except Exception:
                 pass
             return
-        self._sync_textures()
-        self._rebuild_composition()
+        sources, choices = self._resolve_slot_sources()
+        self._display_flush_sources = sources
+        applied = False
+        try:
+            self._sync_textures()
+            self._rebuild_composition()
+            applied = True
+        finally:
+            self._display_flush_sources = None
+        follow_up = self._commit_display_choices(choices) if applied else False
         self.request_view_update()
+        if follow_up:
+            # Preview and full landed before/within the same flush: promote
+            # on the next event-loop tick, never inside this flush.
+            self._composition_flush.request()
+            self.update()
 
     def is_current_stack_page(self) -> bool:
         return _is_canvas_visible(self)
@@ -611,12 +630,41 @@ class MultiCompareCanvasWidget(QRhiWidget):
         if self._dispatch is not None:
             self._dispatch(action)
 
-    def _slot_sources(self) -> dict[int, object]:
-        """Resolved pixel sources for the current state (B1).
+    def _preview_tracker(self) -> PreviewBackingTracker:
+        tracker = getattr(self, "_preview_backing", None)
+        if tracker is None:
+            tracker = PreviewBackingTracker()
+            self._preview_backing = tracker
+        return tracker
 
-        One ``cache.resolve`` per slot with a path — pixel tier first, then
-        preview, imageless slots omitted. Closed/evicted stores never
-        surface here (the cache validates before returning).
+    def _slot_display_identities(self, cache, slots) -> dict[int, tuple]:
+        from tabs.multi_compare.pipeline.cache import cache_key_for_path
+
+        identities: dict[int, tuple] = {}
+        for slot in slots:
+            sid = int(slot.id)
+            path = getattr(slot, "path", None)
+            if cache is not None and path is not None:
+                try:
+                    identities[sid] = (
+                        cache,
+                        cache_key_for_path(path),
+                        cache.display_epoch(path),
+                    )
+                    continue
+                except Exception:
+                    pass
+            identities[sid] = (cache, None, None)
+        return identities
+
+    def _resolve_slot_sources(self) -> tuple[dict[int, object], dict[int, tuple]]:
+        """Resolve sources plus per-slot display choices for one flush.
+
+        Layering: ``cache.display_tiers`` + the shared fresh-preview policy
+        (via ``PreviewBackingTracker.pick`` — read-only; applied state is
+        recorded only after a flush's sync+rebuild). Pixel tier wins once its
+        pyramid is display-ready, unless the slot's preview is still fresh.
+        Closed/evicted stores never surface here (the cache validates).
 
         Parametric-crop clip (lane mc-crop-render): each slot is passed
         through ``residency.cropped_source_for_slot`` with this canvas's
@@ -630,17 +678,30 @@ class MultiCompareCanvasWidget(QRhiWidget):
         from tabs.multi_compare.scene.passes import residency as _residency
 
         controller = _residency.controller_for_canvas(self)
+        cache = self.pixel_cache
+        slots = list(getattr(self.state, "slots", ()) or ())
+        tracker = self._preview_tracker()
+        tracker.sync_slots(self._slot_display_identities(cache, slots))
         sources: dict[int, object] = {}
-        for slot in self.state.slots:
+        choices: dict[int, tuple] = {}
+        for slot in slots:
             sid = int(slot.id)
-            source = resolve_slot_source(self.pixel_cache, slot)
-            if source is None:
+            path = getattr(slot, "path", None)
+            store = preview = None
+            if cache is not None and path is not None:
+                store, preview = cache.display_tiers(path)
+                picked = tracker.pick(sid, store=store, preview=preview)
+            elif cache is not None:
+                picked = resolve_slot_source(cache, slot)
+            else:
+                picked = None
+            if picked is None:
                 self._crop_clip_views.pop(sid, None)
                 continue
             clipped = _residency.cropped_source_for_slot(
-                source, controller, slot, cache=self._crop_clip_views
+                picked, controller, slot, cache=self._crop_clip_views
             )
-            if clipped is None or clipped is source:
+            if clipped is None or clipped is picked:
                 # Gap (empty intersection, omitted) or no crop: no live
                 # view for this sid -- drop any stale cached view so a
                 # later toggle re-resolves instead of reusing it.
@@ -648,10 +709,35 @@ class MultiCompareCanvasWidget(QRhiWidget):
                 if clipped is None:
                     continue
             sources[sid] = clipped
+            promote_ready = False
+            if preview is not None and picked is preview and store is not None:
+                try:
+                    promote_ready = cache.resolve(path) is store
+                except Exception:
+                    promote_ready = False
+            choices[sid] = (picked, store, preview, promote_ready)
         if self._crop_clip_views:
             live = set(sources)
             for dead in [sid for sid in self._crop_clip_views if sid not in live]:
                 self._crop_clip_views.pop(dead, None)
+        return sources, choices
+
+    def _commit_display_choices(self, choices: dict[int, tuple]) -> bool:
+        """Record what this flush applied; True when a follow-up refresh is
+        needed to promote a display-ready store after the applied preview."""
+        tracker = self._preview_tracker()
+        follow_up = False
+        for sid, (picked, store, preview, promote_ready) in (choices or {}).items():
+            tracker.note_applied(sid, picked, store=store, preview=preview)
+            if preview is not None and picked is preview and promote_ready:
+                follow_up = True
+        return follow_up
+
+    def _slot_sources(self) -> dict[int, object]:
+        cached = getattr(self, "_display_flush_sources", None)
+        if cached is not None:
+            return cached
+        sources, _choices = self._resolve_slot_sources()
         return sources
 
     def _rebuild_composition(self) -> None:
