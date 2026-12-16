@@ -88,6 +88,8 @@ class InteractiveMovementController:
         self._last_input_dirs = (0, 0, 0)
         self._last_debug_signature = None
         self._spacing_hold_time = 0.0
+        self._last_overlay_sig = None
+        self._visual_state_changed = False
 
     @property
     def presenter(self):
@@ -118,12 +120,15 @@ class InteractiveMovementController:
         spacing: float | None = None,
         internal_split: float | None = None,
         split_visual: float | None = None,
-    ) -> None:
+    ) -> bool:
         interaction = self.store.viewport.interaction_state
+        changed = False
         if offset is not None and offset != interaction.interactive_offset_relative_visual:
             self._dispatch_viewport_action(SetInteractiveOffsetVisualAction(offset))
+            changed = True
         if spacing is not None and spacing != interaction.interactive_spacing_relative_visual:
             self._dispatch_viewport_action(SetInteractiveSpacingVisualAction(spacing))
+            changed = True
         if (
             internal_split is not None
             and internal_split != interaction.interactive_internal_split_visual
@@ -131,11 +136,26 @@ class InteractiveMovementController:
             self._dispatch_viewport_action(
                 SetInteractiveInternalSplitVisualAction(internal_split)
             )
+            changed = True
         if (
             split_visual is not None
             and split_visual != self.store.viewport.view_state.split_position_visual
         ):
             self._dispatch_viewport_action(SetSplitPositionVisualAction(split_visual))
+            changed = True
+        return changed
+
+    def _current_overlay_signature(self):
+        presenter = self.presenter
+        get_signature = getattr(
+            getattr(presenter, "overlay", None), "get_signature", None
+        )
+        if not callable(get_signature):
+            return None, False
+        try:
+            return get_signature(), True
+        except Exception:
+            return None, False
 
     def _frame_context(self):
         """Best-effort live FrameContext for P4 attribution (None-safe).
@@ -193,6 +213,7 @@ class InteractiveMovementController:
             self.store.invalidate_render_cache()
             self.store.emit_viewport_change("interaction")
 
+        self._last_overlay_sig = None
         if not self.movement_timer.isActive():
             self.movement_elapsed_timer.start()
             self.last_update_elapsed = self.movement_elapsed_timer.elapsed()
@@ -210,6 +231,7 @@ class InteractiveMovementController:
             )
 
     def stop(self) -> None:
+        self._last_overlay_sig = None
         if self.store.viewport.interaction_state.is_interactive_mode:
             self._set_interactive_mode(False)
             self.store.emit_viewport_change("interaction")
@@ -245,16 +267,34 @@ class InteractiveMovementController:
         if handler is not None:
             handler.emit_combined_state(event_bus=get_event_bus(self.presenter))
 
+        self._visual_state_changed = False
         if self._should_finish_cycle(delta_time_sec, handler):
             self._finish_interactive_cycle(handler)
             return
 
         self._set_interactive_mode(True)
-        if (
-            state_changed
-            or self.store.viewport.view_state.optimize_interactive_movement
-        ):
-            emit_update_request(self.presenter)
+        optimize = bool(
+            self.store.viewport.view_state.optimize_interactive_movement
+        )
+        if optimize:
+            # The 8 ms pump stays alive for the whole drag; only schedule the
+            # update gate when the overlay actually changed (keyboard input,
+            # visual damping, or a mouse-driven model change reflected in the
+            # signature). The unchanged-tick path used to call the full update
+            # gate twice per tick even while holding the drag still.
+            sig, has_sig = self._current_overlay_signature()
+            sig_changed = has_sig and sig != self._last_overlay_sig
+            if has_sig:
+                self._last_overlay_sig = sig
+            needs_update = (
+                state_changed
+                or self._visual_state_changed
+                or sig_changed
+                or not has_sig
+            )
+        else:
+            needs_update = bool(state_changed)
+        if needs_update:
             schedule_image_canvas_update(self.presenter)
 
     def _stop_for_single_image_mode(self) -> None:
@@ -425,7 +465,7 @@ class InteractiveMovementController:
             new_internal_split_visual = target_internal_split or 0.5
             new_split_visual = self.store.viewport.view_state.split_position
 
-        self._set_visual_state(
+        self._visual_state_changed = self._set_visual_state(
             offset=new_offset_visual,
             spacing=new_spacing_visual,
             internal_split=new_internal_split_visual,
@@ -454,6 +494,7 @@ class InteractiveMovementController:
             "movement timer stopped: visuals converged, no input",
             verdict="skipped",
         )
+        self._last_overlay_sig = None
         if handler is not None:
             offset = handler.get_offset()
             spacing = handler.get_spacing()
