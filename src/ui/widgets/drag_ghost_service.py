@@ -14,10 +14,15 @@ grabs the source widget or builds a count badge) and WHERE the hotspot is
 Delivery semantics (click-to-deliver vs drop targets) stay entirely with
 the callers — this class never sees paths, slots, or targets.
 
-Deliberately not QRhi and not QDrag: the ghost lives in the QWidget
-content overlay (below the tab strip) where an RHI texture cannot be
-cheaply composited, and both flows are in-window only (no OS drop
-targets), so a real ``QDrag`` would buy nothing.
+Deliberately not QRhi and not QDrag: the ghost lives in a QWidget
+overlay layer where an RHI texture cannot be cheaply composited, and both
+flows are in-window only (no OS drop targets), so a real ``QDrag`` would
+buy nothing.
+
+Two parent scopes exist: ``"content"`` (default, image carry) parents and
+clamps to the content layer below the tab strip; ``"window"`` (row drag)
+parents to the window overlay host so the ghost can cross the tab strip
+and hover tabs for cross-tab delivery.
 """
 
 from __future__ import annotations
@@ -55,18 +60,25 @@ def hotspot_center(pixmap: QPixmap) -> QPointF:
         return QPointF()
 
 
-def _resolve_parent(anchor):
+def _resolve_parent(anchor, *, scope: str = "content"):
     """(parent_widget, overlay|None) for a ghost anchored at ``anchor``.
 
-    Wave B rule shared by all flows: parent to the content overlay host
-    below the tab strip, never the window overlay host. Falls back to the
-    anchor's window (startup/test widgets without a layer), ``None`` when
-    nothing can host (caller fails soft).
+    ``scope="content"`` (default, carry) parents to the content overlay host
+    below the tab strip. ``scope="window"`` (row drag) parents to the window
+    overlay host, which includes the tab strip, so the ghost can cross tabs.
+    Both fall back to the anchor's window (startup/test widgets without a
+    layer), ``None`` when nothing can host (caller fails soft).
     """
+    overlay = None
     try:
-        from shared_toolkit.ui.overlay_layer import get_content_overlay_layer
+        if scope == "window":
+            from shared_toolkit.ui.overlay_layer import get_overlay_layer
 
-        overlay = get_content_overlay_layer(anchor)
+            overlay = get_overlay_layer(anchor)
+        else:
+            from shared_toolkit.ui.overlay_layer import get_content_overlay_layer
+
+            overlay = get_content_overlay_layer(anchor)
     except Exception:
         overlay = None
     if overlay is not None:
@@ -85,8 +97,9 @@ def _resolve_parent(anchor):
 class GhostService:
     """Owns one floating ghost widget: show → move* → hide. Never raises."""
 
-    def __init__(self, *, opacity: float = 1.0):
+    def __init__(self, *, opacity: float = 1.0, scope: str = "content"):
         self._opacity = max(0.0, min(1.0, float(opacity)))
+        self._scope = "window" if scope == "window" else "content"
         self._widget = None
         self._layer = None
         self._hotspot = QPointF()
@@ -114,7 +127,7 @@ class GhostService:
         try:
             if pixmap is None or pixmap.isNull():
                 return False
-            parent, overlay = _resolve_parent(anchor)
+            parent, overlay = _resolve_parent(anchor, scope=self._scope)
             if parent is None:
                 return False
             from ui.widgets.drag_ghost_widget import DragGhostWidget

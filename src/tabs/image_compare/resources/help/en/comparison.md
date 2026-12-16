@@ -44,10 +44,12 @@ The divider controls on the toolbar, in their compact and expanded forms.
 
 **Move** sends an image to another workspace tab without copying it into the project first.
 
-1. In the image context menu on the canvas or in the list, choose **Move**.
+1. In the image context menu on the canvas, choose **Move**.
 2. A translucent copy of the image appears next to the cursor.
 3. Click the workspace tab or the canvas where you want to place the image — the same placement as Duplicate or paste.
 4. Press `Esc` or right-click to cancel the move.
+
+A list row can also be dragged directly: hover another workspace tab to highlight it, hold to switch to it, and release over the tab or the target tab's content. Releasing on the original tab cancels the drag.
 
 ### Context menu actions {#context-menu-actions}
 

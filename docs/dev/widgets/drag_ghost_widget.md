@@ -10,7 +10,7 @@ Source: `src/ui/widgets/drag_ghost_widget.py`
 
 | Param | Meaning |
 |---|---|
-| `parent` | in-content overlay parent (`get_content_overlay_layer()`) — **required**; `None` raises `ValueError`, and the message forbids the window overlay host |
+| `parent` | overlay parent — **required**; `None` raises `ValueError`. Image carry parents to the content layer (`get_content_overlay_layer()`); row drag parents to the window overlay host so the ghost can cross the tab strip and hover tabs for cross-tab delivery |
 
 `set_pixmap(pixmap)` sets the ghost image; `setOpacity` controls
 translucency; `move(QPoint)` takes **global** coordinates and maps them into

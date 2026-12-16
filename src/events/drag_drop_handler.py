@@ -1,4 +1,5 @@
 import logging
+from pathlib import Path
 
 import shiboken6 as sip
 from PySide6.QtCore import QObject, QPointF, QTimer
@@ -55,10 +56,13 @@ class DragAndDropService(QObject):
         self._source_data = None
         from ui.widgets.drag_ghost_service import GhostService
 
-        self._ghost = GhostService()  # default opacity (widget's own 1.0)
+        # Window overlay scope: the row ghost must be able to leave the tab
+        # content and cross the tab strip for cross-tab delivery.
+        self._ghost = GhostService(scope="window")
         self._drag_start_pos_global = QPointF()
         self._current_target = None
         self._source_widget = None
+        self._source_session_id = None
         self._drop_targets = []
 
     def register_drop_target(self, target):
@@ -136,11 +140,14 @@ class DragAndDropService(QObject):
         if 0 <= index < len(target_list):
             current_rating = target_list[index].rating
 
+        self._source_session_id = self._active_workspace_session_id()
+
         self._source_data = {
             "list_num": list_num,
             "index": index,
             "indices": indices,
             "rating_backup": current_rating,
+            "paths": self._paths_for_indices(target_list, indices),
         }
 
         self._drag_start_pos_global = event.globalPosition()
@@ -181,6 +188,7 @@ class DragAndDropService(QObject):
         # No-op when the ghost never materialized (headless fakes drive
         # target resolution without a widget); target logic below still runs.
         self._ghost.move(current_pos_global)
+        self._update_tab_strip_hover(current_pos_global)
 
         try:
             ui_manager = None
@@ -301,6 +309,7 @@ class DragAndDropService(QObject):
 
         current_pos_global = event.globalPosition()
         final_target = self._current_target
+        handled = False
 
         if (
             final_target
@@ -309,6 +318,10 @@ class DragAndDropService(QObject):
         ):
             if hasattr(final_target, "handle_drop"):
                 final_target.handle_drop(self._source_data, current_pos_global)
+                handled = True
+
+        if not handled:
+            self._deliver_paths_to_workspace(current_pos_global)
 
         self._cleanup()
 
@@ -318,7 +331,98 @@ class DragAndDropService(QObject):
 
         self._cleanup()
 
+    def _active_workspace_session_id(self):
+        try:
+            return getattr(
+                getattr(self.store, "workspace", None),
+                "active_session_id",
+                None,
+            )
+        except Exception:
+            return None
+
+    @staticmethod
+    def _paths_for_indices(target_list, indices) -> list[Path]:
+        paths: list[Path] = []
+        seen: set[str] = set()
+        for index in indices:
+            if not (0 <= index < len(target_list)):
+                continue
+            raw = getattr(target_list[index], "path", None)
+            if not raw:
+                continue
+            try:
+                path = Path(raw)
+            except Exception:
+                continue
+            key = str(path)
+            if key not in seen:
+                seen.add(key)
+                paths.append(path)
+        return paths
+
+    def _workspace_tab_strip(self):
+        window = self.main_window
+        ui = getattr(window, "ui", None) if window is not None else None
+        return getattr(ui, "workspace_tabs", None) if ui is not None else None
+
+    def _update_tab_strip_hover(self, global_pos) -> None:
+        strip = self._workspace_tab_strip()
+        setter = getattr(strip, "set_drag_hover_from_global", None)
+        if callable(setter):
+            try:
+                setter(global_pos)
+            except Exception:
+                pass
+
+    def _deliver_paths_to_workspace(self, global_pos) -> bool:
+        source_data = self._source_data if isinstance(self._source_data, dict) else {}
+        raw_paths = source_data.get("paths") or []
+        paths = [
+            p if isinstance(p, Path) else Path(p)
+            for p in raw_paths
+            if p
+        ]
+        if not paths:
+            return False
+        try:
+            point = global_pos.toPoint() if hasattr(global_pos, "toPoint") else global_pos
+        except Exception:
+            return False
+
+        strip = self._workspace_tab_strip()
+        if strip is not None:
+            try:
+                from ui.main_window.tab_strip_drop import deliver_gallery_drop
+
+                delivered = deliver_gallery_drop(
+                    self.main_window,
+                    self.store,
+                    strip,
+                    point,
+                    paths,
+                    source_session_id=self._source_session_id,
+                )
+                if delivered:
+                    return True
+            except Exception:
+                logger.exception("[DragAndDrop] tab strip delivery failed")
+        try:
+            from ui.main_window.tab_strip_drop import deliver_drop_to_active_canvas
+
+            return deliver_drop_to_active_canvas(self.store, point, paths)
+        except Exception:
+            logger.exception("[DragAndDrop] active-canvas delivery failed")
+            return False
+
     def _cleanup(self):
+        strip = self._workspace_tab_strip()
+        clear_hover = getattr(strip, "clear_drag_hover", None)
+        if callable(clear_hover):
+            try:
+                clear_hover()
+            except Exception:
+                pass
 
         self._ghost.hide()
 
@@ -345,3 +449,4 @@ class DragAndDropService(QObject):
         self._source_data = None
         self._current_target = None
         self._source_widget = None
+        self._source_session_id = None
