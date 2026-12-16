@@ -6,6 +6,9 @@ from PySide6.QtWidgets import QLineEdit
 
 from sli_ui_toolkit.managers import scaled_px
 from sli_ui_toolkit.widgets import CustomLineEdit
+from tabs.image_compare.plugins.video_editor.geometry_helpers import (
+    apply_button_natural_width,
+)
 from tabs.image_compare.plugins.video_editor.layout_geometry import (
     apply_top_row_geometry,
     compute_minimum_dialog_width,
@@ -100,6 +103,7 @@ class VideoEditorDialogRuntime:
 
     def update_settings_panel_width(self):
         d = self.dialog
+        apply_button_natural_width(getattr(d, "btn_export", None))
         try:
             apply_top_row_geometry(d)
         except Exception as exc:

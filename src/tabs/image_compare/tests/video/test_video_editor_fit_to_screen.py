@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from shared_toolkit.ui import layout_sizing
 from tests.helpers.drain_until_stable import drain_until_stable
@@ -376,5 +376,72 @@ def test_fit_policy_only_enabled_when_the_plan_is_screen_bounded(monkeypatch):
         small = compute_video_editor_fit(dialog, available=SMALL_SCREEN)
         assert video_geometry.video_editor_geometry_policy(spacious).fit_screen is False
         assert video_geometry.video_editor_geometry_policy(small).fit_screen is True
+    finally:
+        _destroy(dialog)
+
+
+# ---------------------------------------------------------------------------
+# Dialog chrome follows the tab bar / export button natural width
+# ---------------------------------------------------------------------------
+
+
+def test_live_scale_change_keeps_tab_bar_from_overflowing(monkeypatch, qapp):
+    """A scale change must re-budget the panel so the tab strip still fits.
+
+    Before the fix the panel width was fixed once at construction: at 1.25
+    the bar stayed 395 px while its strip grew to 425 px, so the toolkit saw
+    an overflow and enabled horizontal scrolling for four tabs that fit.
+    """
+    dialog = _build_editor(monkeypatch, BIG_SCREEN)
+    try:
+        _show(dialog)
+        bar = dialog.tabs.tab_bar
+        UiScale.get_instance().set_factor(1.25)
+        drain_until_stable(
+            qapp,
+            lambda: (
+                dialog.settings_panel.width(),
+                bar.width(),
+                bar.required_width(),
+            ),
+        )
+
+        assert bar.width() >= bar.required_width(), (
+            f"bar {bar.width()} px is narrower than its {bar.required_width()} px "
+            "strip after a live scale change — the tabs overflow"
+        )
+        assert not bar._h_scroll.isVisible()
+        assert all(
+            tab.button.width() >= tab.button.sizeHint().width() - 1
+            for tab in bar._tabs
+        )
+    finally:
+        UiScale.get_instance().set_factor(1.0)
+        _destroy(dialog)
+
+
+def test_export_button_keeps_natural_width_when_row_is_narrow(monkeypatch):
+    """A QVBoxLayout hands the row width to its child regardless of the
+    button's Preferred policy. The natural-width minimum keeps the export
+    button (and its stop-export overlay) from being squeezed.
+    """
+    dialog = _build_editor(monkeypatch, BIG_SCREEN)
+    try:
+        button = dialog.btn_export
+        natural = button.sizeHint().width()
+        assert button.minimumWidth() >= natural
+
+        host = QWidget(dialog)
+        host_layout = QVBoxLayout(host)
+        host_layout.setContentsMargins(0, 0, 0, 0)
+        host_layout.addWidget(button)
+        host.setFixedWidth(60)
+        host.show()
+        QApplication.processEvents()
+
+        assert button.width() >= natural
+        overlay = dialog.btn_stop_export
+        assert overlay.parentWidget() is button
+        assert overlay.x() + overlay.width() <= button.width()
     finally:
         _destroy(dialog)

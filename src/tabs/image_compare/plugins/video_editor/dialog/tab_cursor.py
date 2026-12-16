@@ -195,6 +195,10 @@ class VideoEditorTabBar(TopTabBar):
             extra_layers=[VideoEditorCursorRingLayer()],
         )
         button.set_show_indicator(self._show_indicator)
+        # The bar is the only tab stop; the nav section owns ←/→ and Enter.
+        # Without NoFocus, a row hand-off lands on a tab button and the keys
+        # stop moving the app cursor (the documented keyboard idiom breaks).
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         button.setFixedHeight(tab_height)
         if self._expand_tabs:
             button.setSizePolicy(

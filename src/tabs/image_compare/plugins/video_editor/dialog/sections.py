@@ -21,6 +21,9 @@ from tabs.image_compare.plugins.video_editor.dialog.surface_widgets import (
 from tabs.image_compare.plugins.video_editor.dialog.tab_cursor import (
     VideoEditorTopTabHost,
 )
+from tabs.image_compare.plugins.video_editor.geometry_helpers import (
+    apply_button_natural_width,
+)
 from tabs.image_compare.plugins.video_editor.layout_geometry import (
     MIN_VIDEO_EDITOR_TIMELINE_HEIGHT_PX,
     VIDEO_EDITOR_SETTINGS_STATIC_MARGINS_PX,
@@ -192,6 +195,7 @@ def build_settings_panel(dialog):
         variant="surface", size=(0, 48), corner_radius=8,
     )
     dialog.btn_export.set_footer_mode(True)
+    apply_button_natural_width(dialog.btn_export)
     dialog.btn_export.setCursor(Qt.CursorShape.PointingHandCursor)
     dialog.btn_export.clicked.connect(dialog._on_export_clicked)
 
