@@ -272,3 +272,60 @@ def test_gate_applies_preview_once_then_keeps_the_store(monkeypatch, qapp):
     ]
     complete.close()
     pyramid_registry.clear()
+
+
+def test_incomplete_loading_side_does_not_downgrade_complete_other_store(
+    monkeypatch, qapp
+):
+    """Replacement into slot 1 while slot 2 already shows its full store.
+
+    The joint preview hold may swap the loading side to its preview while its
+    store is incomplete, but it must not force slot 2's complete store back
+    to its cached preview just because both previews exist — that made the
+    settled half flash/jump while a concurrent DnD load ran in the other slot.
+    """
+    complete = _complete_store()
+    preview1 = Image.new("RGBA", (64, 64), "blue")
+    preview2 = Image.new("RGBA", (64, 64), "green")
+    document = DocumentModel(
+        image_list1=[ImageItem(path="/a.png", display_name="a")],
+        image_list2=[ImageItem(path="/b.png", display_name="b")],
+        current_index1=0,
+        current_index2=0,
+    )
+    store = _make_store(document)
+    store.transact([PutPreviewAction(path="/a.png", qimage=preview1)], scope="pipeline")
+    store.transact([PutPreviewAction(path="/b.png", qimage=preview2)], scope="pipeline")
+    pipeline = ImagePipeline(store=store)
+    state = store.viewport.session_data.image_state
+    # Slot 1 is showing its new preview (full store still decoding); slot 2
+    # already shows its complete full store, with its old preview superseded.
+    state.image1 = preview1
+    state.image2 = complete
+    applied: list[tuple] = []
+    presenter = _presenter(store, pipeline, applied)
+    presenter._last_display_uids = {
+        1: image_uid(preview1),
+        2: image_uid(complete),
+    }
+    presenter._last_superseded_preview_uid = {2: image_uid(preview2)}
+
+    monkeypatch.setattr(
+        render_flow,
+        "apply_store_to_canvas",
+        lambda _canvas, _store, img1, img2, **_kw: applied.append((img1, img2)),
+    )
+    monkeypatch.setattr(render_flow, "get_canvas_widget", lambda widget: widget.image_label)
+    monkeypatch.setattr(render_flow, "reset_canvas_overlays", lambda *_a, **_k: None)
+    monkeypatch.setattr(render_flow, "sync_diff_texture", lambda *_a, **_k: None)
+    monkeypatch.setattr(render_flow, "build_render_scene", lambda *_a, **_k: None)
+    try:
+        render_flow.update_comparison_if_needed(presenter)
+        assert applied, "the gate never applied a frame"
+        assert applied[-1] == (preview1, complete), (
+            "a complete settled store was downgraded to its stale preview "
+            f"while the other slot loaded: {applied[-1]}"
+        )
+    finally:
+        complete.close()
+        pyramid_registry.clear()

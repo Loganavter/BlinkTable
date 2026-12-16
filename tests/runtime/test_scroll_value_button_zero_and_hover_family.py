@@ -235,3 +235,15 @@ def test_click_to_hide_guides_drives_button_value_to_zero(qtbot, qapp):
     ] == [], "at zero the value region shows zero_icon, not a stale digit"
     assert value_region.icon == "divider_hidden"
     assert button._show_underline is False
+    flyout = button._flyout
+    assert flyout is not None and flyout.isVisible(), (
+        "the press-opened value pill is still on screen after the click"
+    )
+    assert flyout._label.text() == "", (
+        "the visible value pill kept the stale pre-toggle digit after the "
+        "guides button was hidden"
+    )
+    assert not flyout._label.pixmap().isNull(), (
+        "the visible pill must refresh to the zero/hidden icon instead of "
+        "leaving the old value text"
+    )
