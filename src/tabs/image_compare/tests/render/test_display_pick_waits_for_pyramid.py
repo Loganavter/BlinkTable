@@ -85,3 +85,21 @@ def test_unready_store_without_preview_still_renders():
 def test_plain_pil_image_is_unaffected():
     image = Image.new("RGBA", (8, 8), "green")
     assert pick_display_image(None, image) is image
+
+
+def test_store_with_built_demand_target_is_picked_before_complete():
+    """Demand gate: the built fit level wins even while coarser levels wait."""
+    pyramid_registry.clear()
+    store = _store(4096, 4096)
+    preview = Image.new("RGBA", (16, 16), "blue")
+    try:
+        pyramid = pyramid_registry.ensure_pyramid(store)
+        assert pyramid.build_next_level() is True  # level 1 only
+        assert not pyramid.is_complete()
+        pyramid.note_demand_target(1)
+        assert pick_display_image(store, preview) is store
+        pyramid.note_demand_target(2)  # unbuilt level still holds the preview
+        assert pick_display_image(store, preview) is preview
+    finally:
+        store.close()
+        pyramid_registry.clear()

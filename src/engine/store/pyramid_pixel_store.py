@@ -70,6 +70,10 @@ class PyramidPixelStore:
         self._levels: list[TiledPixelStore] = [base]
         self._tmp_dir = tmp_dir
         self._base_generation = base.generation
+        # Coarsest level a consumer demanded for the current view (see
+        # ``note_demand_target``). None until a demand lands; the display
+        # gates fall back to ``is_complete()`` when unset.
+        self._demand_target: int | None = None
 
     @property
     def base(self) -> TiledPixelStore:
@@ -78,6 +82,26 @@ class PyramidPixelStore:
     @property
     def level_count(self) -> int:
         return len(self._levels)
+
+    @property
+    def demand_target(self) -> int | None:
+        """Level a consumer demanded for the current view, or ``None``."""
+        return self._demand_target
+
+    def note_demand_target(self, k: int) -> None:
+        """Record the level the current view needs (``0`` = base store).
+
+        The display gate (``pick_display_image`` / MC ``_pyramid_ready``)
+        treats the store as display-ready once this level is built: the old
+        ``is_complete()`` check held the 1024 px preview forever when the
+        view's fit level is finer than the pyramid's coarsest stop (e.g. a
+        2880x2160 image in a cell wider than ``COARSEST_MIN_DIM`` at fit).
+        Demand builds finest-first, so levels <= k land first and the
+        renderer can sample them without waiting for unused coarser levels.
+        """
+        if isinstance(k, bool) or not isinstance(k, int) or k < 0:
+            return
+        self._demand_target = int(k)
 
     @property
     def valid(self) -> bool:
@@ -384,6 +408,7 @@ class PyramidPixelStore:
         for level in self._levels[1:]:
             level.close()
         del self._levels[1:]
+        self._demand_target = None
 
 
 def ensure_level(pyramid, k, should_abort=None) -> bool:

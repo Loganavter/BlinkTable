@@ -388,6 +388,10 @@ class GlassHUD(BaseFlyout):
                 blur_radius_px=_BLUR_RADIUS_PX * dpr,
             ),
         )
+        register_display = getattr(registry, "register_display", None)
+        display = getattr(self, "_display", None)
+        if callable(register_display) and display is not None:
+            register_display(id(self), display)
         flyout_debug(
             "%s: _refresh_backdrop() key=%#x class=%s rect=%r dpr=%.2f",
             getattr(type(self), "flyout_group", "?"),

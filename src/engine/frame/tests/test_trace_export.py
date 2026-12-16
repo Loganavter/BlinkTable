@@ -385,12 +385,14 @@ def test_maybe_dump_trace_early_after_wheel(trace_on, tmp_path):
     out = tmp_path / "w.json"
     assert maybe_dump_trace(ctx, every=1000, path=str(out)) == 0
     ctx.bump("ic.wheel_tick")
-    assert maybe_dump_trace(ctx, every=1000, path=str(out)) == 0
+    # The very first rendered frame after wheel input leaves a trace file.
     n = maybe_dump_trace(ctx, every=1000, path=str(out))
     assert n > 0
     assert out.exists()
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert len(payload["traceEvents"]) == n
+    # No new wheel tick -> no second dump on the off-schedule frame.
+    assert maybe_dump_trace(ctx, every=1000, path=str(out)) == 0
 
 
 def test_decisions_event_carries_verdicts():

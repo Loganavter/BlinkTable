@@ -168,13 +168,40 @@ def test_layer_zoom_and_pan_y_change_invalidates(monkeypatch, qapp):
     render_pass.prepare(None, _make_ctx(composition=comp), _FakeRU())
     assert calls["n"] == 1
 
-    comp.layers[0].pan_y = 0.5
+    # pan_y=0.1 moves the clamped image-bottom anchor (0.75 -> 0.80)
+    comp.layers[0].pan_y = 0.1
     render_pass.prepare(None, _make_ctx(composition=comp), _FakeRU())
     assert calls["n"] == 2
 
-    comp.layers[0].zoom = 2.0
+    # zoom=1.2 keeps the anchor inside the cell and moves it (0.80 -> 0.86)
+    comp.layers[0].zoom = 1.2
     render_pass.prepare(None, _make_ctx(composition=comp), _FakeRU())
     assert calls["n"] == 3
+
+
+def test_clamped_zoom_same_label_geometry_reuses_raster(monkeypatch, qapp):
+    """Zoom past the clamp produces identical label geometry -> cache hit.
+
+    The raster's actual inputs are the computed cell rect + image-bottom
+    anchor; once the bottom clamps to the cell edge, further zoom ticks do
+    not change a single painted pixel.
+    """
+    calls = {"n": 0}
+    monkeypatch.setattr(passes, "_raster_image", _counting_raster(calls))
+    render_pass = passes.LayerLabelsPass()
+    shell = _FakeShell()
+    render_pass._shell = shell
+
+    comp = _make_composition()
+    comp.layers[0].pan_y = 0.5
+    comp.layers[0].zoom = 2.0
+    render_pass.prepare(None, _make_ctx(composition=comp), _FakeRU())
+    assert calls["n"] == 1
+
+    comp.layers[0].zoom = 3.0
+    render_pass.prepare(None, _make_ctx(composition=comp), _FakeRU())
+    assert calls["n"] == 1
+    assert shell.uploads == 1
 
 
 def test_none_frame_is_cached_not_recomputed(monkeypatch, qapp):
