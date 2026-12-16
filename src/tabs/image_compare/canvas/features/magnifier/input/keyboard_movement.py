@@ -147,8 +147,9 @@ class InteractiveMovementController:
 
     def _current_overlay_signature(self):
         presenter = self.presenter
+        image_canvas = get_image_canvas_presenter(presenter) or presenter
         get_signature = getattr(
-            getattr(presenter, "overlay", None), "get_signature", None
+            getattr(image_canvas, "overlay", None), "get_signature", None
         )
         if not callable(get_signature):
             return None, False
