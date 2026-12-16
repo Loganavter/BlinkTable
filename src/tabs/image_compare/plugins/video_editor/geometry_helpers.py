@@ -29,6 +29,22 @@ def widget_width_hint(widget: QWidget | None, *, default: int = 0) -> int:
     return max(default, widget.sizeHint().width())
 
 
+def apply_button_natural_width(button: QWidget | None) -> int:
+    """Pin a footer button's minimum to its content width.
+
+    A ``QVBoxLayout`` assigns the row width to its children regardless of
+    their horizontal size policy, so a ``Preferred`` button shrinks with a
+    narrow panel. The stop-export overlay is positioned inside that button;
+    a squeezed button slides it off its natural anchoring.
+    """
+    if button is None:
+        return 0
+    button.ensurePolished()
+    width = button.sizeHint().width()
+    button.setMinimumWidth(width)
+    return width
+
+
 def tab_widget_intrinsic_width(
     tabs: QWidget | None,
     *,
@@ -50,6 +66,13 @@ def tab_widget_intrinsic_width(
     if tab_bar is not None:
         tab_bar.ensurePolished()
         width = max(width, tab_bar.sizeHint().width())
+    # The host's own chrome insets are taken out of the width the parent
+    # gives it. Without them the bar ends up short of required_width() and
+    # the toolkit offers a scrollbar for tabs that fit.
+    host_layout = tabs.layout() if hasattr(tabs, "layout") else None
+    if host_layout is not None:
+        margins = host_layout.contentsMargins()
+        width += int(margins.left()) + int(margins.right())
 
     count = int(tabs.count()) if hasattr(tabs, "count") else 0
     for index in range(count):
@@ -68,6 +91,7 @@ def tab_widget_intrinsic_width(
 
 
 __all__ = [
+    "apply_button_natural_width",
     "clamp",
     "tab_widget_intrinsic_width",
     "widget_width_hint",
