@@ -37,6 +37,12 @@ class SessionPickerTab(TabContract):
         return translated if translated != key else self.display_name
 
     @property
+    def icon(self):
+        from tabs.session_picker.icons import Icon, get_icon
+
+        return get_icon(Icon.VIEW_GRID)
+
+    @property
     def resources_dir(self) -> Path | None:
         return Path(__file__).parent / "resources"
 

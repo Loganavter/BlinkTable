@@ -116,3 +116,10 @@ def test_sync_workspace_tabs_sets_icons_from_tab_contract():
     ]
     ui.sync_workspace_tabs(sessions, "one")
     assert not ui.workspace_tabs.tabIcon(0).isNull()
+
+
+def test_session_picker_tab_exposes_an_icon():
+    from tabs.session_picker.tab import SessionPickerTab
+
+    icon = SessionPickerTab().icon
+    assert icon is not None and not icon.isNull()
