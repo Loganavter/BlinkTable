@@ -1,5 +1,7 @@
 """Multi-compare keeps state, canvas-px layout, and framebuffer projection separate."""
 
+import pytest
+
 from tabs.multi_compare.models import (
     CompareSlot,
     LeafNode,
@@ -99,8 +101,8 @@ def test_multi_compare_dividers_read_resolved_composition_gaps():
     )
 
     assert len(rects) == 1
-    assert rects[0].x() == 50.5
-    assert rects[0].width() == DividersOverlaySource.MIN_THICKNESS_FB
+    assert rects[0].x() == 50.0
+    assert rects[0].width() == 2.0
     assert rects[0].height() == 100.0
 
     other_composition = resolve_composition(
@@ -118,7 +120,7 @@ def test_multi_compare_dividers_read_resolved_composition_gaps():
         framebuffer_size=(202.0, 100.0),
     )
 
-    assert shifted[0].x() == 150.5
+    assert shifted[0].x() == 150.0
 
 
 def test_multi_compare_dividers_are_suppressed_in_focused_redux_state():
@@ -142,12 +144,11 @@ def test_multi_compare_dividers_are_suppressed_in_focused_redux_state():
     assert rects == ()
 
 
-def test_multi_compare_divider_gap_thickness_is_du_relative_to_framebuffer_short_edge():
-    """Divider thickness is a "du" value (design units against a 1000px
-    reference short edge, same convention as image_compare's
-    guides_stroke_du) — it scales with the render target's framebuffer
-    size, not with the composition's fixed native canvas size, so preview
-    and export stay visually WYSIWYG. See DividersOverlaySource._project_gap."""
+def test_multi_compare_divider_gap_thickness_scales_with_canvas_scale():
+    """Divider thickness is the composition gap band in canvas px (the
+    setting's thickness), projected by the scene camera scale — so it scales
+    with the zoomed image and matches export, not the framebuffer short edge.
+    See DividersOverlaySource._project_gap."""
     state = _state()
     composition = resolve_composition(
         _plan(
@@ -166,5 +167,15 @@ def test_multi_compare_divider_gap_thickness_is_du_relative_to_framebuffer_short
     )
 
     assert DEFAULT_SPLIT_GAP_PX == 4
-    # thickness_du (4) * short_edge_fb (300) / 1000 reference = 1.2
-    assert rects[0].width() == 1.2
+    # gap_px (4) * camera scale (3.0) = 12 framebuffer px
+    assert rects[0].x() == pytest.approx(300.0)
+    assert rects[0].width() == pytest.approx(12.0)
+
+    zoomed_out = DividersOverlaySource().projected_divider_rects(
+        composition=composition,
+        scale=0.05,
+        offset=(0.0, 0.0),
+        framebuffer_size=(612.0, 300.0),
+    )
+    # 4 * 0.05 = 0.2 px: stays sub-pixel, never clamped to a screen hairline.
+    assert zoomed_out[0].width() == pytest.approx(0.2)

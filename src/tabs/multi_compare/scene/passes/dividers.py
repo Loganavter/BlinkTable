@@ -50,7 +50,6 @@ class DividersOverlaySource:
     ``paint()`` remains for CPU/debug paths and contract tests.
     """
 
-
     def should_paint(self, composition) -> bool:
         if composition is None or not composition.gaps:
             return False
