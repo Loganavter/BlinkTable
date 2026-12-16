@@ -23,6 +23,10 @@ class _FakePyramid:
         self._built = 1  # level 0 exists (base)
         self._total = total
         self.build_calls = 0
+        self.demand_target = None
+
+    def note_demand_target(self, k):
+        self.demand_target = k
 
     @property
     def level_count(self):
@@ -272,3 +276,28 @@ def test_eager_start_build_regression(qapp):
 
     # complete pyramid: skip path still refuses + finishes the toast
     assert coord.start_build(store, slot_id=7) is False
+
+
+def test_demand_records_target_for_display_gate(qapp):
+    """The accepted demand records its level for the display gate.
+
+    Demand stays bounded (no eager completion), so the gate cannot wait for
+    ``is_complete()``; it checks the recorded target's level instead.
+    """
+    pool = _InlinePool()
+    pyr = _FakePyramid(total=5)
+    coord = _make(pool, None, pyr)
+    store = _store()
+
+    assert coord.demand_level(store, 2) is True
+    assert pyr.demand_target == 2
+    assert pyr.is_complete() is False
+
+    # Already-built target is recorded too (k=0 base needs no worker).
+    assert coord.demand_level(store, 0) is True
+    assert pyr.demand_target == 0
+    assert len(pool.workers) == 1
+
+    # Rejected demand (invalid / in-flight) does not move the target.
+    assert coord.demand_level(store, -1) is False
+    assert pyr.demand_target == 0

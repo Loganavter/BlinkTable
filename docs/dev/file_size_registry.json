@@ -272,6 +272,16 @@
       }
     },
     {
+      "path": "src/engine/pyramid/coordinator.py",
+      "limit": 500,
+      "marker": "Audit-Meta:",
+      "raw": "pattern=state-machine reason=\"single shared pyramid-build coordinator lifecycle (demand/start/on_level_ready/toast/abort) — splitting threads the shared progress/toast/worker state\"",
+      "parsed": {
+        "pattern": "state-machine",
+        "reason": "single shared pyramid-build coordinator lifecycle (demand/start/on_level_ready/toast/abort) — splitting threads the shared progress/toast/worker state"
+      }
+    },
+    {
       "path": "src/engine/store/tiled_pixel_store.py",
       "limit": 500,
       "marker": "Audit-Meta:",
