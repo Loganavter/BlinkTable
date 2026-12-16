@@ -7,7 +7,7 @@ from tabs.image_compare.canvas.style_tokens import (
     DEFAULT_CANVAS_STYLE_TOKENS,
 )
 from ui.canvas_presentation.label_style import FilenameOverlayStyle
-from ui.canvas_infra.rhi.render_metrics import resolve_font_px, resolve_view_px
+from engine.cache.render_metrics import resolve_font_px, resolve_view_px
 
 # Phase 2 canvas-only overlay: DragDropOverlayPass (TransientPreview, HUD 50)
 # is registered via ``canvas/features/drag_drop_overlay/passes.py:RENDER_PASSES``

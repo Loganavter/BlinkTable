@@ -26,6 +26,7 @@ from ui.canvas_presentation.filename_labels import (
 from ui.canvas_infra.scene.pass_contract import CanvasRenderPass, SceneVisibility
 from ui.canvas_infra.scene.stacking_policy import CanvasStackRole
 from engine.gpu.rt_y_orientation import composited_clip_matrix
+from engine.cache.render_metrics import resolve_content_stroke_px
 from engine.cache.uniform_layout import assert_uniform_size
 from tabs.image_compare.canvas.features.filename_overlay.render.glyph_atlas import (
     _INTERACTIVE_SUPERSAMPLE,
@@ -250,18 +251,11 @@ class FilenameOverlayPass(CanvasRenderPass):
         # Label geometry lives in the fit-content rect space (``_to_screen_rect``
         # applies the camera zoom afterwards), so the divider half-line offset
         # needs the fit scale alone to match the content-space divider stroke.
-        try:
-            divider_fit_scale = float(
-                getattr(
-                    getattr(ctx, "render_metrics", None), "canvas_to_view", 1.0
-                )
-                or 1.0
-            )
-        except (TypeError, ValueError):
-            divider_fit_scale = 1.0
-        if not (divider_fit_scale > 0.0):
-            divider_fit_scale = 1.0
-        divider_thickness_px = divider_thickness_content_px * divider_fit_scale
+        metrics = getattr(ctx, "render_metrics", None)
+        divider_thickness_px = resolve_content_stroke_px(
+            divider_thickness_content_px,
+            canvas_to_view=getattr(metrics, "canvas_to_view", 1.0),
+        )
         max_name_length = int(getattr(cfg, "max_name_length", 50))
         if single_preview == 1:
             name1 = limit_name(name1, max_name_length)
