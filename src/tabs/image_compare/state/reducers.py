@@ -463,19 +463,11 @@ class PipelineCacheReducer:
         new_unify = OrderedDict(state.unify)
         PipelineCacheReducer._drop_unify_for_uids(new_pixel, new_unify, evicted_uids)
         try:
-            from shared.rendering.pyramid_registry import get_pyramid_registry
-            reg = get_pyramid_registry()
-            if reg is not None:
-                try:
-                    reg.sweep(path)
-                except TypeError:
-                    reg.sweep()
+            from engine.store import pyramid_registry
+
+            pyramid_registry.sweep()
         except Exception:
-            try:
-                from engine.store import pyramid_registry
-                pyramid_registry.sweep()
-            except Exception:
-                pass
+            pass
         return replace(state, pixel=new_pixel, preview=new_preview, unify=new_unify)
 
 

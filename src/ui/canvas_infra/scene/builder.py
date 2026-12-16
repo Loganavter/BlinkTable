@@ -61,9 +61,9 @@ def _resolve_bounds(store, image_label, label_width: int, label_height: int) -> 
     return Rect()
 
 def _session_has_content(store) -> bool:
-    from tabs.registry import get_shared_tab_registry
+    from engine.cache.tab_canvas_services import call_canvas_service
 
-    result = get_shared_tab_registry().create_service("session_has_content", store)
+    result = call_canvas_service("session_has_content", store)
     return bool(result)
 
 def _document_names_pair(store) -> bool:

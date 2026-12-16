@@ -410,10 +410,9 @@ def main():
 
     argv = sys.argv[:]
     if os.name == "posix" and not getattr(sys, "frozen", False):
-        # Kept on the pre-rename spelling on purpose: argv[0] feeds the same
-        # WM_CLASS as ``RESOURCE_NAME`` above (see that comment — the desktop
-        # entry is the other half of the pair).
-        argv[0] = "improve-imgsli"
+        # argv[0] feeds the same WM_CLASS as ``RESOURCE_NAME`` above, which
+        # must match the installed desktop entry's StartupWMClass.
+        argv[0] = "blinktable"
     app = QApplication(argv)
     early_mark("main.qapp_ready")
 

@@ -1,11 +1,11 @@
-"""Wave B ghosts: drag ghosts parent to the content layer below the strip.
+"""Drag ghost parent scopes: carry below the strip, row-drag across tabs.
 
-Frozen seam contract (plan-2026-09-25-content-below-strip, section 11):
-tab-owned ghosts parent/clamp to the content layer/bounds
-(host = ``workspace_content_widget``); a ghost dragged across the strip
-band must stay inside content bounds and never paint over the strip.
-Startup windows without a content host keep the window-layer fallback
-(with warning), never a crash.
+Carry ghosts (image Move) keep the content-below-strip contract: parent and
+clamp to the content layer/bounds (host = ``workspace_content_widget``), so
+they never paint over the tab strip. Row-drag ghosts use the window overlay
+host instead: the ghost may cross the strip band and hover tabs for
+cross-tab delivery, clamped only to the window. Startup windows without a
+content host keep the window-layer fallback (with warning), never a crash.
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ def _make_row(tab_page):
     )
 
 
-def test_row_drag_ghost_parents_to_content_host(qapp):
+def test_row_drag_ghost_parents_to_window_host(qapp):
     window, content, tab_page = _make_shell()
     window.show()
     service = _make_dnd_service(window)
@@ -102,14 +102,14 @@ def test_row_drag_ghost_parents_to_content_host(qapp):
         assert service.is_dragging()
         ghost = service._ghost._widget
         assert ghost is not None
-        assert ghost.parentWidget() is content
+        assert ghost.parentWidget() is window
     finally:
         service._cleanup()
         row.deleteLater()
         window.deleteLater()
 
 
-def test_row_drag_ghost_stays_inside_content_across_strip(qapp):
+def test_row_drag_ghost_crosses_strip_and_clamps_to_window(qapp):
     window, content, tab_page = _make_shell()
     window.show()
     service = _make_dnd_service(window)
@@ -119,11 +119,14 @@ def test_row_drag_ghost_stays_inside_content_across_strip(qapp):
         start_global = tab_page.mapToGlobal(QPoint(50, 50))
         service.start_drag(row, _fake_event(QPointF(start_global)))
         ghost = service._ghost._widget
-        assert ghost.parentWidget() is content
+        assert ghost.parentWidget() is window
         # Drag across the strip band (window-local y well above content).
         strip_global = window.mapToGlobal(QPoint(WINDOW_W // 2, STRIP_H // 2))
         service.update_drag_position(_fake_event(QPointF(strip_global)))
-        assert content.rect().contains(ghost.geometry())
+        geom = ghost.geometry()
+        assert window.rect().contains(geom)
+        assert geom.top() < STRIP_H
+        assert geom.bottom() < content.geometry().top()
     finally:
         service._cleanup()
         row.deleteLater()
@@ -193,6 +196,6 @@ def test_ghost_falls_back_to_window_layer_when_content_host_absent(
         window.deleteLater()
 
 
-def test_drag_ghost_widget_none_parent_mentions_content(qapp):
-    with pytest.raises(ValueError, match="in-content parent"):
+def test_drag_ghost_widget_none_parent_raises(qapp):
+    with pytest.raises(ValueError, match="parent overlay host"):
         DragGhostWidget(None)

@@ -2,6 +2,9 @@
 
 from types import SimpleNamespace
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QTabBar, QWidget
 
 from sli_ui_toolkit.widgets import AdaptiveTabStrip
@@ -75,3 +78,48 @@ def test_single_workspace_tab_keeps_close_button():
     assert ui.workspace_tabs.tabButton(
         0, QTabBar.ButtonPosition.RightSide
     ) is not None
+
+def test_workspace_tab_closes_on_first_close_click_without_switching(qapp):
+    from ui.widgets.workspace_tab_strip import WorkspaceTabStrip
+
+    strip = WorkspaceTabStrip(add_icon=AppIcon.ADD, close_icon=AppIcon.CLOSE)
+    strip.resize(600, 40)
+    strip.addTab("First")
+    strip.addTab("Second")
+    strip.show()
+    qapp.processEvents()
+    strip.setCurrentIndex(0)
+    qapp.processEvents()
+    requested: list[int] = []
+    strip.tabCloseRequested.connect(requested.append)
+    slot = strip.tabButton(1, QTabBar.ButtonPosition.RightSide)
+    center = slot.button.geometry().center()
+    QTest.mouseClick(strip.tab_bar, Qt.MouseButton.LeftButton, pos=center)
+    qapp.processEvents()
+    assert requested == [1]
+    assert strip.currentIndex() == 0, "closing an inactive tab must not activate it"
+
+
+def test_sync_workspace_tabs_sets_icons_from_tab_contract():
+    pix = QPixmap(16, 16)
+    pix.fill(QColor("#ff0000"))
+    icon = QIcon(pix)
+    ui = Ui_ImageComparisonApp()
+    ui.workspace_tabs = _strip()
+    ui._tab_registry = SimpleNamespace(
+        get_tab=lambda session_type: SimpleNamespace(icon=icon)
+    )
+    sessions = [
+        SimpleNamespace(
+            id="one", title="First", session_type="image_compare"
+        )
+    ]
+    ui.sync_workspace_tabs(sessions, "one")
+    assert not ui.workspace_tabs.tabIcon(0).isNull()
+
+
+def test_session_picker_tab_exposes_an_icon():
+    from tabs.session_picker.tab import SessionPickerTab
+
+    icon = SessionPickerTab().icon
+    assert icon is not None and not icon.isNull()

@@ -2,7 +2,7 @@
 # Audit-Meta: pattern=state-machine reason="single devtools report generator — cloc + shader + tests aggregation"
 """Dev context bundle + cloc report generator (Python port of context_cloc.sh).
 
-Builds a context bundle for Improve-ImgSLI and the optional sibling
+Builds a context bundle for BlinkTable and the optional sibling
 sli-ui-toolkit checkout: git metadata, English help files, other
 ``*.md``/``*.txt`` docs, and cloc statistics tables. The external
 ``cloc`` binary is still required for the statistics part.
@@ -616,7 +616,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="context_cloc.py",
         description=(
-            "Convenience wrapper around cloc for Improve-ImgSLI and the "
+            "Convenience wrapper around cloc for BlinkTable and the "
             "external sli-ui-toolkit."
         ),
         epilog=(
@@ -674,9 +674,9 @@ def run_cloc_only(
     log_step(f"Building cloc report -> {output}")
     writer = ContextWriter(output)
     writer.open()
-    writer.write_line("# Improve-ImgSLI cloc report")
+    writer.write_line("# BlinkTable cloc report")
     writer.write_line(f"Generated: {now_iso()}")
-    writer.write_line("Repositories: Improve-ImgSLI, sli-ui-toolkit (when found)")
+    writer.write_line("Repositories: BlinkTable, sli-ui-toolkit (when found)")
     writer.write_line("Directory expansion: unlimited (--stats-threshold 0)")
 
     process_repo_cloc(writer, REPO_ROOT, 0, cloc_bin, output)
@@ -709,9 +709,9 @@ def run_bundle(
     log_step(f"Building context bundle -> {output}")
     writer = ContextWriter(output)
     writer.open()
-    writer.write_line("# Improve-ImgSLI context bundle")
+    writer.write_line("# BlinkTable context bundle")
     writer.write_line(f"Generated: {now_iso()}")
-    writer.write_line("Included repositories: Improve-ImgSLI, sli-ui-toolkit")
+    writer.write_line("Included repositories: BlinkTable, sli-ui-toolkit")
     writer.write_line("Collected file contents: English help first, then other *.md/*.txt")
     writer.write_line(f"Max file lines: {max_lines}")
     writer.write_line(f"Max total chars: {max_chars}")
@@ -751,7 +751,7 @@ def run_bundle(
     writer.write_line("")
     writer.write_line(SUMMARY_RULE)
     writer.write_line(f"Generated: {now_iso()}")
-    repos_line = "Repositories: Improve-ImgSLI" + (
+    repos_line = "Repositories: BlinkTable" + (
         ", sli-ui-toolkit" if toolkit_dir is not None else ""
     )
     writer.write_line(repos_line)

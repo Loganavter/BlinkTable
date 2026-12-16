@@ -141,6 +141,12 @@ class Ui_ImageComparisonApp:
                     tabs.setTabText(index, tab_text)
                 if tabs.tabData(index) != session.id:
                     tabs.setTabData(index, session.id)
+                if hasattr(tabs, "setTabIcon"):
+                    icon = self._icon_for_session_type(
+                        getattr(session, "session_type", "")
+                    )
+                    if icon is not None:
+                        tabs.setTabIcon(index, icon)
                 if session.id == active_session_id:
                     active_index = position
 
@@ -150,6 +156,45 @@ class Ui_ImageComparisonApp:
         finally:
             tabs.blockSignals(False)
             self._restoring_tab_order = False
+
+    def _icon_for_session_type(self, session_type: str):
+        registry = getattr(self, "_tab_registry", None)
+        if registry is None or not session_type:
+            return None
+        try:
+            tab = registry.get_tab(session_type)
+        except Exception:
+            return None
+        if tab is None:
+            return None
+        try:
+            return getattr(tab, "icon", None)
+        except Exception:
+            return None
+
+    def refresh_workspace_tab_icons(self) -> None:
+        """Re-resolve themed tab icons after a live theme switch."""
+        tabs = getattr(self, "workspace_tabs", None)
+        if tabs is None or not hasattr(tabs, "setTabIcon"):
+            return
+        store = getattr(self.main_window, "store", None)
+        if store is None:
+            return
+        for index in range(tabs.count()):
+            session_id = tabs.tabData(index)
+            if not session_id:
+                continue
+            try:
+                session = store.get_workspace_session(session_id)
+            except Exception:
+                session = None
+            if session is None:
+                continue
+            icon = self._icon_for_session_type(
+                getattr(session, "session_type", "")
+            )
+            if icon is not None:
+                tabs.setTabIcon(index, icon)
 
     @staticmethod
     def _workspace_tab_index(tabs, session_id) -> int:

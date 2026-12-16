@@ -6,8 +6,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
 from sli_ui_toolkit.managers import UiScale
 
+from tabs.image_compare.plugins.video_editor.dialog.tab_cursor import (
+    VideoEditorTopTabHost,
+)
 from tabs.image_compare.plugins.video_editor.layout_geometry import (
     MIN_VIDEO_EDITOR_PREVIEW_WIDTH_PX,
     MIN_VIDEO_EDITOR_SETTINGS_WIDTH_PX,
@@ -101,3 +106,41 @@ def test_compute_settings_panel_width_includes_tab_parent_margins():
     assert compute_settings_panel_width(dialog) == (
         400 + VIDEO_EDITOR_TABS_CONTENT_H_MARGINS_PX
     )
+
+
+def test_tab_host_chrome_insets_are_budgeted(qapp):
+    """The panel budget must leave the bar its full required width.
+
+    A real host takes one chrome pixel on each side out of the width the
+    panel gives it. When the tab labels — not a page — set the width, leaving
+    those two pixels out of the budget made the bar two pixels narrower than
+    its strip, so the toolkit offered a horizontal scrollbar for tabs that
+    fit (measured offscreen before the fix).
+    """
+    host = VideoEditorTopTabHost()
+    for label in (
+        "Standard Export",
+        "Manual CLI arguments",
+        "Output settings",
+        "Export Log Viewer",
+    ):
+        host.addTab(QLabel("x"), label)
+    outer = QWidget()
+    outer_layout = QVBoxLayout(outer)
+    outer_layout.setContentsMargins(12, 0, 12, 0)
+    outer_layout.addWidget(host)
+
+    class _Dialog:
+        pass
+
+    dialog = _Dialog()
+    dialog.tabs = host
+    dialog.settings_static_container = None
+    dialog.btn_export = None
+
+    budget = compute_settings_panel_width(dialog)
+    host_margins = host.layout().contentsMargins()
+    bar_width = budget - 24 - host_margins.left() - host_margins.right()
+    assert bar_width >= host.tab_bar.required_width()
+
+    outer.deleteLater()

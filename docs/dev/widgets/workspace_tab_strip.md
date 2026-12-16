@@ -55,6 +55,10 @@ The gallery's tab drag-and-drop is a host-installed handler, not Qt's default:
   `dropEvent`).
 - `set_tab_dwell_switch_handler(handler)` — hover-dwell tab switching while a
   drag is held over a tab.
+- `set_drag_hover_from_global(global_pos)` / `clear_drag_hover()` — same
+  hover highlight and dwell-switch arming for non-QDrag drags (the list-row
+  glow ghost driven by `events/drag_drop_handler.py`), addressed by global
+  coordinates.
 - `_has_gallery_mime(mime)` gates what the strip accepts; foreign mime types
   fall through to the base class.
 

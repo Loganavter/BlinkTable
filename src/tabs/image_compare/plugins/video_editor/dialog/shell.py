@@ -46,7 +46,7 @@ from tabs.image_compare.plugins.video_editor.dialog.runtime import VideoEditorDi
 from tabs.image_compare.plugins.video_editor.dialog.surface_widgets import VideoPreviewSurface
 from tabs.image_compare.plugins.video_editor.presenter import VideoEditorPresenter
 from sli_ui_toolkit.i18n import tr
-from sli_ui_toolkit.managers import scaled_px
+from sli_ui_toolkit.managers import connect_ui_metrics, scaled_px
 from engine.cache.tab_canvas_services import create_canvas_widget
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.widgets import CustomLineEdit
@@ -121,6 +121,7 @@ class VideoEditorDialog(ThemedDialog):
         self._init_ui()
         self.update_language(self.current_language)
         self.install_dialog_geometry(self._update_settings_panel_width)
+        connect_ui_metrics(self, self._update_settings_panel_width)
         self.mark_theme_ui_ready()
         decorate_dialog(self, title=tr("video.video_editor_exporter", self.current_language))
         install_dialog_help_menu(self, page="video")
@@ -529,9 +530,10 @@ class VideoEditorDialog(ThemedDialog):
     def _on_fit_content_available_changed(self, available: bool):
         # Nothing to uncrop when the canvas never leaves normalized 0..1
         # (no snapshot ever padded/overflowed the frame) — toggling would be
-        # a visual no-op. Same dim-when-disabled treatment as undo/redo.
+        # a visual no-op. Hide it rather than leave a dead, dimmed control.
         if hasattr(self, "btn_fit_content"):
-            self.btn_fit_content.setEnabled(available)
+            self.btn_fit_content.setVisible(bool(available))
+            self.btn_fit_content.setEnabled(bool(available))
             self.btn_fit_content.setProperty("opacity", "1.0" if available else "0.4")
 
     def _on_export_started(self):

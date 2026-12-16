@@ -102,9 +102,13 @@ def _sizes(dialog) -> tuple[str, str]:
     return (dialog.edit_width.text(), dialog.edit_height.text())
 
 
-def test_option_is_hidden_and_inert_without_a_view_rect(qapp):
+def test_option_is_visible_disabled_and_inert_without_a_view_rect(qapp):
     dialog = _dialog(_state(available=False, save_view=True))
-    assert dialog.checkbox_save_view.isVisible() is False
+    # Discoverable but unavailable: the checkbox stays in the dialog, is
+    # unchecked and cannot be enabled before a cropped view exists.
+    assert dialog.checkbox_save_view.isVisible() is True
+    assert dialog.checkbox_save_view.isEnabled() is False
+    assert dialog.checkbox_save_view.isChecked() is False
     # A remembered/stale preference must not leak into the written options
     # nor move the resolution off the full canvas.
     options = dialog.get_export_options()
