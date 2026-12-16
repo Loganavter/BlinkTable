@@ -29,6 +29,7 @@ from engine.overlay import (
 )
 from engine.frame.context import make_ids
 from tabs.multi_compare.scene.passes.labels import LabelsOverlaySource
+from tabs.multi_compare.scene.projection import layer_fit_scale
 from ui.canvas_infra.scene.pass_contract import (
     CanvasRenderPass,
     SceneVisibility,
@@ -145,47 +146,35 @@ def raster_signature(ctx: Any) -> tuple:
         int(getattr(settings, "text_alpha_percent", 100) or 100),
     )
 
-    # Signature of the raster's *actual paint inputs* (the cell rects and
-    # the image-bottom anchor ``_image_bottom_fb`` computes), not raw
-    # zoom/pan_y: at zoom >= ~1.5 the image bottom clamps to the cell edge
-    # and further zoom ticks produce a byte-identical raster, so keying on
-    # raw zoom forced a fullscreen QImage + bytes copy + 10 MB upload every
-    # tick for nothing (measured 2026-12-16: ~5.9 ms per zoom tick).
-    offset = getattr(ctx, "offset", (0.0, 0.0))
-    ox, oy = float(offset[0]), float(offset[1])
-    scale = float(getattr(ctx, "scale", 1.0))
-    fb = getattr(ctx, "framebuffer_size", (0.0, 0.0))
     layers = []
     for layer in getattr(composition, "layers", ()) or ():
         label = getattr(layer, "label", None)
         text = str(getattr(label, "text", "") or "") if label is not None else ""
-        if not text:
-            continue
         lx, ly, lw, lh = layer.rect
-        cell_y_fb = oy + float(ly) * scale
-        cell_h_fb = float(lh) * scale
+        fit_x, fit_y = layer_fit_scale(layer.image, lw, lh)
         layers.append(
             (
+                int(lx),
+                int(ly),
+                int(lw),
+                int(lh),
                 text,
-                ox + float(lx) * scale,
-                cell_y_fb,
-                float(lw) * scale,
-                cell_h_fb,
-                _SOURCE._image_bottom_fb(
-                    layer,
-                    cell_y_fb=cell_y_fb,
-                    cell_h_fb=cell_h_fb,
-                    lw=lw,
-                    lh=lh,
-                ),
+                float(getattr(layer, "zoom", 1.0)),
+                float(getattr(layer, "pan_y", 0.0)),
+                float(fit_x),
+                float(fit_y),
             )
         )
 
+    offset = getattr(ctx, "offset", (0.0, 0.0))
+    fb = getattr(ctx, "framebuffer_size", (0.0, 0.0))
     return (
         int(getattr(composition, "canvas_w", 1)),
         int(getattr(composition, "canvas_h", 1)),
         tuple(layers),
         settings_sig,
+        float(getattr(ctx, "scale", 1.0)),
+        (float(offset[0]), float(offset[1])),
         (float(fb[0]), float(fb[1])),
     )
 
@@ -210,9 +199,6 @@ class LayerLabelsPass(CanvasRenderPass):
         self._raster_cache: tuple[tuple, tuple[int, int, bytes] | None] | None = None
 
     def should_paint(self, ctx) -> bool:
-        import os as _os
-        if _os.environ.get("MC_DIAG_NO_LABELS") == "1":
-            return False
         return self._source.should_paint(ctx.composition)
 
     def _raster(self, widget, ctx) -> QImage | None:
@@ -235,28 +221,19 @@ class LayerLabelsPass(CanvasRenderPass):
         # upload). The raster depends only on the value signature below, so
         # an unchanged frame reuses the retained texture: no resolve, no
         # upload -- just keep the shell's active flag in sync with it.
-        import os as _os, sys as _sys, time as _time
-        _diag = _os.environ.get("MC_FRAME_TIMING") == "1"
-        _tl0 = _time.perf_counter() if _diag else 0.0
         signature = raster_signature(ctx)
-        _tl1 = _time.perf_counter() if _diag else 0.0
         cached = self._raster_cache
         if cached is not None and cached[0] == signature:
             frame = cached[1]
             self._shell.active = frame is not None
-            _tl2 = _tl1
         else:
             frame = _frame_resolver()(ctx)
-            _tl2 = _time.perf_counter() if _diag else 0.0
             try:
                 rt = widget.renderTarget() if widget is not None else None
             except Exception:
                 rt = None
             self._shell.upload_frame(resource_updates, rt, frame)
             self._raster_cache = (signature, frame)
-        if _diag:
-            print(f"[mc-timing] labels sig={( _tl1-_tl0)*1000:.2f}ms raster={( _tl2-_tl1)*1000:.2f}ms upload={( _time.perf_counter()-_tl2)*1000:.2f}ms miss={cached is None or cached[0] != signature}",
-                  file=_sys.stderr, flush=True)
 
         if getattr(widget, "_mc_overlay_debug", False):
             if frame is None:

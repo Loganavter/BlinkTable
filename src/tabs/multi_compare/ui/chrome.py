@@ -16,11 +16,6 @@ from core.log_names import APP_LOGGER_NAME
 
 
 def sync_zoom_indicator(widget) -> None:
-    import os as _os
-    if _os.environ.get("MC_DIAG_NO_HUD") == "1":
-        return
-    if _os.environ.get("MC_DIAG_HUD_FROZEN_AFTER_FIRST") == "1" and getattr(widget, "_diag_hud_frozen", False):
-        return
     indicator = getattr(widget, "zoom_indicator", None)
     if indicator is None:
         return
@@ -79,13 +74,7 @@ def sync_zoom_indicator(widget) -> None:
             widget._canvas_container.size(),
             widget.canvas.size(),
         )
-    import os as _os, sys as _sys, time as _time
-    _diag = _os.environ.get("MC_FRAME_TIMING") == "1"
-    _t0 = _time.perf_counter() if _diag else 0.0
     indicator.update_zoom(zoom, pan_x, pan_y)
-    if _diag:
-        print(f"[mc-timing] hud_update={(_time.perf_counter()-_t0)*1000:.2f}ms", file=_sys.stderr, flush=True)
-    widget._diag_hud_frozen = True
 
 
 def dismiss_placeholder_for_dnd(widget) -> bool:

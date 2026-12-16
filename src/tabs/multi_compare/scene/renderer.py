@@ -555,15 +555,9 @@ class MultiCompareRhiRenderer:
         # GlassPanelDisplayWidget to read.
         glass_panels = getattr(self.host, "glass_panels", None)
         if glass_panels is not None:
-            import os as _os, sys as _sys, time as _time
-            _diag = _os.environ.get("MC_FRAME_TIMING") == "1"
-            _tg0 = _time.perf_counter() if _diag else 0.0
             self.glass_panel_renderer.render_backdrops(
                 command_buffer, self.host.colorTexture(), dict(glass_panels.items())
             )
-            if _diag:
-                print(f"[mc-timing] backdrops={(_time.perf_counter()-_tg0)*1000:.2f}ms",
-                      file=_sys.stderr, flush=True)
             self.host._glass_panel_sprites = self.glass_panel_renderer.ready_sprites
             self.host._glass_panel_images = self.glass_panel_renderer.ready_images
 

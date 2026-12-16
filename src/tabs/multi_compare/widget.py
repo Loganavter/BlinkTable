@@ -292,12 +292,7 @@ class MultiCompareWidget(QWidget):
         self._on_store_change(None, self.store.state)
 
     def _on_store_change(self, _action, new_state: MultiCompareState) -> None:
-        import os as _dos, sys as _dsys, time as _dtime
-        _dd = _dos.environ.get("MC_FRAME_TIMING") == "1"
-        _dt0 = _dtime.perf_counter() if _dd else 0.0
         divider_sync.on_store_change(self, _action, new_state)
-        if _dd:
-            print(f"[mc-timing] on_store_change={(_dtime.perf_counter()-_dt0)*1000:.2f}ms action={getattr(_action,'type','')}", file=_dsys.stderr, flush=True)
 
     def sync_divider_toolbar(self) -> None:
         divider_sync.sync_divider_toolbar(self)

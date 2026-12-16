@@ -170,11 +170,7 @@ class ElementMethodsMixin:
         """
         from PySide6.QtCore import Qt
 
-        import os as _os, sys as _sys, time as _time
-        _diag = _os.environ.get("MC_FRAME_TIMING") == "1"
-        _t0 = _time.perf_counter() if _diag else 0.0
         target = resolve_element(self._registry(), params.get("id"))  # type: ignore[attr-defined]
-        _t1 = _time.perf_counter() if _diag else 0.0
         try:
             delta = int(params.get("delta", 120))
             count = int(params.get("count", 1))
@@ -196,7 +192,6 @@ class ElementMethodsMixin:
         if params.get("alt"):
             modifiers |= Qt.KeyboardModifier.AltModifier
             held.append("alt")
-        _t2 = _time.perf_counter() if _diag else 0.0
         wheel_element(
             target,
             delta=delta,
@@ -205,8 +200,6 @@ class ElementMethodsMixin:
             raw=raw,
             modifiers=modifiers,
         )
-        if _diag:
-            print(f"[mc-timing] ui_wheel resolve={(_t1-_t0)*1000:.2f}ms wheel={(_time.perf_counter()-_t2)*1000:.2f}ms", file=_sys.stderr, flush=True)
         return {
             "sent": max(1, count),
             "delta": delta,

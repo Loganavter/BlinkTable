@@ -46,63 +46,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(APP_LOGGER_NAME)
 
-import os as _diag_os
-if _diag_os.environ.get("MC_FRAME_TIMING") == "1":
-    from PySide6.QtCore import QEvent, QObject
-    import collections as _diag_collections
-    _diag_paint_counts = _diag_collections.Counter()
-    _diag_event_counts = _diag_collections.Counter()
-    _diag_paint_info = {}
-    _diag_paint_times = _diag_collections.Counter()
-    _diag_last_paint = [None, 0.0]
-    class _DiagPaintProbe(QObject):
-        def eventFilter(self, obj, event):
-            try:
-                _diag_event_counts[event.type().name] += 1
-            except Exception:
-                pass
-            if event.type() == QEvent.Type.Paint:
-                try:
-                    cls = obj.metaObject().className()
-                    import time as _t
-                    now = _t.perf_counter()
-                    if _diag_last_paint[0] is not None:
-                        _diag_paint_times[_diag_last_paint[0]] += (now - _diag_last_paint[1]) * 1000.0
-                    _diag_last_paint[0] = cls
-                    _diag_last_paint[1] = now
-                    _diag_paint_counts[cls] += 1
-                    if cls in ("MainWindow", "CustomTitleBar", "MultiCompareToolbar", "Button", "ZoomIndicator", "MultiCompareCanvasWidget", "QWidget"):
-                        key = (cls, obj.objectName())
-                        if key not in _diag_paint_info:
-                            reg = event.region().boundingRect() if hasattr(event, "region") else None
-                            _diag_paint_info[key] = (obj.rect().width(), obj.rect().height(), (reg.width(), reg.height()) if reg is not None else None)
-                except Exception:
-                    pass
-            return False
-    _diag_probe = _DiagPaintProbe()
-    def _diag_install_probe(app):
-        if app is not None:
-            try:
-                app.installEventFilter(_diag_probe)
-            except Exception:
-                pass
-    def _diag_take_paints():
-        out = dict(_diag_paint_counts)
-        _diag_paint_counts.clear()
-        info = dict(_diag_paint_info)
-        _diag_paint_info.clear()
-        times = {k: round(v, 1) for k, v in _diag_paint_times.items()}
-        _diag_paint_times.clear()
-        _diag_last_paint[0] = None
-        ec = dict(_diag_event_counts)
-        _diag_event_counts.clear()
-        return out, info, times, ec
-else:
-    def _diag_install_probe(app):
-        pass
-    def _diag_take_paints():
-        return {}, {}, {}, {}
-
 # Re-exports for feature modules / tests that import from this module.
 __all__ = [
     "INTERNAL_SLOT_MIME",
@@ -180,7 +123,6 @@ class MultiCompareCanvasWidget(QRhiWidget):
         # (stale zoom after reset while render() already drew z=1). Clear color
         # stays in the RHI pass via ``_theme_or_palette_bg()``.
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
-        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self._allow_transparent_clear = False
         self.apply_theme_background()
         self._translate = translate or (lambda _key, default=None: default or _key)
@@ -244,71 +186,6 @@ class MultiCompareCanvasWidget(QRhiWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
-        try:
-            from PySide6.QtWidgets import QApplication as _QApp
-            _diag_install_probe(_QApp.instance())
-        except Exception:
-            pass
-        import os as _os_auto
-        _wheel_ms = int(_os_auto.environ.get("MC_DIAG_WHEEL_TIMER_MS", "0") or 0)
-        if _wheel_ms > 0:
-            from PySide6.QtGui import QWheelEvent as _QWE
-            from PySide6.QtCore import QPointF as _QPF, QPoint as _QP
-            from PySide6.QtWidgets import QApplication as _QApp2
-            _state = {"n": 0}
-            def _wheel_fire():
-                if not self.isVisible():
-                    return
-                rects = self._leaf_rects()
-                if not rects:
-                    return
-                r = rects[0][1]
-                if r.width() <= 0 or r.height() <= 0:
-                    return
-                _state["n"] += 1
-                delta = 120 if (_state["n"] // 20) % 2 == 0 else -120
-                cpos = r.center()
-                ev = _QWE(
-                    _QPF(cpos), _QPF(self.mapToGlobal(cpos)),
-                    _QP(0, 0), _QP(0, delta),
-                    Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
-                    Qt.ScrollPhase.NoScrollPhase, False,
-                )
-                import time as _wt_time
-                _cpu0 = _wt_time.process_time() if _diag_os.environ.get("MC_FRAME_TIMING") == "1" else 0.0
-                _prev_cpu = getattr(self, "_diag_wheel_cpu_end", None)
-                _QApp2.sendEvent(self, ev)
-                if _diag_os.environ.get("MC_FRAME_TIMING") == "1":
-                    _cpu1 = _wt_time.process_time()
-                    _gap_cpu = (_cpu0 - _prev_cpu) * 1000.0 if _prev_cpu is not None else -1.0
-                    print(f"[mc-timing] wfire wheel_cpu={(_cpu1-_cpu0)*1000:.2f}ms paint_cpu={_gap_cpu:.2f}ms", file=__import__('sys').stderr, flush=True)
-                    self._diag_wheel_cpu_end = _cpu1
-            _wt = QTimer(self)
-            _wt.setInterval(_wheel_ms)
-            _wt.timeout.connect(_wheel_fire)
-            _wt.start()
-            self._diag_wheel_timer = _wt
-        _disp_ms = int(_os_auto.environ.get("MC_DIAG_AUTO_DISPATCH_MS", "0") or 0)
-        if _disp_ms > 0:
-            def _disp_fire():
-                if not self.isVisible() or not self.state.slots:
-                    return
-                from tabs.multi_compare.scene import actions as _mc_actions
-                st = self.state
-                z = st.zoom * 1.1 if st.zoom < 2.0 else st.zoom / 1.1
-                self._do_dispatch(_mc_actions.set_zoom(z, st.pan_x, st.pan_y))
-            _dtmr = QTimer(self)
-            _dtmr.setInterval(_disp_ms)
-            _dtmr.timeout.connect(_disp_fire)
-            _dtmr.start()
-            self._diag_disp_timer = _dtmr
-        _auto_ms = int(_os_auto.environ.get("MC_DIAG_AUTO_REDRAW_MS", "0") or 0)
-        if _auto_ms > 0:
-            _auto_timer = QTimer(self)
-            _auto_timer.setInterval(_auto_ms)
-            _auto_timer.timeout.connect(self.update)
-            _auto_timer.start()
-            self._diag_auto_timer = _auto_timer
         mc_first_frame_debug(self, "canvas constructed")
 
     def update(self, *args):  # noqa: D401 - Qt update() overloads
@@ -353,9 +230,6 @@ class MultiCompareCanvasWidget(QRhiWidget):
         self.update()
 
     def _flush_composition(self) -> None:
-        import os as _dos, sys as _dsys, time as _dtime
-        _dd = _dos.environ.get("MC_FRAME_TIMING") == "1"
-        _dt0 = _dtime.perf_counter() if _dd else 0.0
         if not _is_canvas_visible(self):
             self._composition_stale = True
             try:
@@ -366,12 +240,8 @@ class MultiCompareCanvasWidget(QRhiWidget):
                 pass
             return
         self._sync_textures()
-        _dt1 = _dtime.perf_counter() if _dd else 0.0
         self._rebuild_composition()
-        _dt2 = _dtime.perf_counter() if _dd else 0.0
         self.request_view_update()
-        if _dd:
-            print(f"[mc-timing] flush_comp sync={(_dt1-_dt0)*1000:.2f}ms rebuild={(_dt2-_dt1)*1000:.2f}ms", file=_dsys.stderr, flush=True)
 
     def is_current_stack_page(self) -> bool:
         return _is_canvas_visible(self)
@@ -467,9 +337,6 @@ class MultiCompareCanvasWidget(QRhiWidget):
             self.update()
 
     def render(self, command_buffer) -> None:  # type: ignore[override]  # RHI entrypoint, shadows QWidget.render
-        import os as _os, sys as _sys, time as _time
-        _diag = _os.environ.get("MC_FRAME_TIMING") == "1"
-        _t0 = _time.perf_counter() if _diag else 0.0
         # Match image_compare's CanvasWidget: only a completed beginPass/
         # endPass counts as a real present, and the *first* presented buffer
         # on D3D is often still an alpha hole through the translucent CSD
@@ -486,18 +353,6 @@ class MultiCompareCanvasWidget(QRhiWidget):
         painted = render_or_defer(
             self, "mc-canvas", lambda: self._renderer.render(command_buffer)
         )
-        if _diag:
-            _t1 = _time.perf_counter()
-            _prev = getattr(self, "_diag_prev_end", 0.0)
-            self._diag_prev_end = _t1
-            self._diag_count = getattr(self, "_diag_count", 0) + 1
-            if self._diag_count % 1 == 0:
-                _pc, _pi, _pt, _pe = _diag_take_paints()
-                print(
-                    f"[mc-timing] n={self._diag_count} render={( _t1-_t0)*1000:.2f}ms "
-                    f"gap={(_t0-_prev)*1000:.2f}ms painted={painted} paints={_pc} ptimes={_pt} events={ {k:v for k,v in _pe.items() if v and k in ('UpdateRequest','Paint','Timer','MetaCall','SocketAct','Wheel','DeferredDelete','LayoutRequest')} }",
-                    file=_sys.stderr, flush=True,
-                )
         if not painted:
             mc_first_frame_debug(
                 self, "render() returned NOT-painted (engine not ready yet)"
@@ -946,12 +801,7 @@ class MultiCompareCanvasWidget(QRhiWidget):
     # --- chrome input (stubs → canvas/interaction.py) ---
 
     def wheelEvent(self, event: QWheelEvent) -> None:
-        import os as _dos, sys as _dsys, time as _dtime
-        _dd = _dos.environ.get("MC_FRAME_TIMING") == "1"
-        _dt0 = _dtime.perf_counter() if _dd else 0.0
         canvas_interaction.handle_wheel_event(self, event)
-        if _dd:
-            print(f"[mc-timing] wheelEvent={(_dtime.perf_counter()-_dt0)*1000:.2f}ms", file=_dsys.stderr, flush=True)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         canvas_interaction.handle_mouse_press_event(self, event)

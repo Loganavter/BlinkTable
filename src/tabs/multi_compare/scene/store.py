@@ -790,15 +790,10 @@ class MultiCompareStore:
         # deliver the synthetic ``replace_state`` action (no QSettings save).
         self._last_action = action
         self._dispatching = True
-        import os as _os, sys as _sys, time as _time
-        _dd = _os.environ.get("MC_FRAME_TIMING") == "1"
-        _dt0 = _time.perf_counter() if _dd else 0.0
         dispatcher = getattr(self._core_store, "get_dispatcher", lambda: None)()
         if dispatcher is not None:
             dispatcher.dispatch(action, scope="multi_compare")
         self._dispatching = False
-        if _dd:
-            print(f"[mc-timing] store_dispatch={(_time.perf_counter()-_dt0)*1000:.2f}ms action={getattr(action,'type','')}", file=_sys.stderr, flush=True)
         return self._read_slot()
 
     def transact(self, actions_list: list[MultiCompareAction]) -> MultiCompareState:

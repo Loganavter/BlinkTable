@@ -6,7 +6,9 @@ only when the target rendered. Connecting the HUD display's update() to it
 made every flush schedule another flush (measured 2026-12-16: one core at
 ~100% and a new Wayland SHM buffer per flush while the ZoomIndicator was
 visible). The canvas marks registered displays dirty in its own update()
-instead, so canvas render + HUD repaint share one backingstore flush.
+instead, so canvas render + HUD repaint share one backingstore flush; the
+tab-side canvas half of this guard lives under
+src/tabs/multi_compare/tests/runtime/.
 """
 
 from __future__ import annotations
@@ -15,7 +17,6 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QWidget
 
 from engine.gpu.glass_panel import GlassPanelRegistry
-from tabs.multi_compare.ui.canvas_widget import MultiCompareCanvasWidget
 from ui.widgets.glass_hud.target_watch import watch_target
 
 
@@ -69,17 +70,3 @@ def test_registry_update_displays_tracks_register_and_unregister(qapp):
     registry.unregister(7)
     registry.update_displays()
     assert display.updates == 1
-
-
-def test_canvas_update_marks_registered_glass_display_dirty(qapp):
-    canvas = MultiCompareCanvasWidget()
-    display = _Display()
-    try:
-        canvas.glass_panels.register_display(11, display)
-        canvas.update()
-        assert display.updates == 1
-        canvas.glass_panels.unregister(11)
-        canvas.update()
-        assert display.updates == 1
-    finally:
-        canvas.deleteLater()

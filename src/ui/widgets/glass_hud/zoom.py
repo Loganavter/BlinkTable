@@ -114,8 +114,6 @@ class ZoomIndicator(GlassHUD):
         # chip stale after a live scale change).
         connect_ui_metrics(self, self._on_ui_metrics_changed)
         layout.addWidget(self._label)
-        import os as _os2
-        self._diag_hide_reset = _os2.environ.get("MC_DIAG_HIDE_RESET") == "1"
         self.btn_zoom_reset = Button(reset_icon or AppIcon.SYNC, parent=row)
         self.btn_zoom_reset.setFixedSize(scaled_px(22), scaled_px(22))
         # Hiding this overlay after a reset (zoom back to 1.0) would otherwise
@@ -125,8 +123,6 @@ class ZoomIndicator(GlassHUD):
         self.btn_zoom_reset.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         translatable_tooltip(self.btn_zoom_reset, "tooltip.reset_zoom")
         layout.addWidget(self.btn_zoom_reset)
-        if self._diag_hide_reset:
-            self.btn_zoom_reset.setVisible(False)
 
         self.add_widget(row)
         self.update_zoom(1.0)
@@ -160,13 +156,9 @@ class ZoomIndicator(GlassHUD):
         self._target_widget = target
 
     def update_zoom(self, zoom: float, pan_x: float = 0.0, pan_y: float = 0.0):
-        import os as _os, sys as _sys, time as _time
-        _diag = _os.environ.get("MC_FRAME_TIMING") == "1"
-        _u0 = _time.perf_counter() if _diag else 0.0
         percent = int(round(float(zoom) * 100))
         prefix = tr("label.zoom", self._lang_provider())
         self._label.setText(f"{prefix}: {percent}%")
-        _u1 = _time.perf_counter() if _diag else 0.0
         visible = (
             abs(float(zoom) - 1.0) > 1e-3
             or abs(float(pan_x)) > 1e-4
@@ -188,20 +180,10 @@ class ZoomIndicator(GlassHUD):
             caller_str() if flyout_debug_enabled() else "",
         )
         self._ensure_overlay_parent(self._target_widget)
-        geometry_before = self.geometry()
-        _p0 = _time.perf_counter() if _diag else 0.0
         self._position()
-        _p1 = _time.perf_counter() if _diag else 0.0
-        if _diag:
-            print(f"[mc-timing] zoom_settext={(_u1-_u0)*1000:.2f}ms position={(_p1-_p0)*1000:.2f}ms total={( _time.perf_counter()-_u0)*1000:.2f}ms", file=_sys.stderr, flush=True)
         if not was_visible:
             self.show()
-        # Re-raise only when the HUD newly appears or actually moved/resized:
-        # raising/resizing the overlay child every wheel tick dirtied the
-        # whole composition on each notch (zoom holds the chip visible for
-        # the entire gesture).
-        if not was_visible or self.geometry() != geometry_before:
-            self._raise_self()
+        self._raise_self()
         if not was_visible:
             # First time this indicator becomes visible in a while (or ever):
             # a single _position() pass right here can still leave `row`'s
@@ -279,9 +261,7 @@ class ZoomIndicator(GlassHUD):
         margin = scaled_px(_MARGIN)
         x = anchor_rect.right() - w - margin
         y = anchor_rect.top() + margin
-        target_geometry = clamp_surface_rect(QRect(x, y, w, h), available)
-        if self.geometry() != target_geometry:
-            self.setGeometry(target_geometry)
+        self.setGeometry(clamp_surface_rect(QRect(x, y, w, h), available))
         flyout_debug(
             "zoom_indicator: _position() target=%s target.size=%r target.isVisible=%s "
             "overlay_layer=%r anchor_rect=%r available=%r self.parent=%s",
