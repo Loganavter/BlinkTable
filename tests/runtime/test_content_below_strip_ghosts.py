@@ -1,11 +1,11 @@
-"""Drag ghost parent scopes: carry below the strip, row-drag across tabs.
+"""Drag ghost parent scope: every image ghost uses the window overlay host.
 
-Carry ghosts (image Move) keep the content-below-strip contract: parent and
-clamp to the content layer/bounds (host = ``workspace_content_widget``), so
-they never paint over the tab strip. Row-drag ghosts use the window overlay
-host instead: the ghost may cross the strip band and hover tabs for
-cross-tab delivery, clamped only to the window. Startup windows without a
-content host keep the window-layer fallback (with warning), never a crash.
+Row drags and image carry (Move) both go through the shared image-ghost
+factory: parent to the window overlay host so the ghost may cross the strip
+band and hover workspace tabs for cross-tab delivery, clamped only to the
+window. The older content-below-strip scope remains an explicit opt-in for
+generic GhostService callers and still falls back to the window layer (with
+warning) when a startup window has no content host.
 """
 
 from __future__ import annotations
@@ -133,10 +133,10 @@ def test_row_drag_ghost_crosses_strip_and_clamps_to_window(qapp):
         window.deleteLater()
 
 
-def test_carry_ghost_parents_to_content_host_and_clamps(qapp, tmp_path):
+def test_carry_ghost_parents_to_window_host_and_crosses_strip(qapp, tmp_path):
     from events.image_carry import ImageCarryService
 
-    window, content, _tab_page = _make_shell()
+    window, _content, _tab_page = _make_shell()
     window.show()
     store = SimpleNamespace(
         workspace=SimpleNamespace(active_session_id="s1", sessions=[]),
@@ -153,46 +153,40 @@ def test_carry_ghost_parents_to_content_host_and_clamps(qapp, tmp_path):
         assert service.begin([Path(img)]) is True
         ghost = service._ghost._widget
         assert ghost is not None
-        assert ghost.parentWidget() is content
-        # Push the ghost into the strip band; it must clamp back to content.
+        assert ghost.parentWidget() is window
+        # Unlike the old content-clamped carry, the ghost can cross the strip.
         strip_global = window.mapToGlobal(QPoint(WINDOW_W // 2, STRIP_H // 2))
         service._ghost.move(strip_global)
-        assert content.rect().contains(ghost.geometry())
+        geom = ghost.geometry()
+        assert window.rect().contains(geom)
+        assert geom.top() < STRIP_H
     finally:
         service.cancel()
         window.deleteLater()
 
 
-def test_ghost_falls_back_to_window_layer_when_content_host_absent(
-    qapp, tmp_path, caplog
+def test_content_scope_falls_back_to_window_layer_when_content_host_absent(
+    qapp, caplog
 ):
-    """Startup window without a content host: window layer + warning."""
-    from events.image_carry import ImageCarryService
+    """Explicit content-scope ghost on startup window: window layer + warning."""
+    from ui.widgets.drag_ghost_service import GhostService
 
     window = QWidget()
     window.setGeometry(0, 0, WINDOW_W, WINDOW_H)
     window.overlay_layer = OverlayLayer(window)
-    store = SimpleNamespace(
-        workspace=SimpleNamespace(active_session_id="s1", sessions=[]),
-        get_workspace_session=lambda _sid: None,
-        get_active_workspace_session=lambda: None,
-        switch_workspace_session=lambda _sid: False,
-    )
-    service = ImageCarryService(store, window)
-    img = tmp_path / "shot.png"
-    pix = QPixmap(64, 64)
-    pix.fill(Qt.GlobalColor.red)
-    pix.save(str(img), "PNG")
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.red)
+    svc = GhostService(scope="content")
     try:
         with caplog.at_level(logging.WARNING, logger=APP_LOGGER_NAME):
-            assert service.begin([Path(img)]) is True
-        assert service._ghost._widget.parentWidget() is window
+            assert svc.show(pixmap, QPoint(400, 300), anchor=window) is True
+        assert svc._widget.parentWidget() is window
         assert any(
             "workspace_content_widget" in rec.getMessage()
             for rec in caplog.records
         )
     finally:
-        service.cancel()
+        svc.hide()
         window.deleteLater()
 
 

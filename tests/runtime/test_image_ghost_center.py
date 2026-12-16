@@ -7,14 +7,19 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QPointF
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import QGraphicsOpacityEffect, QWidget
 
 from events.drag_drop_handler import DragAndDropService
 from events.image_carry import ImageCarryService
 from ui.widgets.image_ghost_center import (
     IMAGE_GHOST_EDGE,
+    IMAGE_GHOST_OPACITY,
+    IMAGE_GHOST_SCOPE,
     IMAGE_GHOST_SOURCE_OPACITY,
+    image_ghost_for_sources,
+    image_ghost_hotspot,
+    image_ghost_hotspot_point,
     set_drag_source_active,
 )
 from ui.widgets.rating_item import RatingListItem
@@ -99,6 +104,9 @@ def test_row_drag_ghost_is_gallery_thumbnail_and_dims_source(qapp, tmp_path, mon
         assert service.is_dragging()
         pix = service._ghost._widget._pixmap
         assert (pix.width(), pix.height()) == (IMAGE_GHOST_EDGE, 84)
+        assert service._ghost._opacity == IMAGE_GHOST_OPACITY
+        assert service._ghost._scope == IMAGE_GHOST_SCOPE
+        assert service._ghost._hotspot == image_ghost_hotspot(pix)
         effect = row.graphicsEffect()
         assert isinstance(effect, QGraphicsOpacityEffect)
         assert effect.opacity() == pytest.approx(IMAGE_GHOST_SOURCE_OPACITY)
@@ -152,11 +160,15 @@ def test_image_carry_multi_ghost_uses_same_composed_preview(qapp, tmp_path):
         assert service.begin([p1]) is True
         single = service._ghost._widget._pixmap
         assert (single.width(), single.height()) == (IMAGE_GHOST_EDGE, 84)
+        assert service._ghost._opacity == IMAGE_GHOST_OPACITY
+        assert service._ghost._scope == IMAGE_GHOST_SCOPE
+        assert service._ghost._hotspot == image_ghost_hotspot(single)
         service.cancel()
 
         assert service.begin([p1, p2]) is True
         multi = service._ghost._widget._pixmap
         assert (multi.width(), multi.height()) == (IMAGE_GHOST_EDGE + 15, 84 + 15)
+        assert service._ghost._hotspot == image_ghost_hotspot(multi)
         assert _has_count_badge(multi)
     finally:
         service.cancel()
@@ -174,3 +186,34 @@ def test_drag_source_active_uses_one_managed_opacity_effect(qapp):
         assert widget.graphicsEffect() is None
     finally:
         widget.deleteLater()
+
+
+def test_image_ghost_hotspot_is_center_for_ghost_and_qdrag(qapp):
+    pix = QPixmap(400, 300)
+    pix.fill(QColor("#ff0000"))
+    assert image_ghost_hotspot(pix) == QPointF(200.0, 150.0)
+    assert image_ghost_hotspot_point(pix).x() == 200
+    assert image_ghost_hotspot_point(pix).y() == 150
+
+
+def test_image_ghost_for_sources_precedence_and_fallback(qapp, tmp_path):
+    pix = QPixmap(40, 40)
+    pix.fill(QColor("#ff0000"))
+    green = QImage(40, 40, QImage.Format.Format_RGB32)
+    green.fill(QColor("#00ff00"))
+    bad = tmp_path / "bad.png"
+    bad.write_bytes(b"not an image")
+    good = _png(tmp_path, "good.png", 40, 40, "#0000ff")
+
+    explicit = image_ghost_for_sources([good], pixmap=pix, image=green)
+    assert explicit.toImage().pixelColor(0, 0).red() > 200
+
+    pixel_first = image_ghost_for_sources([good], image=green)
+    assert pixel_first.toImage().pixelColor(0, 0).green() > 200
+
+    path_fallback = image_ghost_for_sources([bad, good], count=1)
+    assert path_fallback.toImage().pixelColor(0, 0).blue() > 200
+
+    placeholder = image_ghost_for_sources([bad], count=2)
+    assert not placeholder.isNull()
+    assert placeholder.width() > IMAGE_GHOST_EDGE
