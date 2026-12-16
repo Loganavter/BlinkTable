@@ -168,3 +168,20 @@ def test_multi_compare_widget_registers_as_in_window_drop_target(qapp, monkeypat
         assert svc.unregistered == [widget]
     finally:
         widget.deleteLater()
+
+
+def test_drag_overlay_hint_elides_for_narrow_side_zone(qapp):
+    from PySide6.QtGui import QFont, QFontMetrics
+
+    from tabs.multi_compare.scene.passes.drag_overlay import DragDropOverlaySource
+
+    source = DragDropOverlaySource()
+    font = QFont()
+    font.setPointSize(12)
+    font.setBold(True)
+    hint = source._fit_hint_text(font, "Drop image here", 72)
+    assert hint
+    assert hint != "Drop image here"
+    assert QFontMetrics(font).horizontalAdvance(hint) <= 72
+    assert source._fit_hint_text(font, "Drop image here", 400) == "Drop image here"
+    assert source._fit_hint_text(font, "Drop image here", 0) == ""
