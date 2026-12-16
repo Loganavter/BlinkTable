@@ -123,6 +123,13 @@ class MultiCompareCanvasWidget(QRhiWidget):
         # (stale zoom after reset while render() already drew z=1). Clear color
         # stays in the RHI pass via ``_theme_or_palette_bg()``.
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        # The widget's pixels come from an opaque QRhi color texture composited
+        # by the backingstore flush; telling Qt the widget covers its whole
+        # rect keeps ancestors' backgrounds (the translucent MainWindow's
+        # rounded paint, the tab stack's widgets) out of every canvas repaint.
+        # Measured 2026-12-16: a zoom tick's gap between render calls dropped
+        # ~12 ms (44.7 -> 32.6 ms) once the ancestor chain stopped repainting.
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self._allow_transparent_clear = False
         self.apply_theme_background()
         self._translate = translate or (lambda _key, default=None: default or _key)
@@ -187,6 +194,24 @@ class MultiCompareCanvasWidget(QRhiWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         mc_first_frame_debug(self, "canvas constructed")
+
+    def update(self, *args):  # noqa: D401 - Qt update() overloads
+        """Mark live glass HUD displays dirty in the same pre-flush turn.
+
+        Their sprites are CPU readbacks of this widget's own rendered
+        texture (``render_backdrops`` -> ``_glass_panel_images``); painting
+        them in the same backingstore flush, after this canvas's paintEvent
+        (they stack above it), shows the fresh backdrop without a second
+        full-window flush. Do NOT drive the display from ``frameSubmitted``:
+        that signal fires on every top-level flush for every texture child,
+        so a display.update() there loops forever (see
+        ``GlassPanelRegistry.update_displays``).
+        """
+        registry = getattr(self, "glass_panels", None)
+        update_displays = getattr(registry, "update_displays", None)
+        if callable(update_displays):
+            update_displays()
+        super().update(*args)
 
     def set_state(self, state: MultiCompareState) -> None:
         """Assign new state immediately (cheap); defer the expensive
@@ -281,6 +306,18 @@ class MultiCompareCanvasWidget(QRhiWidget):
         self._view_update_pending = False
         if not self.isVisible():
             return
+        self.update()
+
+    def request_composition_refresh(self) -> None:
+        """Re-resolve slot sources and rebuild the composition next tick.
+
+        An async pyramid level landing can open the preview→pixel-tier gate
+        without any state dispatch; a plain ``update()`` would keep drawing
+        the preview-resolution composition (its layer rects/source image were
+        baked at flush time). Request the same coalesced flush a state change
+        uses so the new tier reaches layers, textures and draw plan together.
+        """
+        self._composition_flush.request()
         self.update()
 
     def is_color_buffer_frozen(self) -> bool:
