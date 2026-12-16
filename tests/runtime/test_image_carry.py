@@ -42,13 +42,14 @@ def test_begin_requires_existing_file(carry_service):
     assert service.begin([Path("/no/such/file.png")]) is False
 
 
-def test_begin_hotspot_is_top_right_of_ghost(carry_service):
+def test_begin_uses_centered_shared_ghost_chrome(carry_service):
     service, img, _window = carry_service
     assert service.begin([img]) is True
-    # Ghost hangs bottom-left of the cursor (hotspot near top-right of pixmap).
+    pixmap = service._ghost._widget._pixmap
     hotspot = service._ghost._hotspot
-    assert hotspot.x() > hotspot.y()
-    assert hotspot.y() == 12
+    assert hotspot == QPointF(pixmap.width() / 2.0, pixmap.height() / 2.0)
+    assert service._ghost._opacity == 1.0
+    assert service._ghost._scope == "window"
     service.cancel()
 
 

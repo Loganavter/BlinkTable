@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPoint, QPointF, Qt
+from PySide6.QtCore import QObject, QPoint, Qt
 from PySide6.QtGui import QCursor, QPixmap
 from PySide6.QtWidgets import QApplication
 from core.log_names import APP_LOGGER_NAME
@@ -45,11 +45,10 @@ class ImageCarryService(QObject):
         self._hint_enabled = True
         self._arm_origin = QPoint()
         self._paths: list[Path] = []
-        from ui.widgets.drag_ghost_service import GhostService
+        from ui.widgets.image_ghost_center import create_image_ghost_service
 
-        # Carry look: 0.85 opacity + top-right hotspot inset (the service's
-        # default hotspot matches this convention exactly).
-        self._ghost = GhostService(opacity=0.85)
+        # Shared image-ghost look: center hotspot, window scope, opacity 1.0.
+        self._ghost = create_image_ghost_service()
         self._tab_hint = None
 
     def is_active(self) -> bool:
@@ -61,7 +60,6 @@ class ImageCarryService(QObject):
         *,
         pixmap: QPixmap | None = None,
         image=None,
-        hotspot: QPointF | None = None,
         tab_hint: bool = True,
     ) -> bool:
         """Start Move mode. Returns False if paths/preview are unusable.
@@ -81,22 +79,13 @@ class ImageCarryService(QObject):
             return False
 
         from ui.widgets.image_ghost_center import (
-            compose_image_ghost,
-            image_ghost_for_path,
-            image_ghost_for_pixel_source,
-            image_ghost_placeholder,
+            image_ghost_for_sources,
+            show_image_ghost,
         )
 
-        count = len(resolved)
-        preview = None
-        if pixmap is not None and not pixmap.isNull():
-            preview = compose_image_ghost(pixmap, count)
-        if (preview is None or preview.isNull()) and image is not None:
-            preview = image_ghost_for_pixel_source(image, count=count)
-        if preview is None or preview.isNull():
-            preview = image_ghost_for_path(resolved[0], count=count)
-        if preview is None or preview.isNull():
-            preview = image_ghost_placeholder(count)
+        preview = image_ghost_for_sources(
+            resolved, pixmap=pixmap, image=image, count=len(resolved)
+        )
         if preview is None or preview.isNull():
             logger.warning("ImageCarryService.begin: could not build preview")
             return False
@@ -116,8 +105,8 @@ class ImageCarryService(QObject):
         self._hint_enabled = bool(tab_hint)
         cursor = QCursor.pos()
         self._arm_origin = QPoint(cursor)
-        if not self._ghost.show(
-            preview, cursor, anchor=self.main_window, hotspot=hotspot
+        if not show_image_ghost(
+            self._ghost, preview, cursor, anchor=self.main_window
         ):
             self._active = False
             self._paths = []

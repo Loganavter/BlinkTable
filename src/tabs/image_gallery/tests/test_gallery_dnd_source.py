@@ -357,3 +357,34 @@ def test_drag_pixmap_null_base_is_none(qapp) -> None:
 
     assert compose_gallery_drag_pixmap(QPixmap(), 5) is None
     assert compose_gallery_drag_pixmap(None, 1) is None
+
+
+def test_build_card_drag_uses_center_hotspot(qtbot, monkeypatch, qapp) -> None:
+    from PySide6.QtGui import QColor, QPixmap
+    from tabs.image_gallery.ui.grid_view import GalleryGridView, drag_source
+
+    view = GalleryGridView()
+    qtbot.addWidget(view)
+
+    class _FakeOwner:
+        def __init__(self):
+            self.state = SimpleNamespace(
+                selected_paths={Path("/a.png")},
+                selected_order=[Path("/a.png")],
+                items=[],
+            )
+
+    view._gallery_widget = SimpleNamespace(
+        _owner_for_triage=lambda: _FakeOwner()
+    )
+    pix = QPixmap(400, 300)
+    pix.fill(QColor("#123456"))
+    monkeypatch.setattr(drag_source, "resolve_gallery_drag_pixmap", lambda *_a: pix)
+    view.note_card_press(Path("/a.png"), QPoint(0, 0))
+    card = QWidget()
+    qtbot.addWidget(card)
+    drag = view.build_card_drag(card, QPoint(5000, 5000))
+    assert drag is not None
+    ghost = drag.pixmap()
+    assert not ghost.isNull()
+    assert drag.hotSpot() == QPoint(ghost.width() // 2, ghost.height() // 2)

@@ -10,15 +10,16 @@ Source: `src/ui/widgets/drag_ghost_widget.py`
 
 | Param | Meaning |
 |---|---|
-| `parent` | overlay parent — **required**; `None` raises `ValueError`. Image carry parents to the content layer (`get_content_overlay_layer()`); row drag parents to the window overlay host so the ghost can cross the tab strip and hover tabs for cross-tab delivery |
+| `parent` | overlay parent — **required**; `None` raises `ValueError`. Every image ghost (carry/Move, row drag, future flows) uses the shared `image_ghost_center` factory: window overlay host, center cursor hotspot, opacity 1.0, so it can cross the tab strip and hover tabs; `scope="content"` remains an opt-in clamp for non-image callers |
 
 `set_pixmap(pixmap)` sets the ghost image; `setOpacity` controls
 translucency; `move(QPoint)` takes **global** coordinates and maps them into
 the parent (`mapFromGlobal`), while non-`QPoint` args go to `QWidget.move` as
 usual. Image previews and the multi-select count badge come from the single
-owner `ui/widgets/image_ghost_center.py` (`image_ghost_for_path(s)`,
-`compose_image_ghost`, `set_drag_source_active`), shared by gallery card
-drags, Image Compare list-row drags, Multi Compare slot drags and Image Carry.
+owner `ui/widgets/image_ghost_center.py` (`image_ghost_for_sources`,
+`compose_image_ghost`, `image_ghost_hotspot`, `create_image_ghost_service`,
+`set_drag_source_active`), shared by gallery card drags, Image Compare
+list-row drags, Multi Compare slot drags and Image Carry/Move.
 
 ## Inspection
 

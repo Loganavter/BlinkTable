@@ -130,6 +130,7 @@ def resolve_gallery_drag_pixmap(card, owner, first_path: Path):
 from ui.widgets.image_ghost_center import (  # noqa: E402
     IMAGE_GHOST_EDGE as GALLERY_DRAG_PREVIEW_EDGE,
     compose_image_ghost,
+    image_ghost_hotspot_point,
 )
 
 
@@ -289,7 +290,7 @@ def build_card_drag(view, card, global_pos: QPoint):  # type: ignore[no-untyped-
         drag.setMimeData(mime)
         if pixmap is not None and not pixmap.isNull():
             drag.setPixmap(pixmap)
-            drag.setHotSpot(QPoint(0, 0))
+            drag.setHotSpot(image_ghost_hotspot_point(pixmap))
         return drag
     except Exception:
         return None
