@@ -249,6 +249,37 @@ def test_plan_envelope_is_source_space_while_display_is_preview_tier():
     assert (preview["plan"].canvas_w, preview["plan"].canvas_h) == SOURCE_ENVELOPE
 
 
+def test_preview_pair_from_real_files_keeps_source_envelope_on_first_frame(tmp_path):
+    """Both preview tiers without decoded source stores must still size the
+    canvas by the SOURCE files, not by max(preview dims).
+
+    The preview QImages are downscaled to the canvas bucket (same aspect,
+    different size); fitting to their max envelope gave a square-ish canvas
+    and then jumped to the source envelope when the unified store landed —
+    the load-time flicker.
+    """
+    p1 = tmp_path / "tall_source.png"
+    p2 = tmp_path / "wide_source.png"
+    Image.new("RGBA", (200, 300), "blue").save(p1)
+    Image.new("RGBA", (144, 108), "green").save(p2)
+    q1 = _qimage((64, 96), (0, 0, 255, 255))
+    q2 = _qimage((96, 72), (0, 128, 0, 255))
+    store = _store(q1, q2, paths=(str(p1), str(p2)))
+
+    plan = build_canvas_plan(store, q1, q2, preserve_zoom=True)
+    assert plan.envelope_dims == (200, 300, 144, 108)
+    assert (plan.canvas_w, plan.canvas_h) == (200, 300)
+    assert plan.envelope_hold is False
+
+    canvas = _canvas(store)
+    applied = _apply_frame(store, canvas, q1, q2)
+    assert applied["plan"].envelope_dims == (200, 300, 144, 108)
+    assert applied["content_rect"] == (300, 0, 600, 900), (
+        "the preview frame must already fit the source envelope (2:3), not "
+        f"the square max of the preview tiles: {applied['content_rect']}"
+    )
+
+
 def test_preview_pair_first_paint_is_not_held():
     """Both sides preview-tier is a self-consistent PAIR — first paint applies.
 

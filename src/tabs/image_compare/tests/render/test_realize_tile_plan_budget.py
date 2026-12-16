@@ -62,6 +62,130 @@ def _resources():
     return resources
 
 
+def test_atomic_upload_ignores_count_and_time_budgets_for_foreign_replacement(
+    tmp_path, monkeypatch
+):
+    """A replaced picture must upload all its target tiles in one call.
+
+    Budgeted uploads exist for progressive pan/zoom refinement; applying
+    them to a foreign picture swap left the old baseline dropped while the
+    new picture streamed in tile-by-tile over a blank canvas (visible load
+    flicker). ``atomic_upload=True`` is the explicit exception.
+    """
+    from unittest.mock import MagicMock
+
+    from engine.cache import residency as residency_module
+    from engine.cache import tile_upload_budget as budget_module
+    from engine.cache.residency import ResidencySpec, TileResidencyRealizerBase
+    from engine.cache.tile_texture_service import TileTextureService
+
+    class _Realizer(TileResidencyRealizerBase):
+        def __init__(self):
+            super().__init__(tile_cache_budget_bytes=10_000_000)
+            self.uploaded = []
+
+        def _upload_tile(
+            self, tile_service, key, index, tile_image, updates, dirty_layers, region
+        ):
+            self.uploaded.append((key, index))
+            tile_service.mark_resident(
+                key, index, byte_size=1024, content_size=(512, 512)
+            )
+
+    monkeypatch.setattr(residency_module, "TILE_UPLOAD_BUDGET_PER_CALL", 2)
+    image = Image.new("RGBA", (1200, 800), "blue")
+    tile_service = TileTextureService(max_tile_extent=512)
+    grid = tile_service.register_source("stored_0", image.size)
+    visible_rect = (0, 0, 1200, 800)
+
+    budgeted = _Realizer()
+    result = budgeted.realize_specs(
+        tile_service,
+        [
+            ResidencySpec(
+                key="stored_0",
+                grid=grid,
+                visible_rect=visible_rect,
+                crop_source=image,
+            )
+        ],
+        MagicMock(),
+        dirty_layers={},
+    )
+    assert len(budgeted.uploaded) == 2
+    assert result.more_tiles_pending is True
+
+    monkeypatch.setattr(budget_module, "TILE_UPLOAD_TIME_BUDGET_MS", 0.0)
+    atomic = _Realizer()
+    tile_service.register_source("stored_1", image.size)
+    grid2 = tile_service.grid_for("stored_1")
+    result2 = atomic.realize_specs(
+        tile_service,
+        [
+            ResidencySpec(
+                key="stored_1",
+                grid=grid2,
+                visible_rect=visible_rect,
+                crop_source=image,
+                atomic_upload=True,
+            )
+        ],
+        MagicMock(),
+        dirty_layers={},
+    )
+    assert len(atomic.uploaded) == grid2.rows * grid2.columns
+    assert result2.more_tiles_pending is False
+
+
+def test_replacing_a_preview_picture_marks_realizer_specs_atomic(tmp_path, monkeypatch):
+    """The renderer's realizer must flag foreign picture replacements.
+
+    A preview->preview swap of a different picture is a foreign replacement;
+    its missing tiles must upload atomically so the new picture cannot stream
+    in tile-by-tile over a blank canvas.
+    """
+    from engine.cache import residency as residency_module
+
+    monkeypatch.setattr(residency_module, "TILE_UPLOAD_BUDGET_PER_CALL", 64)
+    image_a = Image.new("RGBA", (1200, 800), "blue")
+    image_b = Image.new("RGBA", (1200, 800), "red")
+    update_calls: list = []
+    widget = _widget(stored0=image_a, update_calls=update_calls)
+    resources = _resources()
+    tile_service = TileTextureService(max_tile_extent=512)
+    updates = MagicMock()
+    base_image = SimpleNamespace(
+        letterbox1=(0.0, 0.0, 1.0, 1.0),
+        letterbox2=(0.0, 0.0, 1.0, 1.0),
+        zoom=1.0,
+        pan_offset_x=0.0,
+        pan_offset_y=0.0,
+    )
+    resources.residency.realize_tile_plan(
+        tile_service, widget, ("stored_0", "stored_1"), base_image, updates
+    )
+    total = len(tile_service.visible_tiles("stored_0"))
+    assert total > 2
+
+    monkeypatch.setattr(residency_module, "TILE_UPLOAD_BUDGET_PER_CALL", 2)
+    widget.runtime_state._stored_pil_images = [image_b, image_b]
+    widget.runtime_state._texture_upload_cache.clear()
+    widget.runtime_state._qimage_by_uid_cache.clear()
+    resources.residency.realize_tile_plan(
+        tile_service, widget, ("stored_0", "stored_1"), base_image, updates
+    )
+    assert "stored_0" in resources.residency.last_content_replaced_keys
+    resident = {
+        index
+        for index in tile_service.visible_tiles("stored_0")
+        if tile_service.is_resident("stored_0", index)
+    }
+    assert len(resident) == total, (
+        "a foreign preview replacement must upload its full visible grid in "
+        f"one call, got {len(resident)}/{total} with a budget of 2"
+    )
+
+
 def test_first_call_uploads_at_most_the_budget(tmp_path, monkeypatch):
     # Exercises the budget-truncation logic itself, independent of whatever
     # TILE_UPLOAD_BUDGET_PER_CALL production tuning happens to be (64 at

@@ -57,12 +57,20 @@ _TILE_PREFETCH_BUDGET_PER_CALL = 8
 @dataclass(frozen=True)
 class ResidencySpec:
     """One key's worth of residency work for this call, resolved by the
-    tab-specific subclass before handing off to ``realize_specs``."""
+    tab-specific subclass before handing off to ``realize_specs``.
+
+    ``atomic_upload``: the key just replaced its displayed picture with a
+    different one. Its missing target tiles are uploaded in this single call
+    (ignoring the per-call count/time budgets) so the new picture appears
+    complete in one frame instead of streaming in tile-by-tile over a blank
+    canvas.
+    """
 
     key: object
     grid: UniformTileGrid
     visible_rect: object
     crop_source: object
+    atomic_upload: bool = False
 
 
 @dataclass
@@ -173,8 +181,13 @@ class TileResidencyRealizerBase:
             # not be evicted, or a budget-starved source could never make
             # progress (evict-then-reselect thrash).
             protected_by_key[spec.key] = target
+            _atomic_upload = bool(getattr(spec, "atomic_upload", False))
             batch, missing_count = plan_key_upload(
-                tile_service, spec.key, target, spec.visible_rect, budget_per_call
+                tile_service,
+                spec.key,
+                target,
+                spec.visible_rect,
+                (len(target) + 1) if _atomic_upload else budget_per_call,
             )
             key_incomplete = len(batch) < missing_count
             if key_incomplete:
@@ -194,6 +207,7 @@ class TileResidencyRealizerBase:
                     "exhausted": False,
                     "uploaded": set(),
                     "incomplete": key_incomplete,
+                    "atomic": _atomic_upload,
                 }
             )
 
@@ -214,11 +228,13 @@ class TileResidencyRealizerBase:
                 if _w["exhausted"] or _offset >= len(_batch):
                     continue
                 _all_done = False
-                if deadline.stop_before(_offset):
+                if not _w.get("atomic", False) and deadline.stop_before(_offset):
                     # Time budget exhausted mid-batch: whatever's left in
                     # `batch` stays un-uploaded and gets reconsidered on the
                     # next call via `protected_by_key` (already set to the
-                    # full `target` above).
+                    # full `target` above). Atomic picture replacements ignore
+                    # the deadline: a partial new picture over a dropped old
+                    # baseline is the visible load flicker.
                     more_tiles_pending = True
                     _w["incomplete"] = True
                     _w["exhausted"] = True
