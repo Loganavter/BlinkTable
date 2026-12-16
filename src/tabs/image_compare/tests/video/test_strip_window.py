@@ -1206,3 +1206,110 @@ def test_a_prepared_placeholder_is_not_cached():
     assert report.planned == 7
     assert cache.level_tiles(strip_level_of(cache, (160, 90))) == 7
     assert report.examined == 8
+
+
+# ---------------------------------------------------------------------------
+# Opaque pixels: a QRhiWidget under a translucent CSD shell must never present
+# alpha < 255, or the strip row punches a see-through desktop hole while the
+# video editor's previews are still arriving (Windows/D3D compositing).
+# ---------------------------------------------------------------------------
+
+
+def test_placeholder_rgba_is_opaque():
+    """A missing frame is an OPAQUE empty cell, never a transparent hole."""
+    assert PLACEHOLDER_RGBA[3] == 255
+
+
+def test_strip_pass_begins_with_an_opaque_clear(monkeypatch):
+    """The pass's clear color is the contract: alpha must be 255."""
+    from tabs.image_compare.services.video_snapshot_rendering import strip_pass
+
+    class _Batch:
+        pass
+
+    class _Rhi:
+        def nextResourceUpdateBatch(self):
+            return _Batch()
+
+    class _Array:
+        def ensure_array_pipeline(self, target):
+            pass
+
+        def _ensure_tile_array(self, index):
+            pass
+
+    class _CommandBuffer:
+        def __init__(self):
+            self.clear_colors = []
+
+        def beginPass(self, target, clear_color, depth_stencil, batch):
+            self.clear_colors.append(clear_color)
+
+        def endPass(self):
+            pass
+
+    window = _build(4)
+    resources = strip_pass.StripPassResources(_Rhi())
+    resources._array = _Array()
+    resources._srbs = [object()] * len(window.tiles)
+    # The clear is the only thing under test: stub the resource/draw setup so
+    # no live QRhi is needed and beginPass is the sole observable call.
+    for name in (
+        "_ensure_samplers",
+        "_ensure_array",
+        "_ensure_vertex_buffer",
+        "_ensure_tile_buffers",
+        "_upload",
+        "_stage_dividers",
+        "_stage_tile_uniforms",
+        "_record",
+    ):
+        monkeypatch.setattr(resources, name, lambda *_a, **_k: None)
+
+    command_buffer = _CommandBuffer()
+    resources.render(object(), window, window.tile_service, command_buffer, False)
+
+    assert command_buffer.clear_colors
+    assert command_buffer.clear_colors[0].alpha() == 255
+
+
+def test_opaque_clear_color_never_has_alpha_below_255():
+    """Fail-open: a transparent or invalid color becomes an opaque clear."""
+    from PySide6.QtGui import QColor
+
+    from tabs.image_compare.services.video_snapshot_rendering.strip_pass import (
+        opaque_clear_color,
+    )
+
+    assert opaque_clear_color().alpha() == 255
+    resolved = opaque_clear_color(QColor(10, 20, 30, 0))
+    assert resolved.alpha() == 255
+    assert (resolved.red(), resolved.green(), resolved.blue()) == (10, 20, 30)
+    half = opaque_clear_color(QColor(10, 20, 30, 128))
+    assert half.alpha() == 255
+
+
+def test_render_window_forwards_the_clear_color_to_the_pass(monkeypatch):
+    """The public render entry passes the theme color through to the pass."""
+    from PySide6.QtGui import QColor
+
+    from tabs.image_compare.services.video_snapshot_rendering import (
+        strip_pass as pass_module,
+        strip_window as window_module,
+    )
+
+    window = _build(2)
+    captured: list = []
+
+    def _fake_render(target, built, *, rhi, tile_service, command_buffer,
+                     never_shown, clear_color):
+        captured.append(clear_color)
+
+    monkeypatch.setattr(pass_module, "render_strip_window", _fake_render)
+    color = QColor(30, 40, 50, 255)
+    window_module.render_window(
+        object(), window, rhi=object(), command_buffer=object(), clear_color=color
+    )
+
+    assert captured == [color]
+    assert window.applied is True

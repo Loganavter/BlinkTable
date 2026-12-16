@@ -45,6 +45,23 @@ _DIVIDER_SHADER_DIR = _TAB_ROOT / "canvas" / "features" / "divider" / "shaders"
 # Small shared helpers
 # ---------------------------------------------------------------------------
 
+#: Fail-open clear for a strip QRhiWidget under a translucent/CSD shell. A pass
+#: that clears with alpha < 255 composites as a see-through desktop hole on
+#: Windows/D3D, so an unresolved/transparent color is always forced opaque.
+_OPAQUE_CLEAR_FALLBACK_RGBA = (10, 10, 10, 255)
+
+
+def opaque_clear_color(color=None):
+    """Return ``color`` with alpha forced to 255 (or the opaque fallback)."""
+    from PySide6.QtGui import QColor
+
+    if isinstance(color, QColor) and color.isValid():
+        out = QColor(color)
+    else:
+        out = QColor(*_OPAQUE_CLEAR_FALLBACK_RGBA)
+    out.setAlpha(255)
+    return out
+
 
 def _load_ic_shader(name: str):
     """The tab's own compiled shader (base_array.vert/.frag) — no copy."""
@@ -667,8 +684,9 @@ class StripPassResources:
         tile_service,
         command_buffer,
         never_shown: bool,
+        clear_color=None,
     ) -> None:
-        from PySide6.QtGui import QColor, QRhiDepthStencilClearValue
+        from PySide6.QtGui import QRhiDepthStencilClearValue
 
         self._target = target
         self._ensure_samplers()
@@ -687,7 +705,7 @@ class StripPassResources:
 
         command_buffer.beginPass(
             target,
-            QColor(0, 0, 0, 0),
+            opaque_clear_color(clear_color),
             QRhiDepthStencilClearValue(1.0, 0),
             cursor.batch,
         )
@@ -754,6 +772,7 @@ def render_strip_window(
     tile_service=None,
     command_buffer=None,
     never_shown: bool = False,
+    clear_color=None,
 ) -> None:
     """Record the window's single pass into ``target``.
 
@@ -778,7 +797,7 @@ def render_strip_window(
             "was packed against: layers would be read from the wrong allocator"
         )
     resources = _pass_for(rhi)
-    resources.render(target, window, service, command_buffer, never_shown)
+    resources.render(target, window, service, command_buffer, never_shown, clear_color)
 
 
 __all__ = [
@@ -786,6 +805,7 @@ __all__ = [
     "UploadedSides",
     "forget_uploads",
     "framebuffer_rects",
+    "opaque_clear_color",
     "pad_uniform_block",
     "placed_tile_rects",
     "release_window_resources",

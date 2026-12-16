@@ -57,9 +57,12 @@ DEFAULT_TILE = (160, 90)
 LAYER_PX = 256
 #: QRhi requires dynamic uniform-buffer bindings to be 256-byte aligned.
 UNIFORM_STRIDE = 256
-#: What a placeholder tile draws. Fully transparent is the strip's own clear
-#: colour, so "no frame here" reads as an empty cell and never as a frame.
-PLACEHOLDER_RGBA = (0, 0, 0, 0)
+#: Fail-open pixels for a missing frame. A strip QRhiWidget sits under a
+#: translucent/CSD shell: a placeholder with alpha < 255 would present a
+#: see-through desktop hole while the editor's previews are still pending, so
+#: an empty cell is always opaque (the band host overrides this with the
+#: theme's track/background color at build time).
+PLACEHOLDER_RGBA = (10, 10, 10, 255)
 
 
 class StripWindowError(RuntimeError):
@@ -762,8 +765,9 @@ def _placeholder_tile(
     tile_w: int,
     tile_h: int,
     reason: str,
+    rgba: tuple[int, int, int, int] = PLACEHOLDER_RGBA,
 ) -> StripTile:
-    flat = Image.new("RGBA", (int(tile_w), int(tile_h)), PLACEHOLDER_RGBA)
+    flat = Image.new("RGBA", (int(tile_w), int(tile_h)), rgba)
     return StripTile(
         index=index,
         block=block,
@@ -789,6 +793,7 @@ def _plan_tile(
     tile_h: int,
     request,
     planner,
+    placeholder_rgba: tuple[int, int, int, int] = PLACEHOLDER_RGBA,
 ) -> StripTile:
     """One block planned (or its own fail-closed placeholder tile).
 
@@ -809,7 +814,7 @@ def _plan_tile(
     if pair is None:
         return _placeholder_tile(
             0, block, timestamp, rect, tile_w, tile_h,
-            pair_reason or reason or "no source",
+            pair_reason or reason or "no source", rgba=placeholder_rgba,
         )
     image1, image2 = pair
     plan = None
@@ -818,13 +823,15 @@ def _plan_tile(
         plan = getattr(prepared, "plan", prepared)
     except Exception as exc:
         return _placeholder_tile(
-            0, block, timestamp, rect, tile_w, tile_h, f"plan failed: {exc}"
+            0, block, timestamp, rect, tile_w, tile_h,
+            f"plan failed: {exc}", rgba=placeholder_rgba,
         )
     plan_image1 = _pil_image(getattr(plan, "image1", image1))
     plan_image2 = _pil_image(getattr(plan, "image2", image2))
     if plan_image1 is None or plan_image2 is None:
         return _placeholder_tile(
-            0, block, timestamp, rect, tile_w, tile_h, "plan carries no pixels"
+            0, block, timestamp, rect, tile_w, tile_h,
+            "plan carries no pixels", rgba=placeholder_rgba,
         )
     return StripTile(
         index=0,
@@ -857,6 +864,7 @@ def build_window(
     layer_px: int = LAYER_PX,
     tile_cache: "StripTileCache | None" = None,
     dpr: float = 1.0,
+    placeholder_rgba: tuple[int, int, int, int] | None = None,
 ) -> StripWindow:
     """Plan + pack ``count`` visible blocks starting at ``first_block``.
 
@@ -938,7 +946,10 @@ def build_window(
                 continue
         window.cache_misses += 1
         tile = _plan_tile(
-            recording, block, timestamp, rect, tile_w, tile_h, request, planner
+            recording, block, timestamp, rect, tile_w, tile_h, request, planner,
+            placeholder_rgba=(
+                PLACEHOLDER_RGBA if placeholder_rgba is None else placeholder_rgba
+            ),
         )
         tile.index = index
         tiles.append(tile)
@@ -1582,6 +1593,7 @@ def render_window(
     tile_service=None,
     command_buffer=None,
     never_shown: bool = False,
+    clear_color=None,
 ) -> None:
     """Draw ``window`` into ``target``: one pass, N viewports, no readback.
 
@@ -1604,6 +1616,7 @@ def render_window(
         tile_service=tile_service,
         command_buffer=command_buffer,
         never_shown=never_shown,
+        clear_color=clear_color,
     )
     window.applied = True
 
