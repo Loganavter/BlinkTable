@@ -226,6 +226,21 @@ def test_click_to_hide_guides_drives_button_value_to_zero(qtbot, qapp):
         "the click must drive the value to the hidden state too; "
         f"checked icon beside digit {button.get_value()} is a desync"
     )
+    # Keep the press-opened pill assertions before _hide_flyout(): dismissing
+    # the pill is the other path this task fixed and would hide the control
+    # under test here.
+    flyout = button._flyout
+    assert flyout is not None and flyout.isVisible(), (
+        "the press-opened value pill is still on screen after the click"
+    )
+    assert flyout._label.text() == "", (
+        "the visible value pill kept the stale pre-toggle digit after the "
+        "guides button was hidden"
+    )
+    assert not flyout._label.pixmap().isNull(), (
+        "the visible pill must refresh to the zero/hidden icon instead of "
+        "leaving the old value text"
+    )
     button._hide_flyout()
     value_region = button.region("value")
     assert value_region is not None

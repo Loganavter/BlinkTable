@@ -280,9 +280,10 @@ def build_save_view_row(dialog) -> None:
     """Save the region the viewport shows (zoom + pan), at native density.
 
     Same shape as "crop to images": toolkit ``CheckBox``, tagged for Find
-    Action, tooltip spelling out what the option changes. Hidden unless the tab
-    reports a visible-view rect — the rect is tab-owned, so a tab that cannot
-    report one must not offer the option.
+    Action, tooltip spelling out what the option changes. Kept visible but
+    disabled unless the tab reports a visible-view rect — the rect is
+    tab-owned, so a tab that cannot report one must not silently offer a
+    no-op while the option must stay discoverable beside its siblings.
 
     The tag mirrors the sibling option's (also a member of no search group):
     the palette lists dialog chrome per group, and these two frame options

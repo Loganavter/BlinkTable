@@ -260,8 +260,6 @@ class ImageLoadService:
 
         def _on_ready(slot_id: Any, ready_path: Any, result: Any) -> None:
             delivered.append("ready")
-            _pop_service_key()
-            _pop_alias()
             try:
                 from PySide6.QtGui import QImage as _QImage
             except Exception:
@@ -270,6 +268,15 @@ class ImageLoadService:
                 is_preview = isinstance(result, _QImage)
             except Exception:
                 is_preview = False
+            # Preview delivery is only the first stage: the seam immediately
+            # queues the full-res worker. Keep the single-flight entries alive
+            # until the full result/error lands, so a cross-slot document
+            # resync while the full-res decode is in flight still sees this
+            # path as loading and never dispatches the destructive slot clear
+            # (nor starts a duplicate full decode).
+            if not is_preview:
+                _pop_service_key()
+                _pop_alias()
             try:
                 from tabs.image_compare.use_cases import image_decode as _decode
             except Exception:

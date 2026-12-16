@@ -445,3 +445,37 @@ def test_export_button_keeps_natural_width_when_row_is_narrow(monkeypatch):
         assert overlay.x() + overlay.width() <= button.width()
     finally:
         _destroy(dialog)
+
+
+def test_export_button_spans_the_settings_form_row(monkeypatch, qapp):
+    """The export CTA fills the settings form width (not a small pill).
+
+    A natural-width minimum alone left the button at ~124 px on the panel's
+    left edge while every field row spanned the panel. The CTA must expand
+    across the same content width as the tab strip, with the overlay still
+    anchored inside it.
+    """
+    dialog = _build_editor(monkeypatch, BIG_SCREEN)
+    try:
+        _show(dialog)
+        drain_until_stable(
+            qapp,
+            lambda: (
+                dialog.settings_panel.width(),
+                dialog.tabs.width(),
+                dialog.btn_export.width(),
+            ),
+        )
+        button = dialog.btn_export
+        assert button.width() >= dialog.tabs.width() - 1, (
+            f"export button {button.width()} px is narrower than the form "
+            f"row {dialog.tabs.width()} px — the CTA is still compressed"
+        )
+        assert button.width() > button.sizeHint().width(), (
+            "the button should expand past its minimal natural width"
+        )
+        overlay = dialog.btn_stop_export
+        assert overlay.x() >= 0
+        assert overlay.x() + overlay.width() <= button.width()
+    finally:
+        _destroy(dialog)
