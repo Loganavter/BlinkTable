@@ -314,8 +314,9 @@ def test_ic_scene_lists_every_magnifier_instance_including_hidden(qapp, tmp_path
     assert {pane["space"] for pane in scene["panes"]} == {SPACE_CANVAS_PX}
     assert [pane["slot"] for pane in scene["panes"]] == [1, 2]
     assert scene["dividers"][0]["space"] == SPACE_CANVAS_PX
-    assert scene["dividers"][0]["thickness_space"] == "widget_px", (
-        "the divider width setting is a widget-px value, not canvas px"
+    assert scene["dividers"][0]["thickness_space"] == "canvas_px", (
+        "the divider width setting is authored in canvas px and scaled by the "
+        "content display transform at paint time"
     )
     assert scene["transform"]["camera"]["space"] == SPACE_RELATIVE
 

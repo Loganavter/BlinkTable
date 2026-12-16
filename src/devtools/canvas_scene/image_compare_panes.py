@@ -138,10 +138,10 @@ def _ic_dividers(
             "pos": _num(line["pos"]),
             "space": SPACE_CANVAS_PX,
             "thickness": float(max(0, thickness)),
-            # The thickness setting is a widget-px width used verbatim by the
-            # divider pass (``src/tabs/image_compare/canvas/features/divider/overlay_model.py:75``); reporting it as
-            # canvas px would be a unit lie.
-            "thickness_space": SPACE_WIDGET_PX,
+            # The thickness setting is authored in canvas/source px and
+            # scaled by the fit-to-widget x camera zoom display transform when
+            # the divider pass paints it (divider/overlay_model.py).
+            "thickness_space": SPACE_CANVAS_PX,
             "visible": painted,
             "source": "ic_divider_feature",
             "state_materialized": materialized,
