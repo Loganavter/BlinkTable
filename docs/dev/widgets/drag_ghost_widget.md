@@ -15,8 +15,10 @@ Source: `src/ui/widgets/drag_ghost_widget.py`
 `set_pixmap(pixmap)` sets the ghost image; `setOpacity` controls
 translucency; `move(QPoint)` takes **global** coordinates and maps them into
 the parent (`mapFromGlobal`), while non-`QPoint` args go to `QWidget.move` as
-usual. `make_count_slot_pixmap` builds the "N items" slot badge for
-multi-select drags.
+usual. Image previews and the multi-select count badge come from the single
+owner `ui/widgets/image_ghost_center.py` (`image_ghost_for_path(s)`,
+`compose_image_ghost`, `set_drag_source_active`), shared by gallery card
+drags, Image Compare list-row drags, Multi Compare slot drags and Image Carry.
 
 ## Inspection
 

@@ -18,7 +18,7 @@ from core.log_names import APP_LOGGER_NAME
 
 logger = logging.getLogger(APP_LOGGER_NAME)
 
-_PREVIEW_WIDTH = 160
+_PREVIEW_WIDTH = 112
 
 
 class ImageCarryService(QObject):
@@ -60,6 +60,7 @@ class ImageCarryService(QObject):
         paths: list[str | Path],
         *,
         pixmap: QPixmap | None = None,
+        image=None,
         hotspot: QPointF | None = None,
         tab_hint: bool = True,
     ) -> bool:
@@ -79,9 +80,23 @@ class ImageCarryService(QObject):
             logger.warning("ImageCarryService.begin: no existing file paths")
             return False
 
-        preview = pixmap
+        from ui.widgets.image_ghost_center import (
+            compose_image_ghost,
+            image_ghost_for_path,
+            image_ghost_for_pixel_source,
+            image_ghost_placeholder,
+        )
+
+        count = len(resolved)
+        preview = None
+        if pixmap is not None and not pixmap.isNull():
+            preview = compose_image_ghost(pixmap, count)
+        if (preview is None or preview.isNull()) and image is not None:
+            preview = image_ghost_for_pixel_source(image, count=count)
         if preview is None or preview.isNull():
-            preview = preview_pixmap_for_path(resolved[0])
+            preview = image_ghost_for_path(resolved[0], count=count)
+        if preview is None or preview.isNull():
+            preview = image_ghost_placeholder(count)
         if preview is None or preview.isNull():
             logger.warning("ImageCarryService.begin: could not build preview")
             return False
@@ -274,25 +289,15 @@ def _schedule_pending_insert(session_type: str, paths: list[Path]) -> bool:
 
 
 def preview_pixmap_for_path(path: Path, *, width: int = _PREVIEW_WIDTH) -> QPixmap:
-    pix = QPixmap(str(path))
-    if pix.isNull():
-        return pix
-    return pix.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation)
+    from ui.widgets.image_ghost_center import image_ghost_preview_for_path
+
+    return image_ghost_preview_for_path(path, edge=width)
 
 
 def preview_pixmap_from_pixel_source(image, *, width: int = _PREVIEW_WIDTH) -> QPixmap:
-    if image is None:
-        return QPixmap()
-    try:
-        from engine.store.tiled_pixel_store import qimage_from_pixel_source
+    from ui.widgets.image_ghost_center import image_ghost_preview_from_pixel_source
 
-        qimg = qimage_from_pixel_source(image)
-        return QPixmap.fromImage(qimg).scaledToWidth(
-            width, Qt.TransformationMode.SmoothTransformation
-        )
-    except Exception:
-        logger.exception("preview_pixmap_from_pixel_source failed")
-        return QPixmap()
+    return image_ghost_preview_from_pixel_source(image, edge=width)
 
 
 def begin_image_carry(
@@ -312,7 +317,4 @@ def begin_image_carry(
     except RuntimeError:
         logger.warning("ImageCarryService unavailable")
         return False
-    preview = pixmap
-    if (preview is None or preview.isNull()) and image is not None:
-        preview = preview_pixmap_from_pixel_source(image)
-    return service.begin(paths, pixmap=preview, tab_hint=tab_hint)
+    return service.begin(paths, pixmap=pixmap, image=image, tab_hint=tab_hint)
