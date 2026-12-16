@@ -80,6 +80,14 @@ def _toggle_active_magnifier_laser(presenter, enabled: bool) -> None:
             toggle_cmd = registry().get_feature_command_by_alias("viewport.toggle_enabled")
         if toggle_cmd is not None:
             toggle_cmd(store, enabled)
+    # The toggle command mutates the Store without emitting state_changed
+    # (command_viewport_toggle_guides), so the generic toolbar fanout does not
+    # run for this click. Project the new state onto the button here: the
+    # native click flips `checked` on its own, but `value` is a separate
+    # projection, and leaving it at 1 gives a hidden icon beside the old digit.
+    # sync writes both with signals blocked / emit_signal=False, so it cannot
+    # feed back into this toggle.
+    sync_guides_toolbar_state(presenter)
 
 
 def _resolve_laser_underline_qcolor(presenter, fallback_state) -> object:

@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint
-from PySide6.QtGui import QEnterEvent
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QEnterEvent, QWheelEvent
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from ui.widgets.scroll_value_button import ScrollValueButton
+
+
+def _value_rows(button: ScrollValueButton):
+    region = button.region("value")
+    if region is None:
+        return None
+    return [getattr(row, "text", None) for row in (getattr(region, "rows", None) or [])]
 
 
 def _enter(button: ScrollValueButton, pos: QPoint) -> None:
@@ -241,3 +249,117 @@ def test_value_flyout_label_reflows_after_live_scale_change(qtbot):
         assert flyout.sizeHint().width() > flyout._label.width()
     finally:
         UiScale.get_instance().set_factor(1.0)
+
+
+def _wheel(button: ScrollValueButton, delta: int) -> None:
+    pos = QPoint(button.rect().center())
+    event = QWheelEvent(
+        pos.toPointF(),
+        button.mapToGlobal(pos),
+        QPoint(0, 0),
+        QPoint(0, delta),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    button.wheelEvent(event)
+
+
+def _wheel_up(button: ScrollValueButton) -> None:
+    _wheel(button, 120)
+
+
+def test_flyout_hidden_outside_anchor_restores_in_button_digit(qtbot, qapp):
+    """A pill dismissed by the flyout controller (or another flyout's group
+    policy) must settle the anchor: its in-button digit comes back.
+
+    The anchor suppresses the digit while ``_is_scrolling`` is True. Only
+    ``_hide_flyout`` clears that flag — an external ``hide()`` of the pill
+    bypasses it, so the popup vanishes while the lower value region stays
+    blank. This is the post-wheel symptom the owner reported.
+    """
+    host = QWidget()
+    host.resize(240, 140)
+    layout = QVBoxLayout(host)
+    layout.setContentsMargins(20, 20, 20, 20)
+    sibling = QWidget()
+    sibling.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    layout.addWidget(sibling)
+    button = ScrollValueButton(icon=None, min_value=0, max_value=10, start=4, parent=host)
+    layout.addWidget(button)
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+
+    # Hover split with no mouse-focus grant: the wheel preview is transient.
+    pos = button.rect().center()
+    local = pos.toPointF()
+    qapp.sendEvent(button, QEnterEvent(local, local, button.mapToGlobal(pos)))
+    qapp.processEvents()
+    assert button._hovered_split is True
+    assert _value_rows(button) == ["4"]
+
+    _wheel_up(button)
+    qapp.processEvents()
+    pill = button._flyout
+    assert pill is not None and button._is_scrolling is True
+    assert _value_rows(button) == [], "the pill mirrors the value while shown"
+
+    # The app dismisses flyouts from outside the anchor (global press,
+    # group-show policy); that path calls hide() on the pill itself.
+    pill.hide()
+    qtbot.waitUntil(lambda: not pill.isVisible(), timeout=2000)
+
+    assert button._is_scrolling is False, "the anchor must settle when its pill hides"
+    assert _value_rows(button) == ["5"], "the digit must reappear inside the button"
+
+
+def test_zero_state_stays_zero_when_flyout_hidden_outside_anchor(qtbot, qapp):
+    """Same external-hide path in the zero/'hidden' state: the value region
+    must show zero_icon, never resurrect a stale digit, and the underline
+    family must stay hidden.
+    """
+    host = QWidget()
+    host.resize(240, 140)
+    layout = QVBoxLayout(host)
+    layout.setContentsMargins(20, 20, 20, 20)
+    sibling = QWidget()
+    sibling.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    layout.addWidget(sibling)
+    button = ScrollValueButton(
+        icon=None,
+        min_value=0,
+        max_value=10,
+        start=0,
+        zero_icon="divider_hidden",
+        show_underline=True,
+        parent=host,
+    )
+    layout.addWidget(button)
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    button._set_hover_split(True)
+    qapp.processEvents()
+    assert button._is_at_zero() is True
+    assert button._show_underline is False
+
+    # A wheel nudge that stays clamped at the hidden value still raises the
+    # pill (the zero-icon preview), so it exercises the same external-hide path.
+    _wheel(button, -120)
+    qapp.processEvents()
+    assert button.get_value() == 0
+    pill = button._flyout
+    assert pill is not None and button._is_scrolling is True
+
+    pill.hide()
+    qtbot.waitUntil(lambda: not pill.isVisible(), timeout=2000)
+
+    assert button._is_scrolling is False
+    assert button._is_at_zero() is True
+    assert button._show_underline is False, "the zero underline family must stay hidden"
+    value_region = button.region("value")
+    assert value_region is not None
+    assert [getattr(row, "text", None) for row in (getattr(value_region, "rows", None) or [])] == []
+    assert value_region.icon == "divider_hidden"

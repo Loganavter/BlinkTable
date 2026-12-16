@@ -63,6 +63,17 @@ The digit capsule drawn over the underline uses the same ordered background
 stack as the button (base + the group's hover/checked wash), so it reads as
 part of the control, not a floating chip.
 
+### Pill dismissal settles the in-button digit
+
+While the pill is up the in-button digit is suppressed (`_is_scrolling`).
+Every route that hides the pill must clear that flag through the anchor's
+`_hide_flyout()` — including dismissals that bypass the anchor's own timers
+and key handlers: the flyout controller's outside-press sweep, another
+flyout's group-show policy, and window deactivation. `_ScrollValueFlyout`
+notifies its anchor from `hideEvent`, so the digit returns in the zero and
+non-zero states alike (the zero state keeps `zero_icon`, never a stale digit).
+`_hide_flyout()` is re-entrancy-guarded against that notification.
+
 The control itself carries no colour; the **consumers** wire `rightClicked`
 to the colour picker of the element it sizes (divider/guide colour), which is
 exactly why `Enter` was pointed at that signal.
