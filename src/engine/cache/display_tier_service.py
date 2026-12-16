@@ -537,12 +537,17 @@ def upload_pil_images(
         and _raw2 is None
         and source_image1 is not None
         and source_image2 is not None
-        and _s1[0] > 0
-        and _s1[1] > 0
-        and _s2[0] > 0
-        and _s2[1] > 0
+        and _f1[0] > 0
+        and _f1[1] > 0
+        and _f2[0] > 0
+        and _f2[1] > 0
     ):
-        _envelope_dims = (int(_s1[0]), int(_s1[1]), int(_s2[0]), int(_s2[1]))
+        # ``_f1/_f2`` are the header-probed ORIGINAL source dims when the
+        # file exists (``_full_size``), not ``source_image`` tier dims: during
+        # the preview phase source_image1/2 may be canvas-sized preview
+        # QImages whose max envelope has a different aspect than the source
+        # pair, making the letterbox jump when the unified store lands.
+        _envelope_dims = (int(_f1[0]), int(_f1[1]), int(_f2[0]), int(_f2[1]))
     # Box tuples join the change signatures so a late box arrival (cold
     # cache -> warmed) re-drives geometry + uploads like any content swap.
     _sig_boxes = (

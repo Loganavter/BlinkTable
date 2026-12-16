@@ -309,6 +309,44 @@ def build_canvas_plan(
         _sw2, _sh2 = _w(_src2), _h(_src2)
         _guess1 = _is_preview_basis(_src1)
         _guess2 = _is_preview_basis(_src2)
+
+        # A preview QImage is normalised to the canvas preview bucket, so its
+        # own dims are only an aspect-preserving guess, not the source frame.
+        # The file header gives the true dims (and hence the true envelope)
+        # before the full store exists. Without this both-preview pair used the
+        # square(ish) max of the two preview tiles as its canvas basis, then
+        # jumped to max(source_w) x max(source_h) when the unified store
+        # landed -- the visible load/resize flicker.
+        def _live_source_dims(slot_number: int):
+            if _boxed is not None:
+                return None
+            try:
+                from tabs.image_compare.canvas.texture_parts.crop_clip import (
+                    original_size_for_path,
+                )
+                _doc_live = store.get_session_state_slot("document")
+                _path_live = (
+                    getattr(_doc_live, "image1_path", None)
+                    if slot_number == 1
+                    else getattr(_doc_live, "image2_path", None)
+                )
+                _dims = original_size_for_path(_path_live) if _path_live else None
+                if _dims is not None and int(_dims[0]) > 0 and int(_dims[1]) > 0:
+                    return (int(_dims[0]), int(_dims[1]))
+            except Exception:
+                pass
+            return None
+
+        if _guess1:
+            _orig1 = _live_source_dims(1)
+            if _orig1 is not None:
+                _sw1, _sh1 = _orig1
+                _guess1 = False
+        if _guess2:
+            _orig2 = _live_source_dims(2)
+            if _orig2 is not None:
+                _sw2, _sh2 = _orig2
+                _guess2 = False
         _has_pair = _src1 is not None and _src2 is not None
         if _boxed is None and _has_pair and _guess1 != _guess2:
             envelope_hold = True
