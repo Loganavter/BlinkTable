@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QTimer, Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDialog, QWidget
 from sli_ui_toolkit.managers import FlyoutManager
 
@@ -42,11 +42,18 @@ def _run_deactivate(
 
     ran = []
 
-    def _single_shot(_ms, fn):
-        ran.append(fn)
-        fn()
+    class _StubQTimer:
+        @staticmethod
+        def singleShot(_ms, fn):
+            ran.append(fn)
+            fn()
 
-    monkeypatch.setattr(QTimer, "singleShot", _single_shot)
+    # Patch the manager module's local binding, not the shared QTimer class:
+    # a global singleShot patch can swallow unrelated zero-timers such as the
+    # toolkit UiMetrics coalesced flush.
+    import sli_ui_toolkit.ui.managers.flyout_manager as flyout_manager_mod
+
+    monkeypatch.setattr(flyout_manager_mod, "QTimer", _StubQTimer)
 
     event = QEvent(QEvent.Type.WindowDeactivate)
     manager.eventFilter(qapp, event)
