@@ -121,6 +121,9 @@ def _install_render_stubs(monkeypatch, renderer, canvas, now, scheduled):
         lod_mod, "time", SimpleNamespace(monotonic=lambda: now[0])
     )
     monkeypatch.setattr(
+        renderer_mod, "time", SimpleNamespace(monotonic=lambda: now[0])
+    )
+    monkeypatch.setattr(
         renderer_mod,
         "QTimer",
         SimpleNamespace(
@@ -188,15 +191,14 @@ def test_request_lod_settle_rekick_schedules_one_deferred_frame(monkeypatch):
     )
     assert seam(canvas) is True
     assert len(scheduled) == 1
+    # Coalesced while the timer is already outstanding.
+    assert seam(canvas) is False
+    assert len(scheduled) == 1
     delay_ms, fire = scheduled[0]
     assert 1 <= delay_ms <= 100
     updates_before = canvas.updated
     fire()
     assert canvas.updated == updates_before + 1
-
-    # Coalesced while the timer is already outstanding.
-    assert seam(canvas) is False
-    assert len(scheduled) == 1
 
     # No pending change / already committed -> no repaint request.
     renderer._lod_pending_keys = renderer._lod_committed_keys
@@ -232,7 +234,7 @@ def test_single_zoom_reset_from_10_to_100_promotes_fit_lod(monkeypatch):
     # That single repaint re-resolves raw keys to FIT but the settle window
     # keeps the committed level on COARSE -- and must schedule the deferred
     # settle frame.
-    now[0] += 10.0
+    now[0] += 0.010  # 10 ms after the coarse frame
     _render_frame(renderer, canvas)
     assert renderer._lod_committed_keys == COARSE
     assert scheduled, (
@@ -243,7 +245,7 @@ def test_single_zoom_reset_from_10_to_100_promotes_fit_lod(monkeypatch):
     assert 1 <= delay_ms <= 100
 
     # The deferred settle frame fires after the window and commits FIT.
-    now[0] += 100.0
+    now[0] += (delay_ms + 1) / 1000.0
     fire()
     assert canvas.updated == updates_before + 2
     _render_frame(renderer, canvas)
@@ -267,24 +269,24 @@ def test_continuous_zoom_debounce_still_waits_for_stable_target(monkeypatch):
     assert renderer._lod_committed_keys == COARSE
     scheduled.clear()
 
-    # Burst step 1: raw target MID at t=110 -> held, timer armed for 100 ms.
-    now[0] = 110.0
+    # Burst step 1: raw target MID at t=+10 ms -> held, timer armed for 100 ms.
+    now[0] = 100.010
     set_zoom_level(canvas, 0.25)
     _render_frame(renderer, canvas)
     assert renderer._lod_committed_keys == COARSE
     assert len(scheduled) == 1
 
-    # Burst step 2 at t=140: raw target FIT resets the settle clock; the
+    # Burst step 2 at t=+40 ms: raw target FIT resets the settle clock; the
     # outstanding timer is coalesced (still one arm), committed stays COARSE.
-    now[0] = 140.0
+    now[0] = 100.040
     set_zoom_level(canvas, 1.0)
     _render_frame(renderer, canvas)
     assert renderer._lod_committed_keys == COARSE
     assert len(scheduled) == 1
 
-    # Timer fires at t=210 while the stable target is only 70 ms old: still
-    # held, and a second arm waits the remaining 30 ms.
-    now[0] = 210.0
+    # Timer fires at t=+110 ms while the stable target is only 70 ms old:
+    # still held, and a second arm waits the remaining 30 ms.
+    now[0] = 100.110
     _delay, fire = scheduled.pop(0)
     fire()
     _render_frame(renderer, canvas)
@@ -293,7 +295,7 @@ def test_continuous_zoom_debounce_still_waits_for_stable_target(monkeypatch):
     delay_ms, fire = scheduled.pop(0)
     assert 25 <= delay_ms <= 35
 
-    now[0] = 210.0 + delay_ms
+    now[0] += (delay_ms + 1) / 1000.0
     fire()
     _render_frame(renderer, canvas)
     assert renderer._lod_committed_keys == FIT
