@@ -357,9 +357,9 @@ _MIGRATED_FILES = (
     "tabs/image_gallery/services/ai_settings_store.py",
     "tabs/use_cases/session_state.py",
 )
-# ``__main__.py`` is covered by the constructor check below instead: it keeps
-# non-settings ids on the old name (RESOURCE_NAME, argv[0]) that this release
-# must not rename.
+# ``__main__.py`` is covered by the constructor check below instead; its
+# non-settings identity ids (RESOURCE_NAME, argv[0], desktop file name) follow
+# the current product name and are pinned by test_app_identity.
 
 
 def _string_constants(path: Path) -> list[str]:

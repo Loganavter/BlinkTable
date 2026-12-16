@@ -90,12 +90,6 @@ KEEPERS: dict[str, str] = {
         "upgrade copies from, once, at startup"
     ),
     # -- window / desktop identity ------------------------------------------
-    "src/__main__.py": (
-        "WM_CLASS trio (RESOURCE_NAME, argv[0]) plus setDesktopFileName: all "
-        "three now say `blinktable` and must keep agreeing with the installed "
-        "desktop-entry id (StartupWMClass) — renaming one side alone breaks "
-        "taskbar grouping"
-    ),
     "blinktable.desktop.in": (
         "registers the LEGACY MIME type application/x-improve-imgsli so files "
         "written by the pre-rename app keep opening"
@@ -151,10 +145,6 @@ KEEPERS: dict[str, str] = {
         "must keep opening"
     ),
     # -- repository / tooling prose ----------------------------------------
-    "src/devtools/context_cloc.py": (
-        "names the git checkout directory and the cloc report, i.e. repository "
-        "identity, not the product"
-    ),
     "src/devtools/docs_path_baseline.txt": (
         "generated citation baseline keyed by the .cursor rule file name"
     ),
@@ -175,26 +165,6 @@ KEEPERS: dict[str, str] = {
         "this task's scope"
     ),
     # -- MCP package (identity deliberately unchanged here) -----------------
-    "mcp-server/app/catalog.py": (
-        "SERVER_NAME is the MCP server id clients already configure; renaming "
-        "it needs a client-config migration and the file is outside this "
-        "task's scope"
-    ),
-    "mcp-server/app/README.md": (
-        "MCP package README; still documents the pre-rename cache/log paths — "
-        "STALE after this change, needs a follow-up (outside this task's file "
-        "scope)"
-    ),
-    "mcp-server/app/__init__.py": (
-        "MCP package docstring naming the app it drives (spec revision header)"
-    ),
-    "mcp-server/app/server.py": (
-        "MCP entry point: docstring, --repo-root example path and --help text "
-        "refer to the checkout directory; outside this task's scope"
-    ),
-    "mcp-server/requirements.txt": (
-        "dependency banner naming the repo the MCP server ships in"
-    ),
 }
 
 

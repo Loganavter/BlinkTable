@@ -1,4 +1,4 @@
-"""Declarative MCP surface for the Improve-ImgSLI app server.
+"""Declarative MCP surface for the BlinkTable app server.
 
 Single source of truth for the three MCP primitives — **tools**, **resources**,
 **prompts** — as plain stdlib dicts. ``protocol.py`` turns them into wire
@@ -40,11 +40,11 @@ HANDSHAKE_PROTOCOL_VERSIONS = (
 
 SUPPORTED_PROTOCOL_VERSIONS = (*HANDSHAKE_PROTOCOL_VERSIONS, *MODERN_PROTOCOL_VERSIONS)
 
-SERVER_NAME = "improve-imgsli-app"
+SERVER_NAME = "blinktable-app"
 SERVER_VERSION = "0.1.0"
 
 INSTRUCTIONS = (
-    "Drives the local Improve-ImgSLI desktop app. When a running instance is "
+    "Drives the local BlinkTable desktop app. When a running instance is "
     "attached over its in-app control socket every tool acts on that live "
     "window (results carry source='live'); otherwise the server falls back to "
     "headless operation: reads boot a throwaway snapshot and mutations start a "
