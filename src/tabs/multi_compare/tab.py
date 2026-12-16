@@ -378,25 +378,6 @@ class MultiCompareTab(TabContract):
             return ClipboardService(*args, controller=self._controller, **kwargs)
         if service_id == "requires_first_run_onboarding":
             return True
-        if service_id == "begin_pending_image_insert":
-            paths = args[0] if args else kwargs.get("paths")
-            if paths is None or self._widget is None:
-                return False
-            image_paths = [
-                p if isinstance(p, Path) else Path(p) for p in paths
-            ]
-            image_paths = _filter_image_paths(image_paths)
-            if not image_paths:
-                return False
-            # P3A: load directly like IC instead of arming begin_pending_paste
-            # (no click-to-place, no Esc cancel); carry drops carry no canvas
-            # position, so placement is auto (load_external_paths).
-            if self._controller is not None:
-                return bool(self._controller.load_external_paths(image_paths))
-            self._widget.images_dropped.emit(
-                list(image_paths), (None, False), None
-            )
-            return True
         if service_id == "toast_anchor_widget":
             # Content-below-strip contract (wave C): the toast anchor is
             # this tab's own canvas, which lives inside workspace_stack /

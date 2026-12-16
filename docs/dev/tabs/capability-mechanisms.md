@@ -141,7 +141,6 @@ session that is not the active one:
 |---|---|---|
 | `ui/main_window/project/recent.py` | `session_picker.host_chrome` | the picker's chrome is needed while another session is open |
 | `services/io/project_preview.py` | `capture_preview_image` | saving a non-active session still wants its preview |
-| `ui/main_window/tab_strip_drop.py` | `begin_pending_image_insert` | an insert is being started for a named session |
 | `plugins/onboarding/plugin.py` | `requires_first_run_onboarding` | the probe names the session it is asking about |
 
 ```python

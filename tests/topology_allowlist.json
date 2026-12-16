@@ -65,7 +65,7 @@
         "class": "PasteDirectionOverlay",
         "module": "services.system.paste_direction_overlay",
         "reason": "grandfathered-paste-direction-site-pending-insert",
-        "site": "tabs/image_compare/pending_image_insert.py",
+        "site": "tabs/image_compare/use_cases/drag_drop.py",
         "dismissal": "dismiss",
         "dismissal_proof": "direction_selected/cancelled signals close the overlay"
       },
