@@ -204,25 +204,96 @@ class DragAndDropService(QObject):
                 f"[DragAndDrop] update_drag_position: исключение при проверке переключения в DOUBLE режим: {e}"
             )
 
-        new_target = self._topmost_drop_target_at(current_pos_global)
-        if new_target is None:
-            new_target = self._registered_drop_target_at(current_pos_global)
+        self._update_drop_target(self._source_data, current_pos_global)
 
-        if self._current_target != new_target:
-            if self._current_target and hasattr(
-                self._current_target, "clear_drop_indicator"
-            ):
-                self._current_target.clear_drop_indicator()
+    def _resolve_drop_target_at(self, global_pos):
+        new_target = self._topmost_drop_target_at(global_pos)
+        if new_target is None:
+            new_target = self._registered_drop_target_at(global_pos)
+        return new_target
+
+    def _clear_current_target(self):
+        target = self._current_target
+        self._current_target = None
+        if target is None:
+            return
+        try:
+            clear = getattr(target, "clear_drop_indicator", None)
+            if callable(clear):
+                clear()
+        except RuntimeError:
+            pass
+        except Exception:
+            pass
+
+    def _update_drop_target(self, payload, global_pos) -> bool:
+        """Resolve the topmost registered target and mirror its indicator.
+
+        Shared by list-row drags and Image Carry (``update_path_drop_target``):
+        the accepted payload is the only difference between the gestures.
+        """
+        new_target = self._resolve_drop_target_at(global_pos)
+        if self._current_target is not new_target:
+            self._clear_current_target()
             self._current_target = new_target
 
-        if self._current_target and hasattr(self._current_target, "can_accept_drop"):
-            can_accept = self._current_target.can_accept_drop(self._source_data)
-            if can_accept:
-                if hasattr(self._current_target, "update_drop_indicator"):
-                    self._current_target.update_drop_indicator(current_pos_global)
-            else:
-                if hasattr(self._current_target, "clear_drop_indicator"):
-                    self._current_target.clear_drop_indicator()
+        target = self._current_target
+        if target is None or not hasattr(target, "can_accept_drop"):
+            return False
+        try:
+            can_accept = bool(target.can_accept_drop(payload))
+        except Exception:
+            can_accept = False
+        if can_accept:
+            update = getattr(target, "update_drop_indicator", None)
+            if callable(update):
+                try:
+                    update(global_pos)
+                except Exception:
+                    pass
+            return True
+        clear = getattr(target, "clear_drop_indicator", None)
+        if callable(clear):
+            try:
+                clear()
+            except Exception:
+                pass
+        return False
+
+    def _finish_current_drop(self, payload, global_pos) -> bool:
+        target = self._current_target
+        if target is None or not hasattr(target, "can_accept_drop"):
+            return False
+        try:
+            accepts = bool(target.can_accept_drop(payload))
+        except Exception:
+            accepts = False
+        if not accepts:
+            return False
+        handle = getattr(target, "handle_drop", None)
+        if not callable(handle):
+            return False
+        handle(payload, global_pos)
+        return True
+
+    def update_path_drop_target(self, payload, global_pos) -> bool:
+        """Mirror a registered target indicator for a non-row path drag.
+
+        Image Carry uses the same target protocol as list-row drags (e.g.
+        Multi Compare's live drop preview); path-only payloads are rejected by
+        list-panel targets so a flyout never swallows a carry.
+        """
+        return self._update_drop_target(payload, global_pos)
+
+    def finish_path_drop_target(self, payload, global_pos) -> bool:
+        """Commit a drop on the current registered target for a path drag."""
+        handled = self._finish_current_drop(payload, global_pos)
+        self._clear_current_target()
+        return handled
+
+    def clear_path_drop_target(self) -> None:
+        """Clear any registered target indicator left by a path drag."""
+        self._clear_current_target()
 
     def _topmost_drop_target_at(self, global_pos: QPointF):
         """Resolve the drop target by visual stacking (z-order), not by
@@ -296,18 +367,7 @@ class DragAndDropService(QObject):
             return
 
         current_pos_global = event.globalPosition()
-        final_target = self._current_target
-        handled = False
-
-        if (
-            final_target
-            and hasattr(final_target, "can_accept_drop")
-            and final_target.can_accept_drop(self._source_data)
-        ):
-            if hasattr(final_target, "handle_drop"):
-                final_target.handle_drop(self._source_data, current_pos_global)
-                handled = True
-
+        handled = self._finish_current_drop(self._source_data, current_pos_global)
         if not handled:
             self._deliver_paths_to_workspace(current_pos_global)
 
@@ -349,19 +409,10 @@ class DragAndDropService(QObject):
                 paths.append(path)
         return paths
 
-    def _workspace_tab_strip(self):
-        window = self.main_window
-        ui = getattr(window, "ui", None) if window is not None else None
-        return getattr(ui, "workspace_tabs", None) if ui is not None else None
-
     def _update_tab_strip_hover(self, global_pos) -> None:
-        strip = self._workspace_tab_strip()
-        setter = getattr(strip, "set_drag_hover_from_global", None)
-        if callable(setter):
-            try:
-                setter(global_pos)
-            except Exception:
-                pass
+        from ui.main_window.tab_strip_drop import update_drag_tab_hover
+
+        update_drag_tab_hover(self.main_window, global_pos)
 
     def _deliver_paths_to_workspace(self, global_pos) -> bool:
         source_data = self._source_data if isinstance(self._source_data, dict) else {}
@@ -373,44 +424,20 @@ class DragAndDropService(QObject):
         ]
         if not paths:
             return False
-        try:
-            point = global_pos.toPoint() if hasattr(global_pos, "toPoint") else global_pos
-        except Exception:
-            return False
+        from ui.main_window.tab_strip_drop import deliver_drop_to_workspace
 
-        strip = self._workspace_tab_strip()
-        if strip is not None:
-            try:
-                from ui.main_window.tab_strip_drop import deliver_gallery_drop
-
-                delivered = deliver_gallery_drop(
-                    self.main_window,
-                    self.store,
-                    strip,
-                    point,
-                    paths,
-                    source_session_id=self._source_session_id,
-                )
-                if delivered:
-                    return True
-            except Exception:
-                logger.exception("[DragAndDrop] tab strip delivery failed")
-        try:
-            from ui.main_window.tab_strip_drop import deliver_drop_to_active_canvas
-
-            return deliver_drop_to_active_canvas(self.store, point, paths)
-        except Exception:
-            logger.exception("[DragAndDrop] active-canvas delivery failed")
-            return False
+        return deliver_drop_to_workspace(
+            self.main_window,
+            self.store,
+            global_pos,
+            paths,
+            source_session_id=self._source_session_id,
+        )
 
     def _cleanup(self):
-        strip = self._workspace_tab_strip()
-        clear_hover = getattr(strip, "clear_drag_hover", None)
-        if callable(clear_hover):
-            try:
-                clear_hover()
-            except Exception:
-                pass
+        from ui.main_window.tab_strip_drop import clear_drag_tab_hover
+
+        clear_drag_tab_hover(self.main_window)
 
         self._ghost.hide()
 
@@ -423,15 +450,9 @@ class DragAndDropService(QObject):
             except RuntimeError:
                 pass
 
-        if self._current_target and sip.isValid(self._current_target):
-            try:
-                if hasattr(self._current_target, "clear_drop_indicator"):
-                    self._current_target.clear_drop_indicator()
-            except RuntimeError:
-                pass
+        self._clear_current_target()
 
         self._is_dragging = False
         self._source_data = None
-        self._current_target = None
         self._source_widget = None
         self._source_session_id = None

@@ -1,4 +1,4 @@
-"""Shared delivery of tab-content image paths onto the workspace tab strip.
+"""Shared delivery and tab interaction for tab-content image paths.
 
 One router for every path-drop gesture: gallery cards and Multi Compare slots
 (QDrag on the strip), double-list row drags (``DragAndDropService``), and
@@ -6,10 +6,13 @@ context-menu Move / Image Carry (``ImageCarryService``). Each gesture supplies
 ``(paths, global_pos, source_session_id)``; target resolution and delivery
 live here only:
 
-* tab strip: ``tab_bar.mapFromGlobal → tabAt → tabData → session →
+* tab strip hover + hold-to-open dwell switch on ``WorkspaceTabStrip``
+  (``update_drag_tab_hover`` / ``clear_drag_tab_hover``), shared by every
+  in-window path drag;
+* tab strip delivery: ``tab_bar.mapFromGlobal → tabAt → tabData → session →
   accepts_drop → session switch → deferred pending insert``;
-* active canvas: the active tab accepts the paths and the topmost widget
-  under the cursor belongs to that tab's page.
+* active canvas fallback: the active tab accepts the paths and the topmost
+  widget under the cursor belongs to that tab's page.
 
 A drop that lands back on the drag-source tab (target == active when the
 active session is the source, or a source-less QDrag whose source tab stays
@@ -137,6 +140,76 @@ def schedule_pending_insert(session_type: str, paths: list[Path]) -> bool:
             "TabStripDrop: begin_pending_image_insert failed for %s", session_type
         )
     return bool(registry.route_drop(session_type, paths))
+
+
+def _workspace_tabs(main_window):
+    ui = getattr(main_window, "ui", None) if main_window is not None else None
+    return getattr(ui, "workspace_tabs", None) if ui is not None else None
+
+
+def update_drag_tab_hover(main_window, global_pos) -> int:
+    """Highlight the tab under a path-drag cursor and arm its dwell switch.
+
+    One strip interaction for QDrag strip events, list-row drags and Image
+    Carry/Move: every in-window path drag mirrors the same hover highlight
+    and hold-to-open dwell timer on ``WorkspaceTabStrip``. Returns the
+    hovered tab index or -1 when no strip/hover API is available.
+    """
+    strip = _workspace_tabs(main_window)
+    setter = getattr(strip, "set_drag_hover_from_global", None)
+    if not callable(setter):
+        return -1
+    try:
+        return int(setter(global_pos))
+    except Exception:
+        return -1
+
+
+def clear_drag_tab_hover(main_window) -> None:
+    """Drop the path-drag tab highlight and cancel its armed dwell timer."""
+    strip = _workspace_tabs(main_window)
+    clearer = getattr(strip, "clear_drag_hover", None)
+    if not callable(clearer):
+        return
+    try:
+        clearer()
+    except Exception:
+        pass
+
+
+def deliver_drop_to_workspace(
+    main_window,
+    store,
+    global_pos,
+    paths,
+    *,
+    source_session_id: str | None = None,
+) -> bool:
+    """Route *paths* to the workspace tab strip first, then active canvas.
+
+    The single destination chain for every path-drop gesture (QDrag strip
+    drop, list-row drag and Image Carry/Move): tab strip delivery with
+    drop-back rejection, falling back to the active tab's content surface.
+    """
+    try:
+        point = global_pos.toPoint() if hasattr(global_pos, "toPoint") else global_pos
+    except Exception:
+        point = global_pos
+    tabs = _workspace_tabs(main_window)
+    if tabs is not None:
+        try:
+            if deliver_gallery_drop(
+                main_window,
+                store,
+                tabs,
+                point,
+                paths,
+                source_session_id=source_session_id,
+            ):
+                return True
+        except Exception:
+            logger.exception("TabStripDrop: tab-strip delivery failed")
+    return deliver_drop_to_active_canvas(store, point, paths)
 
 
 def deliver_gallery_drop(

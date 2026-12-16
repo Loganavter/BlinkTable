@@ -8,7 +8,20 @@ from ui.widgets.unified_list_picker.common import (
 
 class _UnifiedFlyoutDragDropMixin(_UnifiedFlyoutBase):
     def can_accept_drop(self, payload: dict) -> bool:
-        return self.isVisible()
+        """Target protocol accepts list-row drags only while visible.
+
+        Path-only payloads (Image Carry / gallery-style ghosts) must never
+        select the flyout: its drop handler reorders rows and needs the
+        list/index fields.
+        """
+        try:
+            if not self.isVisible() or not isinstance(payload, dict):
+                return False
+            if payload.get("list_num") not in (1, 2):
+                return False
+            return "indices" in payload or "index" in payload
+        except Exception:
+            return False
 
     def _panel_under_global_pos(self, global_pos: QPointF):
         local_pos = self.container_widget.mapFromGlobal(global_pos.toPoint())
