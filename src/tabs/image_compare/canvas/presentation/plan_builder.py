@@ -285,8 +285,9 @@ def build_canvas_plan(
         # (measured live 2026-10-27: [1024,1400] between [1600,1400] frames).
         # That frame is not presentable — mark it ``envelope_hold`` and leave
         # ``envelope_dims`` unset so no downstream owner re-derives the mix.
-        # Both sides guessing is a preview PAIR (self-consistent, today's first
-        # paint); only a one-sided guess is a mix.
+        # Real files resolve their true dims from the header probe above, so
+        # both preview sides no longer count as guesses; only a side whose
+        # header dims are unavailable stays a guess.
         if _boxed_dims is not None:
             # Box dims are the truth; the clipped views may still be lazy
             # full-frame stores whose ``.size`` reports the uncropped frame.
