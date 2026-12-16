@@ -48,6 +48,7 @@ from sli_ui_toolkit.ui.widgets.buttons.state import ButtonState
 from typing import Literal
 
 from ui.widgets.list_item import drag_drop, rating_gestures, tooltip
+from ui.widgets.image_ghost_center import apply_source_dragging_visual
 
 # Row kind tag shared with the picker's populate() ("image" vs "simple").
 ListItemType = Literal["image", "simple"]
@@ -61,8 +62,10 @@ RatingItemPosition = Literal["first", "middle", "last", "only"]
 class _RatingRowBgLayer(Layer):
     """Position-aware rounded BG: outer corners use outer_r, internal use inner_r.
 
-    Reads `widget.position` ∈ {"first","middle","last","only"} и `widget.is_current`,
-    `widget._is_being_dragged`. Inset фон на 2px.
+    Reads `widget.position` ∈ {"first","middle","last","only"}, ``is_current``
+    and ``is_selected``. Inset фон на 2px. Drag dimming is owned once by
+    ``ui.widgets.image_ghost_center.apply_source_dragging_visual`` (managed
+    widget effect), not repeated per layer.
     """
 
     INNER_R = 5
@@ -81,8 +84,6 @@ class _RatingRowBgLayer(Layer):
         key = "list_item.background.hover" if is_active else "list_item.background.normal"
         p = ctx.painter
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if widget._is_being_dragged:
-            p.setOpacity(0.35)
         p.setPen(Qt.PenStyle.NoPen)
         if is_selected:
             # Soft accent wash for ctrl+LMB-selected rows — including the
@@ -120,8 +121,6 @@ class _RatingRowBgLayer(Layer):
             path.arcTo(r.left(), r.top(), 2 * tl, 2 * tl, 180, -90)
             path.closeSubpath()
             p.drawPath(path)
-        if widget._is_being_dragged:
-            p.setOpacity(1.0)
 
 
 class _RatingRowIndicatorLayer(Layer):
@@ -137,13 +136,9 @@ class _RatingRowIndicatorLayer(Layer):
         pen.setWidth(scaled_px(3))
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         p = ctx.painter
-        if widget._is_being_dragged:
-            p.setOpacity(0.35)
         p.setPen(pen)
         x = rect.left() + pen.width()
         p.drawLine(x, rect.top() + scaled_px(7), x, rect.bottom() - scaled_px(7))
-        if widget._is_being_dragged:
-            p.setOpacity(1.0)
 
 
 class _RatingRowSeparatorLayer(Layer):
@@ -156,13 +151,9 @@ class _RatingRowSeparatorLayer(Layer):
     def draw(self, ctx, tm: ThemeManager) -> None:
         widget = ctx.widget
         p = ctx.painter
-        if widget._is_being_dragged:
-            p.setOpacity(0.35)
         p.setPen(QPen(resolve_theme_color(tm, "separator.color"), 1))
         x_pos = widget.rating_label.geometry().right() + widget._row_layout.spacing() // 2
         p.drawLine(x_pos, scaled_px(6), x_pos, widget.height() - scaled_px(6))
-        if widget._is_being_dragged:
-            p.setOpacity(1.0)
 
 
 class RatingListItem(Button):
@@ -355,7 +346,7 @@ class RatingListItem(Button):
 
     def set_dragging_state(self, is_dragging: bool):
         self._is_being_dragged = bool(is_dragging)
-        self.update()
+        apply_source_dragging_visual(self, self._is_being_dragged)
 
     @property
     def image_number(self) -> int:

@@ -4,19 +4,18 @@ from pathlib import Path
 import shiboken6 as sip
 from PySide6.QtCore import QObject, QPointF, QTimer
 from PySide6.QtWidgets import QApplication
-from ui.widgets.drag_ghost_widget import make_count_slot_pixmap
+from ui.widgets.image_ghost_center import image_ghost_for_paths, set_drag_source_active
 from core.log_names import APP_LOGGER_NAME
 
 logger = logging.getLogger(APP_LOGGER_NAME)
 
 
 def _cancel_ripple(widget) -> None:
-    """Cancel any in-flight ripple on a source row.
+    """Cancel any in-flight ripple on a source row at drag start.
 
-    Row widgets are toolkit ``Button`` subclasses: the press that started
-    the drag also started the ripple wave, which is usually still mid-
-    animation when the drag threshold is reached. Without cancelling it the
-    ``grab()`` below would bake a half-finished ripple blob into the ghost.
+    The press that started the drag also started the ripple wave; leaving it
+    running keeps animating a row that is already being dragged (the ghost
+    itself is now the unified image preview, not a widget grab).
     """
     ripples = []
     main_ripple = getattr(widget, "_ripple", None)
@@ -142,26 +141,19 @@ class DragAndDropService(QObject):
 
         self._source_session_id = self._active_workspace_session_id()
 
+        paths = self._paths_for_indices(target_list, indices)
         self._source_data = {
             "list_num": list_num,
             "index": index,
             "indices": indices,
             "rating_backup": current_rating,
-            "paths": self._paths_for_indices(target_list, indices),
+            "paths": paths,
         }
 
         self._drag_start_pos_global = event.globalPosition()
-        hotspot = event.position()
-
-        if len(indices) > 1:
-            pixmap = make_count_slot_pixmap(source_widget, len(indices))
-            # Center hotspot on the badge slot.
-            hotspot = QPointF(pixmap.width() / 2.0, pixmap.height() / 2.0)
-        else:
-            # The press that initiated the drag left the row's ripple wave
-            # mid-animation; cancel it so the snapshot is clean.
-            _cancel_ripple(source_widget)
-            pixmap = source_widget.grab()
+        _cancel_ripple(source_widget)
+        pixmap = image_ghost_for_paths(paths, count=len(indices))
+        hotspot = QPointF(pixmap.width() / 2.0, pixmap.height() / 2.0)
 
         anchor = source_widget if source_widget is not None else self.main_window
         if not self._ghost.show(pixmap, event.globalPosition(), anchor=anchor, hotspot=hotspot):
@@ -170,14 +162,7 @@ class DragAndDropService(QObject):
             self._source_widget = None
             return
 
-        if hasattr(self._source_widget, "set_batch_dragging_state"):
-            try:
-                self._source_widget.set_batch_dragging_state(True, indices)
-            except Exception:
-                if hasattr(self._source_widget, "set_dragging_state"):
-                    self._source_widget.set_dragging_state(True)
-        elif hasattr(self._source_widget, "set_dragging_state"):
-            self._source_widget.set_dragging_state(True)
+        set_drag_source_active(self._source_widget, True, indices=indices)
 
     def update_drag_position(self, event):
         if not self._is_dragging:
@@ -431,10 +416,7 @@ class DragAndDropService(QObject):
                 indices = []
                 if isinstance(self._source_data, dict):
                     indices = list(self._source_data.get("indices") or [])
-                if hasattr(self._source_widget, "set_batch_dragging_state"):
-                    self._source_widget.set_batch_dragging_state(False, indices)
-                elif hasattr(self._source_widget, "set_dragging_state"):
-                    self._source_widget.set_dragging_state(False)
+                set_drag_source_active(self._source_widget, False, indices=indices)
             except RuntimeError:
                 pass
 
