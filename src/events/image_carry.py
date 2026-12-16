@@ -231,43 +231,11 @@ class ImageCarryService(QObject):
             return False
 
     def _try_deliver_to_active_canvas(self, global_pos: QPoint) -> bool:
-        session = self.store.get_active_workspace_session()
-        if session is None:
-            return False
-        session_type = getattr(session, "session_type", "") or ""
-        from tabs.registry import TabRegistry
+        from ui.main_window.tab_strip_drop import deliver_drop_to_active_canvas
 
-        registry = TabRegistry()
-        tab = registry.get_tab(session_type)
-        if tab is None or not tab.accepts_drop(self._paths):
-            return False
-
-        widget_at = QApplication.widgetAt(global_pos)
-        if widget_at is None:
-            return False
-        if not self._widget_belongs_to_active_canvas(tab, widget_at):
-            return False
-
-        return _schedule_pending_insert(session_type, list(self._paths))
-
-    def _widget_belongs_to_active_canvas(self, tab, widget) -> bool:
-        if hasattr(tab, "owns_widget") and tab.owns_widget(widget):
-            return True
-        page = None
-        try:
-            from tabs.registry import TabRegistry
-
-            page = TabRegistry().get_page(tab.session_type)
-        except Exception:
-            page = None
-        if page is None:
-            return False
-        w = widget
-        while w is not None:
-            if w is page:
-                return True
-            w = w.parentWidget() if hasattr(w, "parentWidget") else None
-        return False
+        return deliver_drop_to_active_canvas(
+            self.store, global_pos, list(self._paths)
+        )
 
     def _cleanup(self) -> None:
         if self._tab_hint is not None:
