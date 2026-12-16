@@ -64,13 +64,40 @@ def content_split_visual(ctx) -> float:
     return max(0.0, min(1.0, float(raw if raw is not None else 0.5)))
 
 
+def _content_display_scale(ctx) -> float:
+    """Canvas-px -> current widget-px factor for content-space strokes.
+
+    ``divider_thickness`` is authored in canvas/source px (the same unit the
+    export pass draws at output resolution). On the live canvas the content is
+    fit into the widget (``render_metrics.canvas_to_view``) and the camera
+    zooms it (``ctx.zoom_level``), so a content-space line scales with the
+    picture instead of staying a screen-constant hairline at every zoom.
+    """
+    metrics = getattr(ctx, "render_metrics", None)
+    try:
+        fit_scale = float(getattr(metrics, "canvas_to_view", 1.0) or 1.0)
+    except (TypeError, ValueError):
+        fit_scale = 1.0
+    if not (fit_scale > 0.0):
+        fit_scale = 1.0
+    try:
+        zoom = float(getattr(ctx, "zoom_level", 1.0) or 1.0)
+    except (TypeError, ValueError):
+        zoom = 1.0
+    if not (zoom > 0.0):
+        zoom = 1.0
+    return fit_scale * zoom
+
+
 def resolve_divider_spec(ctx, widget) -> DividerSpec:
     """Resolve the divider line for this frame from the context (pure).
 
     Reads ``ctx.scene_frame.feature_payloads`` (show / thickness /
-    color), ``ctx.scene_frame.is_horizontal`` + split, and the
-    view-transformed content rect only. Calling twice with an unchanged
-    frame yields an equal spec; nothing is cached, stored, or mutated.
+    color), ``ctx.scene_frame.is_horizontal`` + split, the content display
+    scale (fit-to-widget x camera zoom, ``render_metrics.canvas_to_view`` /
+    ``zoom_level``) and the view-transformed content rect only. Calling twice
+    with an unchanged frame yields an equal spec; nothing is cached, stored,
+    or mutated.
     """
     payloads = (
         ctx.scene_frame.feature_payloads
@@ -78,7 +105,8 @@ def resolve_divider_spec(ctx, widget) -> DividerSpec:
         else {}
     )
     show_divider = bool(payloads.get("show_divider", False))
-    thickness_px = float(payloads.get("divider_thickness", 0) or 0)
+    thickness_content_px = float(payloads.get("divider_thickness", 0) or 0)
+    thickness_px = thickness_content_px * _content_display_scale(ctx)
     color = QColor(payloads.get("divider_color", QColor(255, 255, 255, 255)))
     is_horizontal = bool(getattr(ctx.scene_frame, "is_horizontal", False))
     split = content_split_visual(ctx)

@@ -83,15 +83,22 @@ def test_divider_scene_apply_does_not_write_canvas_runtime_split_line():
 
     apply_divider_object(scene, context)
 
-def test_divider_shader_uses_solid_edge_not_alpha_feather():
-    """Divider line must not introduce translucent antialias fringes."""
+def test_divider_shader_keeps_solid_core_and_subpixel_coverage():
+    """Divider line keeps a crisp solid core at >=1 logical px, and fades by
+    box coverage when the content-space stroke is sub-pixel (zoomed out).
+
+    The old screen-constant ``max(0.5, halfThicknessPx)`` floor painted a full
+    1px hairline no matter how far the image was zoomed out; coverage replaces
+    only that sub-pixel path, without a smoothstep feather.
+    """
     from pathlib import Path
     from tabs.image_compare.canvas.features.divider import passes
 
     source = (Path(passes.__file__).parent / "shaders" / "divider.frag").read_text()
     assert "smoothstep" not in source
-    assert "color.a *" not in source
     assert "fragColor = color;" in source
+    assert "max(0.5, halfThicknessPx)" not in source
+    assert "fwidth" in source and "coverage" in source
 
 
 def test_divider_is_discovered_as_qrhi_render_pass():
