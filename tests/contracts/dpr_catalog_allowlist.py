@@ -78,13 +78,8 @@ DPR_ALLOWLIST: dict[tuple[str, str, str], str] = {
         "there is no framebuffer to ask"
     ),
     # --- ratio-dropped-on-copy -----------------------------------------------
-    ("src/plugins/help/icons.py", "_mask_pixmap", "ratio-dropped-on-copy"): (
-        "measured: QIcon.pixmap(QSize) returns devicePixelRatio()==1.0 even at "
-        "QT_SCALE_FACTOR=2 (Qt 6.11.2 pins 1.0 in the one-arg overload), so the "
-        "source and the QPixmap(source.size()) copy agree. Latent, not live: the "
-        "hardening is one line (mirror the gallery sibling's "
-        "setDevicePixelRatio(...)) -- see FINDING in the wave's DONE.md"
-    ),
+    # help/icons.py::_mask_pixmap fixed: the mask now mirrors the source's
+    # devicePixelRatio(), so the old latent-defect allowlist entry was deleted.
     ("src/ui/main_window/runtime.py", "_build_rhi_resize_shield_pixmap", "ratio-dropped-on-copy"): (
         "a SOLID-COLOUR resize shield, not a copy of pixels: rhi.size() is "
         "logical and that is what the widget paints the shield at, so a flat "
