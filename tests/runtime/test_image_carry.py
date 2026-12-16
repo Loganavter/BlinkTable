@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QMouseEvent, QPixmap
 from PySide6.QtWidgets import QWidget
 
@@ -82,8 +82,8 @@ def test_finish_ignored_until_armed(carry_service, monkeypatch):
 
 
 def test_schedule_pending_insert_prefers_tab_service(monkeypatch):
-    import events.image_carry as carry_mod
     import tabs.registry as registry_mod
+    from ui.main_window.tab_strip_drop import schedule_pending_insert
 
     calls: list[tuple] = []
 
@@ -97,7 +97,7 @@ def test_schedule_pending_insert_prefers_tab_service(monkeypatch):
 
     monkeypatch.setattr(registry_mod, "TabRegistry", FakeRegistry)
 
-    assert carry_mod._schedule_pending_insert("image_compare", [Path("/tmp/a.png")])
+    assert schedule_pending_insert("image_compare", [Path("/tmp/a.png")])
     assert calls == [("image_compare", "begin_pending_image_insert", [Path("/tmp/a.png")])]
 
 
@@ -140,6 +140,127 @@ def test_router_forwards_carry_before_flyout_dnd(qapp, monkeypatch):
     assert finished == [1]
     carry.cancel()
     window.deleteLater()
+
+
+def test_carry_routes_delivery_through_shared_strip_and_canvas_router(
+    carry_service, monkeypatch
+):
+    import ui.main_window.tab_strip_drop as router
+
+    service, img, window = carry_service
+    strip = SimpleNamespace(tab_bar=object())
+    window.ui = SimpleNamespace(workspace_tabs=strip)
+    pos = QPoint(40, 30)
+    strip_calls: list = []
+    canvas_calls: list = []
+    strip_delivers = {"ok": False}
+
+    def _strip(*args, **kwargs):
+        strip_calls.append((args, kwargs))
+        return strip_delivers["ok"]
+
+    def _canvas(*args, **kwargs):
+        canvas_calls.append((args, kwargs))
+        return True
+
+    monkeypatch.setattr(router, "deliver_gallery_drop", _strip)
+    monkeypatch.setattr(router, "deliver_drop_to_active_canvas", _canvas)
+    assert service.begin([img]) is True
+
+    assert service._try_deliver(pos) is True
+    assert strip_calls == [
+        ((window, service.store, strip, pos, [img]), {"source_session_id": "s1"})
+    ]
+    assert canvas_calls == [((service.store, pos, [img]), {})]
+
+    strip_calls.clear()
+    canvas_calls.clear()
+    strip_delivers["ok"] = True
+    assert service._try_deliver(pos) is True
+    assert strip_calls == [
+        ((window, service.store, strip, pos, [img]), {"source_session_id": "s1"})
+    ]
+    assert canvas_calls == []
+
+
+def test_carry_release_over_source_tab_is_drop_back_and_other_tab_delivers(
+    carry_service, monkeypatch
+):
+    import ui.main_window.tab_strip_drop as router
+    from PySide6.QtCore import QTimer
+    from tabs.registry import TabRegistry
+
+    class _Bar:
+        ORIGIN = QPoint(1000, 40)
+
+        def mapFromGlobal(self, gp):
+            return gp - self.ORIGIN
+
+        def rect(self):
+            return QRect(0, 0, 300, 30)
+
+        def tabAt(self, pos):
+            if QRect(0, 0, 150, 30).contains(pos):
+                return 0
+            if QRect(150, 0, 150, 30).contains(pos):
+                return 1
+            return -1
+
+    class _Strip:
+        def __init__(self):
+            self.tab_bar = _Bar()
+            self.current = None
+
+        def tabData(self, index):
+            return {0: "s1", 1: "s2"}.get(index)
+
+        def setCurrentIndex(self, index):
+            self.current = index
+
+    service, img, window = carry_service
+    strip = _Strip()
+    window.ui = SimpleNamespace(workspace_tabs=strip)
+    sessions = {
+        "s1": SimpleNamespace(id="s1", session_type="image_gallery"),
+        "s2": SimpleNamespace(id="s2", session_type="image_compare"),
+    }
+    monkeypatch.setattr(
+        service.store, "get_workspace_session", lambda sid: sessions.get(sid)
+    )
+    monkeypatch.setattr(
+        TabRegistry,
+        "get_tab",
+        lambda self, _st: SimpleNamespace(accepts_drop=lambda ps: True),
+    )
+    monkeypatch.setattr(QTimer, "singleShot", staticmethod(lambda ms, fn: fn()))
+    scheduled: list = []
+    monkeypatch.setattr(
+        router,
+        "schedule_pending_insert",
+        lambda st, ps: scheduled.append((st, list(ps))) or True,
+    )
+
+    def _release(pos):
+        return QMouseEvent(
+            QEvent.Type.MouseButtonRelease,
+            QPointF(5, 5),
+            QPointF(pos),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+
+    assert service.begin([img]) is True
+    service._armed = True
+    service.finish(_release(_Bar.ORIGIN + QPoint(75, 15)))
+    assert service.is_active()
+    assert scheduled == []
+    assert strip.current is None
+
+    service.finish(_release(_Bar.ORIGIN + QPoint(225, 15)))
+    assert not service.is_active()
+    assert strip.current == 1
+    assert scheduled == [("image_compare", [img])]
 
 
 def test_tab_hint_defaults_on_and_is_suppressed_on_request(

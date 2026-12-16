@@ -354,12 +354,14 @@ def router_env(monkeypatch):
     from PySide6.QtCore import QTimer
 
     monkeypatch.setattr(QTimer, "singleShot", staticmethod(lambda ms, fn: fn()))
-    import events.image_carry as carry
+    import ui.main_window.tab_strip_drop as router
+    from PySide6.QtCore import QTimer
 
+    monkeypatch.setattr(QTimer, "singleShot", staticmethod(lambda ms, fn: fn()))
     scheduled: list = []
     monkeypatch.setattr(
-        carry,
-        "_schedule_pending_insert",
+        router,
+        "schedule_pending_insert",
         lambda st, ps: scheduled.append((st, list(ps))) or True,
     )
     return tabs_by_type, scheduled
@@ -412,15 +414,14 @@ def test_strip_router_still_ignores_drop_back_on_source_tab(router_env):
 
 
 def test_active_canvas_delivery_requires_accept_and_owning_widget(router_env, monkeypatch):
-    import events.image_carry as carry
     import ui.main_window.tab_strip_drop as router
     from PySide6.QtWidgets import QApplication
 
     tabs_by_type, _scheduled = router_env
     scheduled: list = []
     monkeypatch.setattr(
-        carry,
-        "_schedule_pending_insert",
+        router,
+        "schedule_pending_insert",
         lambda st, ps: scheduled.append((st, list(ps))) or True,
     )
     session = SimpleNamespace(session_type="image_gallery")

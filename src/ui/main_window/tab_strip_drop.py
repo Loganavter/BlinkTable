@@ -1,19 +1,27 @@
-"""Delivery of tab-content image paths onto the workspace tab strip.
+"""Shared delivery of tab-content image paths onto the workspace tab strip.
 
-Origin: Wave C (gallery cards). Multi Compare slots joined the same wire —
-one gesture reorders inside the tab and hands the image to another tab.
-The row-drag ghost (list rows) reuses the same strip router and the shared
-active-canvas helper without a QDrag event.
+One router for every path-drop gesture: gallery cards and Multi Compare slots
+(QDrag on the strip), double-list row drags (``DragAndDropService``), and
+context-menu Move / Image Carry (``ImageCarryService``). Each gesture supplies
+``(paths, global_pos, source_session_id)``; target resolution and delivery
+live here only:
+
+* tab strip: ``tab_bar.mapFromGlobal → tabAt → tabData → session →
+  accepts_drop → session switch → deferred pending insert``;
+* active canvas: the active tab accepts the paths and the topmost widget
+  under the cursor belongs to that tab's page.
+
+A drop that lands back on the drag-source tab (target == active when the
+active session is the source, or a source-less QDrag whose source tab stays
+active for the whole gesture) is IGNORED, never re-routed: the strip has no
+per-card target and the origin tab owns its own intra-tab drop path. A target
+tab that declines (``accepts_drop`` False) or an unknown session is ignored +
+logged.
 
 The strip (``ui/widgets/workspace_tab_strip.py``) stays a thin owner: it
 only claims the path-drag mime on enter/move and delegates drop events here
-via ``set_qdrag_drop_handler``. All routing lives in this module and mirrors
-``events.image_carry.ImageCarryService._try_deliver_to_workspace_tab``
-exactly (same tab_bar.mapFromGlobal → tabAt → tabData → session →
-``accepts_drop`` → session switch → deferred ``_schedule_pending_insert``),
-because a QDrag carries the same ``(paths, global_pos)`` facts as an image
-carry — only the gesture differs. Nothing here is gallery-specific: the wire
-is ``shared.drag_mime.WORKSPACE_TAB_PATHS_MIME`` + URLs, and every producer
+via ``set_qdrag_drop_handler``. Nothing here is gallery-specific: the wire is
+``shared.drag_mime.WORKSPACE_TAB_PATHS_MIME`` + URLs, and every producer
 (gallery card, Multi Compare slot) speaks both.
 
 Platform-isolation note: this file is host code, so it never names a
@@ -22,15 +30,6 @@ concrete tab and never imports past ``tabs.registry`` (contracts:
 imported from ``shared/drag_mime.py`` — the one definition both sides use,
 so there is no mirror to keep in sync. Session types are only ever
 read off live session objects, never written here.
-
-Differences from carry (all deliberate):
-
-* a drop that lands back on the tab the drag came from (the QDrag source
-  tab stays active for the whole gesture, so target == active means
-  drop-back) is IGNORED, never re-routed: the strip has no per-card target
-  and the origin tab owns its own drop path.
-* a target tab that declines (``accepts_drop`` False) is ignored + logged.
-* unknown sessions are ignored + logged.
 
     Wiring: ``MainWindowComposer.compose`` installs one bound handler via
     ``install_tab_strip_drop`` (single call site — it already holds
@@ -122,6 +121,24 @@ def parse_card_paths(mime) -> list[Path]:
     return out
 
 
+def schedule_pending_insert(session_type: str, paths: list[Path]) -> bool:
+    """Start tab-owned insert UX; fall back to route_drop if unimplemented."""
+    from tabs.registry import TabRegistry
+
+    registry = TabRegistry()
+    try:
+        started = registry.create_service_for(
+            session_type, "begin_pending_image_insert", paths
+        )
+        if started:
+            return True
+    except Exception:
+        logger.exception(
+            "TabStripDrop: begin_pending_image_insert failed for %s", session_type
+        )
+    return bool(registry.route_drop(session_type, paths))
+
+
 def deliver_gallery_drop(
     main_window,
     store,
@@ -139,10 +156,10 @@ def deliver_gallery_drop(
     branch — drops never vanish without a trace.
 
     ``source_session_id`` names the drag-source session when the caller
-    knows it (row-drag). QDrag stays source-less: its source tab is active
-    for the whole gesture, so target == active is drop-back. A row-drag can
-    dwell-switch onto another tab, making target == active while active is
-    not the source — that one still delivers.
+    knows it (row-drag, image carry). QDrag stays source-less: its source tab
+    is active for the whole gesture, so target == active is drop-back. A
+    caller that tracks its source still delivers when a dwell-switch made
+    target == active while active is not the source.
     """
     try:
         if tabs is None or store is None:
@@ -231,16 +248,13 @@ def deliver_gallery_drop(
             if gone:
                 return False
 
-        # Defer until tab page / controller are active after the switch —
-        # same recipe as ImageCarryService._try_deliver_to_workspace_tab.
+        # Defer until tab page / controller are active after the switch.
         from PySide6.QtCore import QTimer
-
-        from events.image_carry import _schedule_pending_insert
 
         pending = list(targets)
         QTimer.singleShot(
             0,
-            lambda st=session_type, ps=pending: _schedule_pending_insert(st, ps),
+            lambda st=session_type, ps=pending: schedule_pending_insert(st, ps),
         )
         logger.debug(
             "TabStripDrop: delivered %d paths to %r (session %s)",
@@ -253,7 +267,7 @@ def deliver_gallery_drop(
 
 
 def _switch_session(main_window, store, tabs, session_id: str, tab_index: int) -> bool:
-    """Workspace-switch recipe mirrored from ``ImageCarryService._switch_session``."""
+    """Switch the active workspace session via controller, strip or store."""
     window = main_window
     presenter = getattr(window, "presenter", None) if window is not None else None
     controller = (
@@ -309,10 +323,10 @@ def widget_belongs_to_active_canvas(tab, widget) -> bool:
 def deliver_drop_to_active_canvas(store, global_pos, paths) -> bool:
     """Deliver *paths* onto the active tab's content surface under *global_pos*.
 
-    Shared by image carry (click-to-deliver) and the row-drag ghost: the
-    active tab must accept the paths and the topmost widget under the cursor
-    must belong to that tab's page (not a flyout/overlay or another tab's
-    chrome). Returns True when the tab's pending-insert UX started.
+    Shared by image carry, the row-drag ghost and QDrag fallback: the active
+    tab must accept the paths and the topmost widget under the cursor must
+    belong to that tab's page (not a flyout/overlay or another tab's chrome).
+    Returns True when the tab's pending-insert UX started.
     """
     try:
         if store is None:
@@ -348,9 +362,7 @@ def deliver_drop_to_active_canvas(store, global_pos, paths) -> bool:
         if not widget_belongs_to_active_canvas(tab, widget_at):
             return False
 
-        from events.image_carry import _schedule_pending_insert
-
-        return bool(_schedule_pending_insert(session_type, list(targets)))
+        return bool(schedule_pending_insert(session_type, list(targets)))
     except Exception:
         logger.exception("TabStripDrop: active-canvas delivery failed")
         return False
