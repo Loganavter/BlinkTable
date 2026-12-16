@@ -165,7 +165,7 @@ def image_ghost_placeholder(
         painter.drawPath(hill)
     finally:
         painter.end()
-    composed = compose_image_ghost(base, 1, edge=edge)
+    composed = compose_image_ghost(base, count, edge=edge)
     return composed if composed is not None else base
 
 

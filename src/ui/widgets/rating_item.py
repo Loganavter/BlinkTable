@@ -347,6 +347,7 @@ class RatingListItem(Button):
     def set_dragging_state(self, is_dragging: bool):
         self._is_being_dragged = bool(is_dragging)
         apply_source_dragging_visual(self, self._is_being_dragged)
+        self.update()
 
     @property
     def image_number(self) -> int:
