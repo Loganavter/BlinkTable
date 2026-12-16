@@ -91,10 +91,10 @@ class ImageCarryService(QObject):
         preview = None
         if pixmap is not None and not pixmap.isNull():
             preview = compose_image_ghost(pixmap, count)
-        if preview is None or preview.isNull():
-            preview = image_ghost_for_path(resolved[0], count=count)
         if (preview is None or preview.isNull()) and image is not None:
             preview = image_ghost_for_pixel_source(image, count=count)
+        if preview is None or preview.isNull():
+            preview = image_ghost_for_path(resolved[0], count=count)
         if preview is None or preview.isNull():
             preview = image_ghost_placeholder(count)
         if preview is None or preview.isNull():

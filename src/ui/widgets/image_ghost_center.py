@@ -24,7 +24,6 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import (
     QColor,
-    QFont,
     QFontMetrics,
     QImageReader,
     QPainter,
@@ -32,6 +31,8 @@ from PySide6.QtGui import (
     QPixmap,
 )
 from PySide6.QtWidgets import QGraphicsOpacityEffect, QWidget
+
+from sli_ui_toolkit.managers import scaled_px, ui_font
 
 from core.log_names import APP_LOGGER_NAME
 
@@ -96,14 +97,12 @@ def compose_image_ghost(
     # White on gallery-accent blue: max contrast for a small readout on any
     # thumbnail underneath. Single digit → circle; 10+ → capsule (so the
     # number fits). Right edge pinned half-outside the preview.
-    font = QFont()
-    font.setBold(True)
-    font.setPixelSize(18)
-    badge_h = 30
+    font = ui_font(pixel_size=18, bold=True)
+    badge_h = scaled_px(30)
     if len(str(n)) < 2:
         pill_w = badge_h
     else:
-        pill_w = QFontMetrics(font).horizontalAdvance(str(n)) + 20
+        pill_w = QFontMetrics(font).horizontalAdvance(str(n)) + scaled_px(20)
     badge_r = badge_h // 2
     overhang = badge_r
     out = QPixmap(scaled.width() + overhang, scaled.height() + badge_r)
