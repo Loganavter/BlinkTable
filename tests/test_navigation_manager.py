@@ -34,6 +34,10 @@ def _fake_widget(name="w"):
     """Return a mock that behaves like a widget for owns() checks."""
     w = MagicMock()
     w._name = name
+    # The toolkit's accepts_keyboard_focus() tests explicit isHidden(), not
+    # isVisible() (a child of a not-yet-shown flyout is hidden-unset). A bare
+    # MagicMock's isHidden() is truthy, so every fake widget read as hidden.
+    w.isHidden.return_value = False
     return w
 
 
