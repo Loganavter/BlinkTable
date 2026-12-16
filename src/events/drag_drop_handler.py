@@ -4,12 +4,7 @@ from pathlib import Path
 import shiboken6 as sip
 from PySide6.QtCore import QObject, QPointF, QTimer
 from PySide6.QtWidgets import QApplication
-from ui.widgets.image_ghost_center import (
-    create_image_ghost_service,
-    image_ghost_for_paths,
-    set_drag_source_active,
-    show_image_ghost,
-)
+from ui.widgets.image_ghost_center import image_ghost_for_paths, set_drag_source_active
 from core.log_names import APP_LOGGER_NAME
 
 logger = logging.getLogger(APP_LOGGER_NAME)
@@ -58,8 +53,11 @@ class DragAndDropService(QObject):
 
         self._is_dragging = False
         self._source_data = None
-        # Shared image-ghost look: center hotspot, window scope, opacity 1.0.
-        self._ghost = create_image_ghost_service()
+        from ui.widgets.drag_ghost_service import GhostService
+
+        # Window overlay scope: the row ghost must be able to leave the tab
+        # content and cross the tab strip for cross-tab delivery.
+        self._ghost = GhostService(scope="window")
         self._drag_start_pos_global = QPointF()
         self._current_target = None
         self._source_widget = None
@@ -155,11 +153,10 @@ class DragAndDropService(QObject):
         self._drag_start_pos_global = event.globalPosition()
         _cancel_ripple(source_widget)
         pixmap = image_ghost_for_paths(paths, count=len(indices))
+        hotspot = QPointF(pixmap.width() / 2.0, pixmap.height() / 2.0)
 
         anchor = source_widget if source_widget is not None else self.main_window
-        if not show_image_ghost(
-            self._ghost, pixmap, event.globalPosition(), anchor=anchor
-        ):
+        if not self._ghost.show(pixmap, event.globalPosition(), anchor=anchor, hotspot=hotspot):
             self._is_dragging = False
             self._source_data = None
             self._source_widget = None
