@@ -1,9 +1,10 @@
-"""Move an image under the cursor (DragGhost) for click-to-deliver to another tab.
+"""Move an image under the cursor (DragGhost) for delivery to another tab.
 
-Distinct from flyout-row :class:`~events.drag_drop_handler.DragAndDropService`
-(list reorder/move). This path is file-path based and finishes on a workspace
-tab click or a canvas drop, then starts the tab's pending-insert UX (paste
-direction / placement highlight) — the same flow as Duplicate / DnD paste.
+Path-based Move gesture. Presentation is owned by
+``ui.widgets.image_ghost_center`` and workspace routing by
+``ui.main_window.tab_strip_drop`` — the same shared owners used by row-drag and
+QDrag drops. This module only owns gesture lifecycle (arming, cursor tracking,
+tab-hint teardown) and delegates delivery to that one router.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ class ImageCarryService(QObject):
         self._hint_enabled = True
         self._arm_origin = QPoint()
         self._paths: list[Path] = []
+        self._source_session_id: str | None = None
         from ui.widgets.image_ghost_center import create_image_ghost_service
 
         # Shared image-ghost look: center hotspot, window scope, opacity 1.0.
@@ -111,6 +113,14 @@ class ImageCarryService(QObject):
             self._active = False
             self._paths = []
             return False
+        try:
+            self._source_session_id = getattr(
+                getattr(self.store, "workspace", None),
+                "active_session_id",
+                None,
+            )
+        except Exception:
+            self._source_session_id = None
         if self._hint_enabled:
             self._start_tab_hint()
         return True
@@ -158,88 +168,25 @@ class ImageCarryService(QObject):
             self._tab_hint = None
 
     def _try_deliver(self, global_pos: QPoint) -> bool:
-        if self._try_deliver_to_workspace_tab(global_pos):
-            return True
-        return self._try_deliver_to_active_canvas(global_pos)
+        from ui.main_window.tab_strip_drop import (
+            deliver_drop_to_active_canvas,
+            deliver_gallery_drop,
+        )
 
-    def _try_deliver_to_workspace_tab(self, global_pos: QPoint) -> bool:
         window = self.main_window
         ui = getattr(window, "ui", None) if window is not None else None
         tabs = getattr(ui, "workspace_tabs", None) if ui is not None else None
-        if tabs is None:
-            return False
-        tab_bar = getattr(tabs, "tab_bar", None)
-        if tab_bar is None:
-            return False
-        local = tab_bar.mapFromGlobal(global_pos)
-        if not tab_bar.rect().contains(local):
-            return False
-        index = tab_bar.tabAt(local)
-        if index < 0:
-            return False
-        session_id = tabs.tabData(index)
-        if not session_id:
-            return False
-
-        session = self.store.get_workspace_session(session_id)
-        if session is None:
-            return False
-        session_type = getattr(session, "session_type", "") or ""
-
-        from tabs.registry import TabRegistry
-
-        registry = TabRegistry()
-        tab = registry.get_tab(session_type)
-        if tab is None or not tab.accepts_drop(self._paths):
-            return False
-
-        active_id = getattr(self.store.workspace, "active_session_id", None)
-        if session_id != active_id:
-            switched = self._switch_session(session_id, index)
-            if not switched and self.store.get_workspace_session(session_id) is None:
-                return False
-
-        # Defer until tab page / controller are active after the switch.
-        from PySide6.QtCore import QTimer
-
         paths = list(self._paths)
-        QTimer.singleShot(
-            0,
-            lambda st=session_type, ps=paths: _schedule_pending_insert(st, ps),
-        )
-        return True
-
-    def _switch_session(self, session_id: str, tab_index: int) -> bool:
-        window = self.main_window
-        presenter = getattr(window, "presenter", None) if window is not None else None
-        controller = (
-            getattr(presenter, "main_controller", None) if presenter is not None else None
-        )
-        workspace = getattr(controller, "workspace", None) if controller else None
-        if workspace is not None and hasattr(workspace, "switch_workspace_session"):
-            try:
-                workspace.switch_workspace_session(session_id)
-                return True
-            except Exception:
-                logger.exception("ImageCarry: switch_workspace_session failed")
-        # Fallback: drive the tab strip (emits currentChanged → same path).
-        ui = getattr(window, "ui", None) if window is not None else None
-        tabs = getattr(ui, "workspace_tabs", None) if ui is not None else None
-        if tabs is not None and tab_index >= 0:
-            tabs.setCurrentIndex(tab_index)
+        if tabs is not None and deliver_gallery_drop(
+            window,
+            self.store,
+            tabs,
+            global_pos,
+            paths,
+            source_session_id=self._source_session_id,
+        ):
             return True
-        try:
-            return bool(self.store.switch_workspace_session(session_id))
-        except Exception:
-            logger.exception("ImageCarry: store switch failed")
-            return False
-
-    def _try_deliver_to_active_canvas(self, global_pos: QPoint) -> bool:
-        from ui.main_window.tab_strip_drop import deliver_drop_to_active_canvas
-
-        return deliver_drop_to_active_canvas(
-            self.store, global_pos, list(self._paths)
-        )
+        return deliver_drop_to_active_canvas(self.store, global_pos, paths)
 
     def _cleanup(self) -> None:
         if self._tab_hint is not None:
@@ -256,25 +203,8 @@ class ImageCarryService(QObject):
         self._armed = False
         self._arm_origin = QPoint()
         self._paths = []
+        self._source_session_id = None
         self._hint_enabled = True
-
-
-def _schedule_pending_insert(session_type: str, paths: list[Path]) -> bool:
-    """Start tab-owned insert UX; fall back to route_drop if unimplemented."""
-    from tabs.registry import TabRegistry
-
-    registry = TabRegistry()
-    try:
-        started = registry.create_service_for(
-            session_type, "begin_pending_image_insert", paths
-        )
-        if started:
-            return True
-    except Exception:
-        logger.exception(
-            "ImageCarry: begin_pending_image_insert failed for %s", session_type
-        )
-    return bool(registry.route_drop(session_type, paths))
 
 
 def preview_pixmap_for_path(path: Path, *, width: int = _PREVIEW_WIDTH) -> QPixmap:

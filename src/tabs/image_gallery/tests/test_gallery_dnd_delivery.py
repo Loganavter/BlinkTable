@@ -334,11 +334,12 @@ def router_env(monkeypatch):
     from PySide6.QtCore import QTimer
 
     monkeypatch.setattr(QTimer, "singleShot", staticmethod(lambda ms, fn: fn()))
-    import events.image_carry as carry
+    import ui.main_window.tab_strip_drop as router
 
     scheduled: list = []
     monkeypatch.setattr(
-        carry, "_schedule_pending_insert",
+        router,
+        "schedule_pending_insert",
         lambda st, ps: scheduled.append((st, list(ps))) or True,
     )
     return tabs_by_type, scheduled
