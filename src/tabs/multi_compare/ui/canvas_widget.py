@@ -123,6 +123,13 @@ class MultiCompareCanvasWidget(QRhiWidget):
         # (stale zoom after reset while render() already drew z=1). Clear color
         # stays in the RHI pass via ``_theme_or_palette_bg()``.
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        # The widget's pixels come from an opaque QRhi color texture composited
+        # by the backingstore flush; telling Qt the widget covers its whole
+        # rect keeps ancestors' backgrounds (the translucent MainWindow's
+        # rounded paint, the tab stack's widgets) out of every canvas repaint.
+        # Measured 2026-12-16: a zoom tick's gap between render calls dropped
+        # ~12 ms (44.7 -> 32.6 ms) once the ancestor chain stopped repainting.
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self._allow_transparent_clear = False
         self.apply_theme_background()
         self._translate = translate or (lambda _key, default=None: default or _key)
