@@ -192,6 +192,8 @@ def _pil_image_for_texture_key(widget, key):
     re-resolves to a live key."""
     if isinstance(key, LevelKey):
         base_source = _pil_image_for_texture_key(widget, key.base)
+        if isinstance(base_source, TiledPixelStore) and not base_source.is_open:
+            return None
         pyramid = pyramid_for(base_source)
         if pyramid is None:
             return None
@@ -238,7 +240,9 @@ def resolve_lod_texture_keys(
     zoom = float(base_image.zoom) or 1.0
     letterboxes = (base_image.letterbox1, base_image.letterbox2)
     pyramids = [
-        pyramid_for(source) if isinstance(source, TiledPixelStore) else None
+        pyramid_for(source)
+        if isinstance(source, TiledPixelStore) and source.is_open
+        else None
         for source in sources
     ]
     # Both sides' pyramids build their levels asynchronously in the
@@ -287,6 +291,9 @@ def resolve_lod_texture_keys(
         if not isinstance(source, TiledPixelStore):
             resolved.append(key)
             continue
+        if not source.is_open:
+            resolved.append(key)
+            continue
         if pyramid is None:
             resolved.append(key)
             continue
@@ -296,7 +303,14 @@ def resolve_lod_texture_keys(
             # next frame re-resolves once the live pyramid registers.
             resolved.append(key)
             continue
-        src_w, src_h = source.size
+        try:
+            src_w, src_h = source.size
+        except RuntimeError:
+            resolved.append(key)
+            continue
+        if src_w <= 0 or src_h <= 0:
+            resolved.append(key)
+            continue
         disp_w = canvas_w_px * float(letterbox[2] or 1.0) * zoom
         disp_h = canvas_h_px * float(letterbox[3] or 1.0) * zoom
         dest_scale = max(
@@ -520,7 +534,7 @@ class TileResidencyRealizer(TileResidencyRealizerBase):
 
         # First pass: resolve/re-register every key's grid without doing any
         # upload work.
-        contexts = []
+        resolved: list[dict] = []
         for key, letterbox in pairs:
             pil_source = _pil_image_for_texture_key(ctx.widget, key)
             is_tiled_store = isinstance(pil_source, TiledPixelStore)
@@ -627,44 +641,137 @@ class TileResidencyRealizer(TileResidencyRealizerBase):
                 # rhi_renderer/__init__.py for why) catches this alongside
                 # the size check (docs/dev/rendering/qrhi-gotchas.md
                 # same-slot-swap finding, same-size follow-up).
-                if (
+                needs_register = (
                     grid is None
                     or int(grid.total_width) != int(src_w)
                     or int(grid.total_height) != int(src_h)
                     or content_changed
-                ):
-                    rhi_render_debug(
-                        "realize_tile_plan re-register key=%s old_grid=%s new_src=%dx%d content_changed=%s",
-                        key,
-                        None
-                        if grid is None
-                        else f"{grid.total_width}x{grid.total_height} ({grid.rows}x{grid.columns})",
-                        src_w,
-                        src_h,
-                        content_changed,
-                    )
-                    if grid is not None:
-                        self._evict_stale_tiles(key, set())
-                        if is_foreign_content_replacement(
-                            prev_uid=prev_uid,
-                            content_uid=src_uid,
-                            prev_is_preview=prev_is_preview,
-                            is_tiled_store=is_tiled_store,
-                        ):
-                            self.last_content_replaced_keys.add(key)
-                        grid = self._stash.rekey_or_restore(
-                            tile_service,
-                            key,
-                            src_uid,
-                            (src_w, src_h),
-                            prev_uid=prev_uid,
-                            prev_is_preview=prev_is_preview,
-                            rekeyed=self.last_rekeyed_keys,
-                        )
-                    else:
-                        grid = tile_service.register_source(key, (src_w, src_h))
+                )
+                resolved.append(
+                    {
+                        "key": key,
+                        "letterbox": letterbox,
+                        "pil_source": pil_source,
+                        "is_tiled_store": is_tiled_store,
+                        "grid": grid,
+                        "src_w": int(src_w),
+                        "src_h": int(src_h),
+                        "src_uid": src_uid,
+                        "prev_uid": prev_uid,
+                        "prev_is_preview": prev_is_preview,
+                        "content_changed": content_changed,
+                        "needs_register": needs_register,
+                        "swapped": False,
+                    }
+                )
             elif grid is None:
                 continue
+            else:
+                resolved.append(
+                    {
+                        "key": key,
+                        "letterbox": letterbox,
+                        "pil_source": None,
+                        "is_tiled_store": False,
+                        "grid": grid,
+                        "needs_register": False,
+                        "swapped": False,
+                    }
+                )
+
+        # A pair swap republishes the two already-resident stores under each
+        # other's slot key. Each incoming picture is still resident under the
+        # OTHER key, but the per-key stash only recognizes content it stowed
+        # under the same key itself (so a second swap restored, the first
+        # reset both grids and refilled tile-by-tile). Hand the two keys'
+        # grids/residency/slots over in place -- zero upload work, no blank
+        # frame -- while still reporting the content replacement so the
+        # previous pair is never drawn as a fallback baseline.
+        if len(ctx.texture_keys) == 2:
+            by_key = {entry["key"]: entry for entry in resolved}
+            k0, k1 = ctx.texture_keys
+            e0, e1 = by_key.get(k0), by_key.get(k1)
+            if (
+                e0 is not None
+                and e1 is not None
+                and e0.get("is_tiled_store")
+                and e1.get("is_tiled_store")
+                and e0.get("needs_register")
+                and e1.get("needs_register")
+                and e0.get("prev_uid") is not None
+                and e1.get("prev_uid") is not None
+                and e0["src_uid"] == e1["prev_uid"]
+                and e1["src_uid"] == e0["prev_uid"]
+                and e0["src_uid"] != e1["src_uid"]
+                and e0.get("grid") is not None
+                and e1.get("grid") is not None
+                and int(e1["grid"].total_width) == e0["src_w"]
+                and int(e1["grid"].total_height) == e0["src_h"]
+                and int(e0["grid"].total_width) == e1["src_w"]
+                and int(e0["grid"].total_height) == e1["src_h"]
+            ):
+                self._evict_stale_tiles(k0, set())
+                self._evict_stale_tiles(k1, set())
+                tmp_key = ("_slot_swap_tmp", next(self._prev_key_counter))
+                tile_service.rekey_source(k0, tmp_key)
+                tile_service.rekey_source(k1, k0)
+                tile_service.rekey_source(tmp_key, k1)
+                e0["grid"] = tile_service.grid_for(k0)
+                e1["grid"] = tile_service.grid_for(k1)
+                e0["needs_register"] = False
+                e1["needs_register"] = False
+                e0["swapped"] = True
+                e1["swapped"] = True
+                _ic_preview_log(
+                    "realize_tile_plan pair swap rekey: %s <-> %s resident=%d/%d",
+                    k0,
+                    k1,
+                    len(tile_service.resident_tiles(k0) or ()),
+                    len(tile_service.resident_tiles(k1) or ()),
+                )
+
+        contexts = []
+        for entry in resolved:
+            key = entry["key"]
+            letterbox = entry["letterbox"]
+            pil_source = entry["pil_source"]
+            is_tiled_store = entry["is_tiled_store"]
+            grid = entry["grid"]
+            if entry.get("swapped"):
+                self.last_content_replaced_keys.add(key)
+            elif entry.get("needs_register"):
+                rhi_render_debug(
+                    "realize_tile_plan re-register key=%s old_grid=%s new_src=%dx%d content_changed=%s",
+                    key,
+                    None
+                    if grid is None
+                    else f"{grid.total_width}x{grid.total_height} ({grid.rows}x{grid.columns})",
+                    entry["src_w"],
+                    entry["src_h"],
+                    entry["content_changed"],
+                )
+                if grid is not None:
+                    self._evict_stale_tiles(key, set())
+                    if is_foreign_content_replacement(
+                        prev_uid=entry["prev_uid"],
+                        content_uid=entry["src_uid"],
+                        prev_is_preview=entry["prev_is_preview"],
+                        is_tiled_store=is_tiled_store,
+                    ):
+                        self.last_content_replaced_keys.add(key)
+                    grid = self._stash.rekey_or_restore(
+                        tile_service,
+                        key,
+                        entry["src_uid"],
+                        (entry["src_w"], entry["src_h"]),
+                        prev_uid=entry["prev_uid"],
+                        prev_is_preview=entry["prev_is_preview"],
+                        rekeyed=self.last_rekeyed_keys,
+                    )
+                else:
+                    grid = tile_service.register_source(
+                        key, (entry["src_w"], entry["src_h"])
+                    )
             contexts.append((key, letterbox, pil_source, is_tiled_store, grid))
 
         from tabs.image_compare.first_frame_debug import ic_first_frame_debug
