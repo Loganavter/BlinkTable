@@ -351,13 +351,14 @@ def router_env(monkeypatch):
 
     tabs_by_type: dict = {}
     monkeypatch.setattr(TabRegistry, "get_tab", lambda self, st: tabs_by_type.get(st))
-    from PySide6.QtCore import QTimer
-
-    monkeypatch.setattr(QTimer, "singleShot", staticmethod(lambda ms, fn: fn()))
     import ui.main_window.tab_strip_drop as router
-    from PySide6.QtCore import QTimer
 
-    monkeypatch.setattr(QTimer, "singleShot", staticmethod(lambda ms, fn: fn()))
+    class _StubQTimer:
+        @staticmethod
+        def singleShot(_ms, fn):
+            fn()
+
+    monkeypatch.setattr("PySide6.QtCore.QTimer", _StubQTimer)
     scheduled: list = []
     monkeypatch.setattr(
         router,
@@ -449,10 +450,18 @@ def test_active_canvas_delivery_requires_accept_and_owning_widget(router_env, mo
 
 
 def _external_hover_strip(monkeypatch):
-    from PySide6.QtCore import QTimer
-
     fired: list = []
-    monkeypatch.setattr(QTimer, "singleShot", staticmethod(lambda ms, fn: fired.append(fn) or None))
+
+    class _CaptureQTimer:
+        @staticmethod
+        def singleShot(_ms, fn):
+            fired.append(fn)
+
+    # Patch the module binding local imports resolve, not the shared
+    # QTimer.singleShot class attribute: the toolkit UiMetrics bus used to
+    # schedule its coalesced flush through the same helper and a swallowed
+    # callback left every later appearance test without a flush.
+    monkeypatch.setattr("PySide6.QtCore.QTimer", _CaptureQTimer)
     from ui.widgets.workspace_tab_strip import WorkspaceTabStrip
 
     strip = WorkspaceTabStrip.__new__(WorkspaceTabStrip)

@@ -61,6 +61,14 @@ NAV_COVERAGE_ALLOWLIST: dict[str, str] = {
         "SOURCE image itself is the preview, so the inset has no keyboard "
         "contract of its own."
     ),
+    "UnifiedListPicker:ListPanel": (
+        "deliberately outside the app section graph: since toolkit 1fdd998 "
+        "ListPanel is a keyboard-owning container (StrongFocus) whose own "
+        "keyPressEvent walks its live rows with Up/Down/Home/End/PageUp/PageDown "
+        "and Enter/Space. UnifiedListNavSection deliberately owns only live row "
+        "cells for the 2D cross-panel model, so NavigationManager leaves arrow "
+        "keys to the panel's native handler."
+    ),
     "UnifiedListPicker:OverlayScrollArea": (
         "the two list panels' scroll viewports inherit QAbstractScrollArea's "
         "StrongFocus but are containers, not controls: UnifiedListNavSection "

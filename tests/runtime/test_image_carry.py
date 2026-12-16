@@ -191,7 +191,6 @@ def test_carry_release_over_source_tab_is_drop_back_and_other_tab_delivers(
     carry_service, monkeypatch
 ):
     import ui.main_window.tab_strip_drop as router
-    from PySide6.QtCore import QTimer
     from tabs.registry import TabRegistry
 
     class _Bar:
@@ -236,7 +235,12 @@ def test_carry_release_over_source_tab_is_drop_back_and_other_tab_delivers(
         "get_tab",
         lambda self, _st: SimpleNamespace(accepts_drop=lambda ps: True),
     )
-    monkeypatch.setattr(QTimer, "singleShot", staticmethod(lambda ms, fn: fn()))
+    class _StubQTimer:
+        @staticmethod
+        def singleShot(_ms, fn):
+            fn()
+
+    monkeypatch.setattr("PySide6.QtCore.QTimer", _StubQTimer)
     scheduled: list = []
     monkeypatch.setattr(
         router,
