@@ -185,6 +185,133 @@ def resolve_drop_target(widget, pos, *, internal: bool):
     return widget.canvas.compute_drop_target(local)
 
 
+# ---------------------------------------------------------------------------
+# In-window drag target protocol (list-row drag / Image Carry style ghosts)
+#
+# Qt QDrag delivers dragEnter/Move/Leave/Drop to this widget, but the Image
+# Compare list-row drag is an app-wide mouse override with its own ghost and
+# never emits QDrag events. Registering the widget as a drop target for
+# ``DragAndDropService`` lets that gesture drive the same live overlay state
+# and finalize at the cursor instead of arriving as a position-less drop.
+# ---------------------------------------------------------------------------
+
+
+def _widget_local_pos(widget, global_pos):
+    point = global_pos
+    if hasattr(point, "toPoint"):
+        point = point.toPoint()
+    return widget.mapFromGlobal(point)
+
+
+def install_in_window_drop_target(widget) -> bool:
+    try:
+        from sli_ui_toolkit.config import get_dragdrop_service
+
+        service = get_dragdrop_service()
+        register = getattr(service, "register_drop_target", None)
+        if callable(register):
+            register(widget)
+            return True
+    except Exception:
+        logger.debug("[mc-dnd] in-window drop-target registration skipped", exc_info=True)
+    return False
+
+
+def remove_in_window_drop_target(widget) -> bool:
+    try:
+        from sli_ui_toolkit.config import get_dragdrop_service
+
+        service = get_dragdrop_service()
+        unregister = getattr(service, "unregister_drop_target", None)
+        if callable(unregister):
+            unregister(widget)
+            return True
+    except Exception:
+        logger.debug("[mc-dnd] in-window drop-target removal skipped", exc_info=True)
+    return False
+
+
+def in_window_drop_accepts(widget, payload) -> bool:
+    try:
+        if not widget.isVisible():
+            return False
+    except Exception:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    for raw in payload.get("paths") or []:
+        try:
+            path = raw if isinstance(raw, Path) else Path(raw)
+            if is_accepted_image_path(path):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def update_in_window_drop_preview(widget, global_pos) -> None:
+    try:
+        pos = _widget_local_pos(widget, global_pos)
+    except Exception:
+        clear_in_window_drop_preview(widget)
+        return
+    if not widget.rect().contains(pos):
+        clear_in_window_drop_preview(widget)
+        return
+    try:
+        _apply_preview_at(
+            widget, pos, internal=False, source_id=None, t0=time.monotonic()
+        )
+    except Exception:
+        logger.exception("[mc-dnd] in-window drop preview failed")
+
+
+def clear_in_window_drop_preview(widget) -> None:
+    widget._dnd_preview_sig = None
+    widget._dnd_gen = getattr(widget, "_dnd_gen", 0) + 1
+    _timing_emit(widget, "leave")
+    try:
+        if bool(getattr(getattr(widget, "state", None), "drag_active", False)):
+            widget.store.dispatch(actions.set_drag_state(active=False))
+    except Exception:
+        logger.exception("[mc-dnd] clearing in-window drop preview failed")
+
+
+def finish_in_window_drop(widget, payload, global_pos) -> None:
+    raw_paths = payload.get("paths") if isinstance(payload, dict) else None
+    paths: list[Path] = []
+    for raw in raw_paths or []:
+        try:
+            path = raw if isinstance(raw, Path) else Path(raw)
+            if is_loadable_image_path(path):
+                paths.append(path)
+        except Exception:
+            continue
+    try:
+        pos = _widget_local_pos(widget, global_pos)
+        if widget.rect().contains(pos):
+            tgt_path, side, root_tgt, _ = resolve_drop_target(
+                widget, pos, internal=False
+            )
+        else:
+            tgt_path, side, root_tgt = None, None, False
+    except Exception:
+        tgt_path, side, root_tgt = None, None, False
+    widget._dnd_preview_sig = None
+    widget._dnd_gen = getattr(widget, "_dnd_gen", 0) + 1
+    _timing_emit(widget, "drop")
+    try:
+        widget.store.dispatch(actions.set_drag_state(active=False))
+    except Exception:
+        logger.exception("[mc-dnd] in-window drop clear failed")
+    _dnd_log(
+        "drop in-window files=%d target_path=%s side=%s root=%s",
+        len(paths), tgt_path, side, root_tgt,
+    )
+    if paths:
+        widget.images_dropped.emit(list(paths), (tgt_path, root_tgt), side)
+
+
 def apply_drag_preview(
     widget, event, internal: bool, source_id: int | None = None
 ) -> None:
