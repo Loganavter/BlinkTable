@@ -83,6 +83,52 @@ STRIP_ARRAY_CAPACITY = 2 * int(MAX_BLOCKS)
 #: Timeline signals that mean "the view the strip draws for changed".
 _VIEW_SIGNALS = ("viewportChanged", "zoomChanged", "viewportChangedState")
 
+#: The band's pixels are ALWAYS opaque: a strip QRhiWidget sits under a
+#: translucent/CSD shell, and a transparent clear or placeholder composites as
+#: a see-through desktop hole on Windows/D3D while previews are still pending
+#: (the QPainter path painted an opaque surface behind it; the GPU path did not).
+_STRIP_BG_TOKENS = ("video.preview.background", "surface.background")
+_STRIP_BG_FALLBACK_HEX = "#0a0a0a"
+
+
+def _opaque_band_background(band=None):
+    """Resolve the band's background color from the theme, always opaque.
+
+    Fail-open: a missing manager, token or palette degrades to an opaque
+    fallback, never to alpha < 255 — the color may be wrong, the hole may not.
+    """
+    from PySide6.QtGui import QColor, QPalette
+
+    from ui.theming import try_resolve_theme_color
+
+    color = None
+    try:
+        from sli_ui_toolkit.managers import ThemeManager
+
+        manager = ThemeManager.get_instance()
+        for token in _STRIP_BG_TOKENS:
+            try:
+                resolved = try_resolve_theme_color(manager, token)
+            except Exception:
+                resolved = None
+            if resolved is not None and resolved.isValid():
+                color = QColor(resolved)
+                break
+    except Exception:
+        pass
+    if (color is None or not color.isValid()) and band is not None:
+        try:
+            candidate = band.palette().color(QPalette.ColorRole.Window)
+            if candidate.isValid():
+                color = QColor(candidate)
+        except Exception:
+            pass
+    if color is None or not color.isValid():
+        color = QColor(_STRIP_BG_FALLBACK_HEX)
+    opaque = QColor(color)
+    opaque.setAlpha(255)
+    return opaque
+
 
 def render_request(tile_w: int, tile_h: int):
     """The per-tile ``VideoRenderRequest`` the thumbnail/export path builds."""
@@ -320,6 +366,7 @@ class StripBandHost:
             layout=layout,
             fps=layout.fps,
         )
+        background = _opaque_band_background(self._band)
         try:
             window = self._builder(
                 adapter,
@@ -333,6 +380,12 @@ class StripBandHost:
                 tile_cache=self._tile_cache,
                 tile_service=self.array_service(),
                 dpr=float(level.dpr),
+                placeholder_rgba=(
+                    background.red(),
+                    background.green(),
+                    background.blue(),
+                    255,
+                ),
             )
         except Exception as exc:
             # Fail-open: the previous window keeps drawing (a stale strip is a
@@ -564,6 +617,7 @@ class StripBandHost:
                 window,
                 rhi=band.rhi(),
                 command_buffer=command_buffer,
+                clear_color=_opaque_band_background(band),
             )
         except StripWindowCancelled:
             # A newer window superseded this one between build and render;

@@ -1138,3 +1138,38 @@ def test_a_scroll_tick_does_not_prepare_again(qapp):
     finally:
         host.detach()
         harness.close()
+
+
+def test_band_render_passes_an_opaque_clear_color(qapp, monkeypatch):
+    """The host resolves the theme-backed opaque clear and hands it to the pass.
+
+    The GPU path used to inherit the pass's transparent clear while the QPainter
+    path painted an opaque surface behind the strip — so while previews were
+    pending the band composited as a hole. The render callback must supply an
+    opaque color whatever the theme lookup returns.
+    """
+    from PySide6.QtGui import QColor
+
+    harness = _Harness(qapp)
+    host = harness.host(builder=_recording_builder)
+    captured: list = []
+
+    def _fake_render(target, window, *, rhi, command_buffer=None, clear_color=None, **_kwargs):
+        captured.append(clear_color)
+
+    monkeypatch.setattr(strip_band_module, "render_window", _fake_render)
+    try:
+        host.attach()
+        band = harness.widget.strip_band()
+        monkeypatch.setattr(band, "renderTarget", lambda: object())
+        monkeypatch.setattr(band, "rhi", lambda: object())
+
+        host._render("cb", band)
+
+        assert captured and len(captured) == 1
+        clear = captured[0]
+        assert isinstance(clear, QColor)
+        assert clear.alpha() == 255
+    finally:
+        host.detach()
+        harness.close()
