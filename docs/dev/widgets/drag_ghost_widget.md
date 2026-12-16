@@ -23,8 +23,7 @@ list-row drags, Multi Compare slot drags and Image Carry/Move.
 
 Delivery and tab interaction are also shared: `events/image_carry.py` drives
 the same `WorkspaceTabStrip` hover/dwell and registered drop-target protocol
-as `events/drag_drop_handler.py`; the retired `WorkspaceTabCarryHint` wiggle
-overlay is gone.
+as `events/drag_drop_handler.py`; the carry-only wiggle overlay is gone.
 
 ## Inspection
 

@@ -118,7 +118,7 @@ class WorkspaceTabStrip(ThemedWidget, AdaptiveTabStrip):
         return False
 
     def _update_drag_hover(self, event, receiving_widget=None) -> int:
-        """Highlight the tab under a path drag; returns hovered index."""
+        """Highlight the tab under a QDrag path drag; returns hovered index."""
         try:
             bar = self.tab_bar
         except Exception:
@@ -138,25 +138,12 @@ class WorkspaceTabStrip(ThemedWidget, AdaptiveTabStrip):
                     bar_pos = bar.mapFrom(recv, pos)
                 except Exception:
                     return -1
-            bar.set_hover_from_global(bar.mapToGlobal(bar_pos))
+            return self._apply_drag_hover(bar_pos, bar.mapToGlobal(bar_pos))
         except Exception:
             return -1
-        try:
-            idx = bar.tabAt(bar_pos)
-            if not bar.rect().contains(bar_pos):
-                idx = -1
-        except Exception:
-            idx = -1
-        return self._arm_dwell_for_hovered(idx)
 
-    def set_drag_hover_from_global(self, global_pos) -> int:
-        """Highlight the tab under a non-QDrag drag (row-drag ghost) and arm
-        the dwell switch from global coordinates.
-
-        Same hover + hold-to-open behaviour as the QDrag path; QDrag carries
-        its own events while the row-drag flows through the app-wide mouse
-        override. Returns the hovered tab index (-1 when off the bar).
-        """
+    def _apply_drag_hover(self, bar_pos, global_pos) -> int:
+        """Set the tab-bar hover and arm its dwell timer (one path)."""
         try:
             bar = self.tab_bar
         except Exception:
@@ -168,16 +155,35 @@ class WorkspaceTabStrip(ThemedWidget, AdaptiveTabStrip):
             if hasattr(pos, "toPoint"):
                 pos = pos.toPoint()
             bar.set_hover_from_global(pos)
-        except Exception:
-            return -1
-        try:
-            bar_pos = bar.mapFromGlobal(pos)
             idx = bar.tabAt(bar_pos)
             if not bar.rect().contains(bar_pos):
                 idx = -1
         except Exception:
-            idx = -1
+            return -1
         return self._arm_dwell_for_hovered(idx)
+
+    def set_drag_hover_from_global(self, global_pos) -> int:
+        """Highlight the tab under an in-window path drag and arm dwell.
+
+        Same hover + hold-to-open behaviour as the QDrag path (both go
+        through ``_apply_drag_hover``); QDrag carries its own events while
+        row drags and Image Carry flow through the app-wide mouse override.
+        Returns the hovered tab index (-1 when off the bar).
+        """
+        try:
+            bar = self.tab_bar
+        except Exception:
+            return -1
+        if not hasattr(bar, "set_hover_from_global"):
+            return -1
+        try:
+            pos = global_pos
+            if hasattr(pos, "toPoint"):
+                pos = pos.toPoint()
+            bar_pos = bar.mapFromGlobal(pos)
+        except Exception:
+            return -1
+        return self._apply_drag_hover(bar_pos, pos)
 
     def _arm_dwell_for_hovered(self, idx: int) -> int:
         try:

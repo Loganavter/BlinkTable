@@ -1665,6 +1665,16 @@
       }
     },
     {
+      "path": "src/ui/main_window/tab_strip_drop.py",
+      "limit": 500,
+      "marker": "Audit-Meta:",
+      "raw": "pattern=thin-owner reason=\"single host path-drop router: shared strip hover/dwell, delivery and active-canvas helpers for every path gesture\"",
+      "parsed": {
+        "pattern": "thin-owner",
+        "reason": "single host path-drop router: shared strip hover/dwell, delivery and active-canvas helpers for every path gesture"
+      }
+    },
+    {
       "path": "src/ui/widgets/color/picker_dialog.py",
       "limit": 500,
       "marker": "Audit-Meta:",
