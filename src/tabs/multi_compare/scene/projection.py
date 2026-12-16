@@ -8,6 +8,7 @@ cells live in the fragment shader (same idea as image_compare UV letterbox).
 
 from __future__ import annotations
 
+from engine.cache.render_metrics import content_display_scale
 from tabs.multi_compare.scene.context import (
     MultiCompareRenderContext,
     ProjectedLayer,
@@ -78,7 +79,9 @@ def composition_frame_geometry(
         pan_x, pan_y = float(scene_pan[0]), float(scene_pan[1])
     except (TypeError, ValueError, IndexError):
         pan_x, pan_y = 0.0, 0.0
-    scale = min(frame_w / canvas_w, frame_h / canvas_h) * zoom
+    scale = content_display_scale(
+        min(frame_w / canvas_w, frame_h / canvas_h), zoom
+    )
     ox = (frame_w - canvas_w * scale) * 0.5
     oy = (frame_h - canvas_h * scale) * 0.5
     ox += pan_x * canvas_w * scale - float(tile_origin[0])
