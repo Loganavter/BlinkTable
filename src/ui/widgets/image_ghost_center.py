@@ -10,6 +10,9 @@ slot pill, a 112/160-px carry preview. This module owns the one look:
   dragged (single digit = circle, 10+ = capsule),
 * neutral image placeholder when the bytes cannot be decoded, so a drag
   never disappears or falls back to a count-only box,
+* one ghost placement policy (``IMAGE_GHOST_OPACITY``, window overlay
+  scope, cursor hotspot at the preview center) shared by in-window ghosts,
+  and QDrag hotspot coordinates for native drags,
 * one managed source dimming effect (``IMAGE_GHOST_SOURCE_OPACITY``)
   shared by list rows, gallery cards and future image sources.
 
@@ -21,7 +24,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import (
     QColor,
     QFontMetrics,
@@ -44,8 +47,51 @@ IMAGE_GHOST_EDGE = 112
 IMAGE_GHOST_BADGE_COLOR = "#0096FF"
 #: Opacity of the source item while a drag is in progress.
 IMAGE_GHOST_SOURCE_OPACITY = 0.35
+#: Opacity of every in-window image ghost widget (matches native QDrag previews).
+IMAGE_GHOST_OPACITY = 1.0
+#: Parent overlay scope for every in-window image ghost: the window host so
+#: the ghost can cross the tab strip and hover workspace tabs.
+IMAGE_GHOST_SCOPE = "window"
 
 _DRAG_EFFECT_ATTR = "_image_ghost_drag_effect"
+
+
+def image_ghost_hotspot(pixmap: QPixmap | None) -> QPointF:
+    """Cursor anchor shared by every image ghost: the preview center."""
+    try:
+        return QPointF(float(pixmap.width()) / 2.0, float(pixmap.height()) / 2.0)
+    except Exception:
+        return QPointF()
+
+
+def image_ghost_hotspot_point(pixmap: QPixmap | None) -> QPoint:
+    """Integer anchor for ``QDrag.setHotSpot`` (floor of the center point)."""
+    try:
+        return QPoint(int(pixmap.width()) // 2, int(pixmap.height()) // 2)
+    except Exception:
+        return QPoint()
+
+
+def create_image_ghost_service():
+    """Create the shared in-window GhostService config for image ghosts."""
+    from ui.widgets.drag_ghost_service import GhostService
+
+    return GhostService(opacity=IMAGE_GHOST_OPACITY, scope=IMAGE_GHOST_SCOPE)
+
+
+def show_image_ghost(ghost_service, pixmap: QPixmap, global_pos, *, anchor=None) -> bool:
+    """Show *pixmap* on *ghost_service* at the shared center anchor."""
+    try:
+        return bool(
+            ghost_service.show(
+                pixmap,
+                global_pos,
+                anchor=anchor,
+                hotspot=image_ghost_hotspot(pixmap),
+            )
+        )
+    except Exception:
+        return False
 
 
 def _normalize_edge(edge: int) -> int:
@@ -257,23 +303,45 @@ def image_ghost_for_pixel_source(
     return compose_image_ghost(base, count, edge=edge)
 
 
+def image_ghost_for_sources(
+    paths,
+    *,
+    pixmap: QPixmap | None = None,
+    image=None,
+    count: int | None = None,
+    edge: int = IMAGE_GHOST_EDGE,
+) -> QPixmap:
+    """Unified ghost from explicit pixmap / pixel source / path list.
+
+    Precedence: explicit ``pixmap``, pixel ``image`` source, first decodable
+    path in order, then the neutral placeholder. Every image drag/carry flow
+    resolves its preview through this one function.
+    """
+    resolved = list(paths or [])
+    n = max(1, len(resolved) if count is None else int(count))
+    if pixmap is not None and not pixmap.isNull():
+        composed = compose_image_ghost(pixmap, n, edge=edge)
+        if composed is not None and not composed.isNull():
+            return composed
+    if image is not None:
+        composed = image_ghost_for_pixel_source(image, count=n, edge=edge)
+        if composed is not None and not composed.isNull():
+            return composed
+    for path in resolved:
+        composed = image_ghost_for_path(path, count=n, edge=edge)
+        if composed is not None and not composed.isNull():
+            return composed
+    return image_ghost_placeholder(n, edge=edge)
+
+
 def image_ghost_for_paths(
     paths,
     *,
     count: int | None = None,
     edge: int = IMAGE_GHOST_EDGE,
 ) -> QPixmap:
-    """Unified ghost for a path list: first decodable path, badge *count*.
-
-    Falls back to the neutral image placeholder so a drag always has a ghost.
-    """
-    resolved = list(paths or [])
-    n = max(1, len(resolved) if count is None else int(count))
-    for path in resolved:
-        ghost = image_ghost_for_path(path, count=n, edge=edge)
-        if ghost is not None:
-            return ghost
-    return image_ghost_placeholder(n, edge=edge)
+    """Unified ghost for a path list: first decodable path, badge *count*."""
+    return image_ghost_for_sources(paths, count=count, edge=edge)
 
 
 def apply_source_dragging_visual(widget: QWidget | None, active: bool) -> None:
