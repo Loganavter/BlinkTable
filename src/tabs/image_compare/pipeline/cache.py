@@ -829,23 +829,13 @@ class PipelineCache:
         except Exception:
             pass
         # eager-drop unify, ссылающихся на высеченные пиксели (иначе .raw висят до LRU)
-        # pyramid sweep is best-effort (registry may be per-tab) — centralized here
+        # pyramid sweep is best-effort — centralized here
         try:
-            from shared.rendering.pyramid_registry import get_pyramid_registry
+            from engine.store import pyramid_registry
 
-            reg = get_pyramid_registry()
-            if reg is not None:
-                try:
-                    reg.sweep(path)  # type: ignore[attr-defined]
-                except TypeError:
-                    reg.sweep()  # type: ignore[attr-defined]
+            pyramid_registry.sweep()
         except Exception:
-            try:
-                from engine.store import pyramid_registry
-
-                pyramid_registry.sweep()
-            except Exception:
-                pass
+            pass
         self._drop_unify_for_uids(evicted_uids)
 
     def clear(self) -> None:

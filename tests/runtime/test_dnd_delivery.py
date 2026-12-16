@@ -205,6 +205,21 @@ def test_release_commits_the_drop_and_unwinds(qapp):
     host.deleteLater()
 
 
+def test_list_picker_target_rejects_path_only_payload():
+    from ui.widgets.unified_list_picker.dragdrop import (
+        _UnifiedFlyoutDragDropMixin,
+    )
+
+    class _Fake(_UnifiedFlyoutDragDropMixin):
+        def isVisible(self):
+            return True
+
+    fake = _Fake()
+    assert fake.can_accept_drop({"list_num": 1, "index": 0, "indices": [0]}) is True
+    assert fake.can_accept_drop({"paths": [Path("/x/a.png")]}) is False
+    assert fake.can_accept_drop({}) is False
+
+
 def test_drop_target_z_order_beats_registration_order(qapp, monkeypatch):
     """Topmost (widgetAt chain) target wins even when registered first."""
     host = QWidget()

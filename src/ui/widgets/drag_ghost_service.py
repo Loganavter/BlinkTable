@@ -1,23 +1,22 @@
-"""Unified in-window drag ghost (carry, row-drag, and all future flows).
+"""Unified in-window drag ghost lifecycle (image carry, row-drag, future flows).
 
-Both image-carry (click-to-deliver, ``events/image_carry.py``) and list
-row-drag (``events/drag_drop_handler.py``) used to drive
-``DragGhostWidget`` directly, duplicating the same ~25 lines: overlay-layer
-parent resolution, widget creation, hotspot positioning, per-move
-raise + ``ensure_visible``, and ``deleteLater`` cleanup. Any third flow
-would have copied them a third time.
+Image flows build/place their ghosts through
+``ui.widgets.image_ghost_center`` (preview composition, center hotspot,
+window overlay scope and source dimming); this service owns only the
+widget lifecycle: overlay parent resolution, widget creation, per-move
+raise + ``ensure_visible``, and ``deleteLater`` cleanup. Delivery
+semantics (click-to-deliver vs drop targets) stay entirely with callers —
+this class never sees paths, slots, or targets.
 
-This service owns that lifecycle. Callers only decide WHAT the ghost shows
-(their pixmap prep stays local: carry scales a file preview, row-drag
-grabs the source widget or builds a count badge) and WHERE the hotspot is
-(top-right inset for carry, event position / badge center for row-drag).
-Delivery semantics (click-to-deliver vs drop targets) stay entirely with
-the callers — this class never sees paths, slots, or targets.
+Deliberately not QRhi and not QDrag: the ghost lives in a QWidget overlay
+layer where an RHI texture cannot be cheaply composited, and these flows
+are in-window only (no OS drop targets), so a real ``QDrag`` would buy
+nothing.
 
-Deliberately not QRhi and not QDrag: the ghost lives in the QWidget
-content overlay (below the tab strip) where an RHI texture cannot be
-cheaply composited, and both flows are in-window only (no OS drop
-targets), so a real ``QDrag`` would buy nothing.
+``"window"`` is the default scope: parent to the window overlay host so
+the ghost can cross the tab strip and hover workspace tabs. ``"content"``
+remains an opt-in scope for a caller that explicitly needs clamping to
+the content layer below the strip.
 """
 
 from __future__ import annotations
@@ -27,46 +26,35 @@ import logging
 import shiboken6 as sip
 from PySide6.QtCore import QPoint, QPointF
 from PySide6.QtGui import QPixmap
+from ui.widgets.image_ghost_center import image_ghost_hotspot
 from core.log_names import APP_LOGGER_NAME
 
 logger = logging.getLogger(APP_LOGGER_NAME)
 
-# Carry parity: cursor sits near the ghost's top-right so the preview hangs
-# bottom-left and never covers the drop target under the cursor.
-_DEFAULT_HOTSPOT_INSET = 12
-
-
-def hotspot_top_right(pixmap: QPixmap, *, inset: float = _DEFAULT_HOTSPOT_INSET) -> QPointF:
-    """Hotspot near the pixmap's top-right corner (carry convention)."""
-    try:
-        return QPointF(
-            max(float(inset), float(pixmap.width()) - float(inset)),
-            float(inset),
-        )
-    except Exception:
-        return QPointF()
-
-
 def hotspot_center(pixmap: QPixmap) -> QPointF:
-    """Hotspot at the pixmap center (badge convention)."""
-    try:
-        return QPointF(float(pixmap.width()) / 2.0, float(pixmap.height()) / 2.0)
-    except Exception:
-        return QPointF()
+    """Backward-compatible alias of image_ghost_center.image_ghost_hotspot."""
+    return image_ghost_hotspot(pixmap)
 
 
-def _resolve_parent(anchor):
+def _resolve_parent(anchor, *, scope: str = "window"):
     """(parent_widget, overlay|None) for a ghost anchored at ``anchor``.
 
-    Wave B rule shared by all flows: parent to the content overlay host
-    below the tab strip, never the window overlay host. Falls back to the
-    anchor's window (startup/test widgets without a layer), ``None`` when
-    nothing can host (caller fails soft).
+    ``scope="window"`` (default; every image flow) parents to the window
+    overlay host, which includes the tab strip, so the ghost can cross tabs.
+    ``scope="content"`` is an opt-in clamp to the content layer below the
+    strip. Both fall back to the anchor's window (startup/test widgets
+    without a layer), ``None`` when nothing can host (caller fails soft).
     """
+    overlay = None
     try:
-        from shared_toolkit.ui.overlay_layer import get_content_overlay_layer
+        if scope == "window":
+            from shared_toolkit.ui.overlay_layer import get_overlay_layer
 
-        overlay = get_content_overlay_layer(anchor)
+            overlay = get_overlay_layer(anchor)
+        else:
+            from shared_toolkit.ui.overlay_layer import get_content_overlay_layer
+
+            overlay = get_content_overlay_layer(anchor)
     except Exception:
         overlay = None
     if overlay is not None:
@@ -85,8 +73,9 @@ def _resolve_parent(anchor):
 class GhostService:
     """Owns one floating ghost widget: show → move* → hide. Never raises."""
 
-    def __init__(self, *, opacity: float = 1.0):
+    def __init__(self, *, opacity: float = 1.0, scope: str = "window"):
         self._opacity = max(0.0, min(1.0, float(opacity)))
+        self._scope = "window" if scope == "window" else "content"
         self._widget = None
         self._layer = None
         self._hotspot = QPointF()
@@ -114,7 +103,7 @@ class GhostService:
         try:
             if pixmap is None or pixmap.isNull():
                 return False
-            parent, overlay = _resolve_parent(anchor)
+            parent, overlay = _resolve_parent(anchor, scope=self._scope)
             if parent is None:
                 return False
             from ui.widgets.drag_ghost_widget import DragGhostWidget
@@ -126,7 +115,7 @@ class GhostService:
             self._layer = overlay
             self._hotspot = (
                 QPointF(hotspot) if hotspot is not None
-                else hotspot_top_right(pixmap)
+                else image_ghost_hotspot(pixmap)
             )
             self._place(global_pos)
             widget.show()

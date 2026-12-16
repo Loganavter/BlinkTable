@@ -25,6 +25,50 @@ def _img_from(arr):
     return Image.fromarray(arr, "RGB")
 
 
+
+def test_load_suppresses_torchvision_pretrained_warnings(monkeypatch) -> None:
+    """piq's VGG16 constructor uses the deprecated ``pretrained=`` keyword.
+
+    The two torchvision UserWarnings must not leak to the app log while the
+    learned backend loads; other warnings are left alone.
+    """
+    import warnings
+    from types import SimpleNamespace
+
+    from tabs.image_gallery.services import quality_models as qm
+
+    class _FakePiq:
+        @staticmethod
+        def LPIPS():
+            warnings.warn(
+                "The parameter 'pretrained' is deprecated since 0.13 and may be removed in the future, please use 'weights' instead.",
+                UserWarning,
+            )
+            return lambda a, b: None
+
+        @staticmethod
+        def DISTS():
+            warnings.warn(
+                "Arguments other than a weight enum or `None` for 'weights' are deprecated since 0.13.",
+                UserWarning,
+            )
+            return lambda a, b: None
+
+        @staticmethod
+        def brisque(*args, **kwargs):
+            return None
+
+    monkeypatch.setattr(qm, "_import_backend", lambda: (_FakePiq, SimpleNamespace()))
+    monkeypatch.setattr(qm, "_models", None)
+    monkeypatch.setattr(qm, "_torch_mod", None)
+    monkeypatch.setattr(qm, "_status", None)
+    monkeypatch.setattr(qm, "_reason", None)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert qm._load()
+    assert not [w for w in caught if "pretrained" in str(w.message)]
+    assert not [w for w in caught if "Arguments other than a weight enum" in str(w.message)]
+
 def test_unavailable_backend_returns_empty(monkeypatch) -> None:
     from tabs.image_gallery.services import quality_models as qm
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stdio entry point for the Improve-ImgSLI app MCP server.
+"""Stdio entry point for the BlinkTable app MCP server.
 
 Runs as a local MCP server: the client launches it as a subprocess and speaks
 newline-delimited JSON-RPC 2.0 over stdin/stdout (logs go to stderr). It has
@@ -10,7 +10,7 @@ exists).
 
     python3 mcp-server/app/server.py            # serve on stdio
     python3 mcp-server/app/server.py --check    # print the catalog + version
-    python3 mcp-server/app/server.py --repo-root /path/to/Improve-ImgSLI
+    python3 mcp-server/app/server.py --repo-root /path/to/BlinkTable
 
 Wiring (opencode.jsonc)::
 
@@ -88,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--repo-root",
         default=None,
-        help="Improve-ImgSLI checkout root (default: derived, or IMGSLI_REPO_ROOT).",
+        help="BlinkTable checkout root (default: derived, or IMGSLI_REPO_ROOT).",
     )
     parser.add_argument(
         "--check",

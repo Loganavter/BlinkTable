@@ -4,11 +4,8 @@ from PySide6.QtCore import QPoint, QPointF
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QWidget
 
-from ui.widgets.drag_ghost_service import (
-    GhostService,
-    hotspot_center,
-    hotspot_top_right,
-)
+from ui.widgets.drag_ghost_service import GhostService, hotspot_center
+from ui.widgets.image_ghost_center import image_ghost_hotspot
 
 
 def _pixmap(w=120, h=80):
@@ -17,12 +14,11 @@ def _pixmap(w=120, h=80):
     return pix
 
 
-def test_hotspot_helpers_math(qapp):
-    pix = _pixmap(120, 80)
-    top_right = hotspot_top_right(pix)
-    assert top_right.x() == 108 and top_right.y() == 12  # w-inset, inset
+def test_hotspot_helper_is_center_from_image_ghost_center(qapp):
+    pix = _pixmap(121, 81)
     center = hotspot_center(pix)
-    assert center.x() == 60 and center.y() == 40
+    assert center == image_ghost_hotspot(pix)
+    assert center.x() == 60.5 and center.y() == 40.5
 
 
 def test_show_rejects_null_pixmap(qapp):
@@ -73,10 +69,10 @@ def test_show_move_hide_lifecycle(qapp):
     window.deleteLater()
 
 
-def test_default_hotspot_is_carry_top_right(qapp):
+def test_default_hotspot_is_center(qapp):
     window, host = _child_host()
     svc = GhostService()
     assert svc.show(_pixmap(120, 80), QPoint(400, 300), anchor=host) is True
-    assert svc._widget.pos() == host.mapFromGlobal(QPoint(400, 300)) - QPoint(108, 12)
+    assert svc._widget.pos() == host.mapFromGlobal(QPoint(400, 300)) - QPoint(60, 40)
     svc.hide()
     window.deleteLater()

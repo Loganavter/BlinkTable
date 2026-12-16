@@ -93,11 +93,11 @@ ALLOWLIST: frozenset[tuple[str, int, str]] = frozenset(
         ("src/tabs/image_compare/canvas/features/filename_overlay/properties.py", 194, "snap.viewport_state.render_config"),
         # -- magnifier geometry scratch (overlay screen center/size) --
         # NOTE: lines shifted 205/206 → 221/223 by the source-side no-op
-        # dispatch gate (task-noop-dispatch-guards-2026-09-16); same
-        # dispatch-failure fallback sites, now individually gated on value
-        # change, not new bypasses.
-        ("src/tabs/image_compare/canvas/features/magnifier/scene/apply.py", 221, "geometry_state"),
-        ("src/tabs/image_compare/canvas/features/magnifier/scene/apply.py", 223, "geometry_state"),
+        # dispatch gate (task-noop-dispatch-guards-2026-09-16), then
+        # 221/223 → 230/232 by the dynamic overlay payload fix (same
+        # dispatch-failure fallback sites, not new bypasses).
+        ("src/tabs/image_compare/canvas/features/magnifier/scene/apply.py", 230, "geometry_state"),
+        ("src/tabs/image_compare/canvas/features/magnifier/scene/apply.py", 232, "geometry_state"),
         # -- magnifier worker cache writes --
         ("src/tabs/image_compare/canvas/features/magnifier/workers/diff_cache.py", 143, "presenter.store.viewport.session_data.render_cache"),
         ("src/tabs/image_compare/canvas/features/magnifier/workers/diff_cache.py", 148, "presenter.store.viewport.session_data.render_cache"),

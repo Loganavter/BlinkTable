@@ -88,14 +88,30 @@ def _load() -> dict | bool:
         if _models is not None:
             return _models
         try:
-            piq, torch = _import_backend()
+            import warnings
 
-            _models = {
-                "lpips": piq.LPIPS(),
-                "dists": piq.DISTS(),
-                # NR overall quality (no reference needed) for camera/batch.
-                "brisque": piq.brisque,
-            }
+            with warnings.catch_warnings():
+                # piq builds torchvision's VGG16 through the deprecated
+                # ``pretrained=True`` keyword; suppress only those two
+                # upstream deprecation notices while the backend warm-up runs.
+                warnings.filterwarnings(
+                    "ignore",
+                    message=r".*'pretrained' is deprecated.*",
+                    category=UserWarning,
+                )
+                warnings.filterwarnings(
+                    "ignore",
+                    message=r"Arguments other than a weight enum.*",
+                    category=UserWarning,
+                )
+                piq, torch = _import_backend()
+
+                _models = {
+                    "lpips": piq.LPIPS(),
+                    "dists": piq.DISTS(),
+                    # NR overall quality (no reference needed) for camera/batch.
+                    "brisque": piq.brisque,
+                }
             _torch_mod = torch
             _status, _reason = "ready", None
             logger.debug("learned quality backend ready (piq)")

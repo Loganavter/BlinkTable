@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QTabBar
+from PySide6.QtWidgets import QTabBar, QWidget
 
 from sli_ui_toolkit.ui.inspector.spec import InspectSpec, SpecField  # noqa: E402
 from sli_ui_toolkit.ui.widgets.composite.adaptive_tab_strip import (
@@ -67,11 +67,11 @@ class WorkspaceTabStrip(ThemedWidget, AdaptiveTabStrip):
             pass
 
     def set_tab_dwell_switch_handler(self, handler) -> None:
-        """Browser-like dwell switch: holding a tab-content drag over a tab
-        for ``TAB_DWELL_SWITCH_MS`` activates that tab, so the drop can
-        land on the tab's own content surface (grid/canvas) instead of the
-        strip router. ``callable(index)``; None disables. The strip never
-        resolves sessions itself — the installed hook does.
+        """Browser-like dwell switch: holding a drag (QDrag or row-drag)
+        over a tab for ``TAB_DWELL_SWITCH_MS`` activates that tab, so the
+        drop can land on the tab's own content surface (grid/canvas) instead
+        of the strip router. ``callable(index)``; None disables. The strip
+        never resolves sessions itself — the installed hook does.
         """
         try:
             self._tab_dwell_switch_handler = handler if callable(handler) else None
@@ -118,7 +118,7 @@ class WorkspaceTabStrip(ThemedWidget, AdaptiveTabStrip):
         return False
 
     def _update_drag_hover(self, event, receiving_widget=None) -> int:
-        """Highlight the tab under a path drag; returns hovered index."""
+        """Highlight the tab under a QDrag path drag; returns hovered index."""
         try:
             bar = self.tab_bar
         except Exception:
@@ -138,20 +138,63 @@ class WorkspaceTabStrip(ThemedWidget, AdaptiveTabStrip):
                     bar_pos = bar.mapFrom(recv, pos)
                 except Exception:
                     return -1
-            bar.set_hover_from_global(bar.mapToGlobal(bar_pos))
+            return self._apply_drag_hover(bar_pos, bar.mapToGlobal(bar_pos))
         except Exception:
             return -1
+
+    def _apply_drag_hover(self, bar_pos, global_pos) -> int:
+        """Set the tab-bar hover and arm its dwell timer (one path)."""
         try:
+            bar = self.tab_bar
+        except Exception:
+            return -1
+        if not hasattr(bar, "set_hover_from_global"):
+            return -1
+        try:
+            pos = global_pos
+            if hasattr(pos, "toPoint"):
+                pos = pos.toPoint()
+            bar.set_hover_from_global(pos)
             idx = bar.tabAt(bar_pos)
             if not bar.rect().contains(bar_pos):
                 idx = -1
         except Exception:
-            idx = -1
+            return -1
+        return self._arm_dwell_for_hovered(idx)
+
+    def set_drag_hover_from_global(self, global_pos) -> int:
+        """Highlight the tab under an in-window path drag and arm dwell.
+
+        Same hover + hold-to-open behaviour as the QDrag path (both go
+        through ``_apply_drag_hover``); QDrag carries its own events while
+        row drags and Image Carry flow through the app-wide mouse override.
+        Returns the hovered tab index (-1 when off the bar).
+        """
+        try:
+            bar = self.tab_bar
+        except Exception:
+            return -1
+        if not hasattr(bar, "set_hover_from_global"):
+            return -1
+        try:
+            pos = global_pos
+            if hasattr(pos, "toPoint"):
+                pos = pos.toPoint()
+            bar_pos = bar.mapFromGlobal(pos)
+        except Exception:
+            return -1
+        return self._apply_drag_hover(bar_pos, pos)
+
+    def _arm_dwell_for_hovered(self, idx: int) -> int:
         try:
             self._arm_dwell_switch(idx)
         except Exception:
             pass
         return idx
+
+    def clear_drag_hover(self) -> None:
+        """Drop drag hover (and any armed dwell switch) for the row-drag path."""
+        self._clear_drag_hover()
 
     #: Hold-to-open delay for a tab-content drag hovering a tab (browser parity).
     TAB_DWELL_SWITCH_MS = 700
@@ -359,12 +402,14 @@ class WorkspaceTabStrip(ThemedWidget, AdaptiveTabStrip):
             ):
                 _slot, idx = self._close_slot_at(event.pos())
                 if idx >= 0:
-                    # Eat the press so _AdaptiveTabBar doesn't activate the
-                    # tab on mousePress while the X-button is still being
-                    # clicked.  The inner close button's own ``clicked``
-                    # signal handles the close on mouseRelease.
-                    event.accept()
-                    return True
+                    # The painted close glyph is handled by the bar itself
+                    # (press on the glyph sets its pressed state without
+                    # activating the tab, release emits the click). Only the
+                    # legacy real-widget close slot needs the press eaten so
+                    # its child button owns the gesture.
+                    if isinstance(_slot, QWidget):
+                        event.accept()
+                        return True
         return super().eventFilter(watched, event)
 
 

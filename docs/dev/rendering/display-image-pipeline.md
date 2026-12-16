@@ -132,6 +132,33 @@ Invariants:
   `pick_display_image`'s answer); intermediate level publishes just
   schedule a repaint so the per-frame LOD selector can use the new level.
 
+## Fresh-preview backing (shared display invariant)
+
+A slot's fresh preview tier is its first display tier, independent of the
+pixel tier's pyramid state. The policy has one shared owner:
+`src/engine/cache/preview_backing.py` (`pick_display_with_preview_backing`,
+`record_preview_backing_choice`, `PreviewBackingTracker`), used by both the
+IC render picker (`use_cases/preview.py`) and the MC live canvas
+(`MultiCompareCanvasWidget`).
+
+- A display-ready full store (including a shared spill whose inherited
+  `_imgsli_uid` reuses another tab's already-complete pyramid) replaces the
+  preview only after the preview has been applied to the canvas once.
+- A same-image preview never re-degrades an already-applied store (the
+  superseded-preview uid guard); a genuinely new preview/image wins.
+- `MultiComparePixelCache.resolve` / `resolve_slot_source` keep their
+  pyramid-gate semantics for non-display callers; the display gate is additive
+  (`display_tiers`, `display_epoch`, `resolve_display`).
+- The MC canvas resolves ONE source snapshot per composition flush, records
+  the applied tier only after `_sync_textures` + `_rebuild_composition`, and
+  schedules a follow-up composition refresh on the next tick when a fresh
+  preview was applied while a display-ready store is waiting. The existing
+  `BaseImagesPass` preview backfill/fallback keeps that preview drawn
+  atomically until full tiles cover the slot.
+- Slot removal/id reuse, path or content-key changes, cache eviction/clear
+  epochs and in-place reloads reset the slot's tracker entry so a new cycle
+  starts from its fresh preview again.
+
 ## Known costs / open items
 
 - First touch of a 512-px live tile (crop + upload) is cheap (~1 MB/tile);

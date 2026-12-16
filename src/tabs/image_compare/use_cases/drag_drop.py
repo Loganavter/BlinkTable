@@ -180,6 +180,70 @@ def get_drop_queue() -> DropQueue:
     return _drop_queue
 
 
+def _handle_pending_insert(tab, paths: list[Path]) -> bool:
+    """Position-less in-window insert: ask side, then load (Move/clipboard UX)."""
+    widget = tab._widget
+    if widget is None:
+        return False
+    canvas = getattr(widget, "image_label", None)
+    if canvas is None:
+        return False
+    parent = canvas.window()
+    if parent is None:
+        return False
+
+    image_paths = [
+        str(p)
+        for p in (Path(x) for x in paths)
+        if is_loadable_image_path(p)
+    ]
+    if not image_paths:
+        return False
+
+    main_window = None
+    context = getattr(widget, "_context", None)
+    if context is not None:
+        main_window = getattr(context, "main_window", None)
+    if main_window is None:
+        main_window = parent
+    controller = getattr(main_window, "main_controller", None)
+    if controller is None:
+        presenter = getattr(main_window, "presenter", None)
+        controller = getattr(presenter, "main_controller", None)
+    sessions = getattr(controller, "sessions", None) if controller else None
+    if sessions is None or not hasattr(sessions, "load_images_from_paths"):
+        logger.warning("handle_drop: sessions controller unavailable (pending insert)")
+        return False
+
+    store = getattr(main_window, "store", None)
+    if store is None:
+        presenter = getattr(main_window, "presenter", None)
+        store = getattr(presenter, "store", None) if presenter is not None else None
+    is_horizontal = False
+    language = "en"
+    if store is not None:
+        try:
+            is_horizontal = bool(store.viewport.view_state.is_horizontal)
+            language = store.settings.current_language or "en"
+        except Exception:
+            pass
+
+    def on_dir(direction: str) -> None:
+        target = 1 if direction in ("up", "left") else 2
+        sessions.load_images_from_paths(image_paths, target)
+
+    from services.system.paste_direction_overlay import show_paste_direction_overlay
+
+    show_paste_direction_overlay(
+        parent=parent,
+        image_label=canvas,
+        is_horizontal=is_horizontal,
+        language=language,
+        on_direction=on_dir,
+    )
+    return True
+
+
 def handle_drop(tab, paths: list[Path], hint: dict | None = None) -> bool:
     _dnd_log("handle_drop: ENTER %d paths %r hint=%r", len(paths), paths[:5], hint)
     widget = tab._widget
@@ -187,6 +251,9 @@ def handle_drop(tab, paths: list[Path], hint: dict | None = None) -> bool:
         _dnd_log("handle_drop: widget is None -> False")
         logger.warning("ImageCompareTab.handle_drop: widget is not initialized")
         return False
+    if isinstance(hint, dict) and hint.get("pending_insert"):
+        _dnd_log("handle_drop: pending-insert side chooser paths=%d", len(paths))
+        return _handle_pending_insert(tab, paths)
     main_window = getattr(widget._context, "main_window", None) if widget._context else None
     if main_window is None:
         logger.warning("ImageCompareTab.handle_drop: main_window is unavailable")

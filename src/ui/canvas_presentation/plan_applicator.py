@@ -13,14 +13,11 @@ _logged_missing_services: set[str] = set()
 
 
 def _call_tab_canvas_service(service_id: str, *args, **kwargs):
-    from tabs.registry import get_shared_tab_registry
+    from engine.cache.tab_canvas_services import call_canvas_service
 
-    # Hot path (per-frame) — must not call TabRegistry().discover() fresh
-    # each time, use the process-wide shared registry (see TabRegistry
-    # docstring). Discover is idempotent, but the fresh-instance + log
-    # per frame spams DEBUG when the active tab has no canvas (session_picker).
-    registry = get_shared_tab_registry()
-    result = registry.create_service(service_id, *args, **kwargs)
+    # Hot path (per-frame) — neutral shared-layer lookup over the process-wide
+    # tab registry; shared canvas layers never import tabs.* directly.
+    result = call_canvas_service(service_id, *args, **kwargs)
     if result is None and service_id not in _logged_missing_services:
         # Expected for tabs without a canvas. Recorded once per service id (not
         # per frame) so the degradation is a visible fact instead of silence;

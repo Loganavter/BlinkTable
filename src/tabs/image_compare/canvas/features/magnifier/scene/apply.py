@@ -133,12 +133,21 @@ def apply_magnifier_objects(scene, context: CanvasSceneApplyContext) -> None:
 
     runtime_state = getattr(canvas, "runtime_state", None)
     if runtime_state is not None:
-        render_scene = getattr(runtime_state, "_render_scene", None)
-        if render_scene is not None:
-            feature_overrides = getattr(render_scene, "feature_overrides", None)
-            if feature_overrides is None:
-                feature_overrides = {}
-                render_scene.feature_overrides = feature_overrides
+        # These payloads change every drag frame. ``_render_scene`` is
+        # replaced by ``CanvasWidget._flush_render_scene`` on store emits
+        # (including the drag's own center/size sync), so writing them into
+        # ``render_scene.feature_overrides`` lost the occluded-arc highlight
+        # while moving. ``_dynamic_feature_overrides`` lives on the runtime
+        # state and is merged into the frame's ``feature_payloads`` by
+        # ``build_render_runtime_context``.
+        feature_overrides = getattr(runtime_state, "_dynamic_feature_overrides", None)
+        if feature_overrides is None:
+            feature_overrides = {}
+            try:
+                setattr(runtime_state, "_dynamic_feature_overrides", feature_overrides)
+            except Exception:
+                feature_overrides = None
+        if feature_overrides is not None:
             feature_overrides["capture_circles"] = capture_circles
             feature_overrides["hidden_capture_circles"] = hidden_capture_circles
             feature_overrides["occluded_capture_arcs"] = occluded_capture_arcs

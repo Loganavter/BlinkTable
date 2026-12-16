@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPalette, QPen
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPalette, QPen
 
 from tabs.multi_compare.debug import mc_dnd_debug, mc_dnd_debug_enabled
 from tabs.multi_compare.ui import layout_geometry
@@ -126,9 +126,13 @@ class DragDropOverlaySource:
         text_font.setBold(True)
         painter.setFont(text_font)
         painter.setPen(QPen(QColor(255, 255, 255)))
-        painter.drawText(
-            target_rect, int(Qt.AlignmentFlag.AlignCenter), self._drop_hint_text(host)
+        hint = self._fit_hint_text(
+            text_font,
+            self._drop_hint_text(host),
+            max(0, target_rect.width() - 16),
         )
+        if hint:
+            painter.drawText(target_rect, int(Qt.AlignmentFlag.AlignCenter), hint)
         painter.restore()
         # Logged only after the QPainter calls above were issued.
         if zone_sig is not None:
@@ -154,6 +158,15 @@ class DragDropOverlaySource:
         if c.isValid() and c.alpha() > 0:
             return c
         return QColor(64, 156, 255)
+
+    def _fit_hint_text(self, font: QFont, text: str, max_width: int) -> str:
+        """Keep the hint inside narrow side zones (elide, never clip both ends)."""
+        if max_width <= 0 or not text:
+            return ""
+        metrics = QFontMetrics(font)
+        if metrics.horizontalAdvance(text) <= max_width:
+            return text
+        return metrics.elidedText(text, Qt.TextElideMode.ElideRight, max_width)
 
     def _drop_hint_text(self, host) -> str:
         if host.state.drag_internal:

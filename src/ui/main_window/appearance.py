@@ -26,4 +26,11 @@ class MainWindowAppearance:
         # Do not re-apply fonts or polish the whole window here: fonts are
         # theme-independent, and ThemeManager already polished during QSS apply.
         self.update_image_label_background()
+        try:
+            ui = getattr(self.window, "ui", None)
+            refresh_icons = getattr(ui, "refresh_workspace_tab_icons", None)
+            if callable(refresh_icons):
+                refresh_icons()
+        except Exception:
+            pass
         defer_dialog_geometry(self.window, lambda: apply_main_window_minimum(self.window))

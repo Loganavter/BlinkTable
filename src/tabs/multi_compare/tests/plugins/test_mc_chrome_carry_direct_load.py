@@ -1,11 +1,10 @@
 """Multi Compare chrome/carry/paste drops load directly like IC (P3A).
 
-``tab.handle_drop``, the ``begin_pending_image_insert`` service and
-``controller.begin_paste_placement`` must NOT arm ``begin_pending_paste``
-(highlight + click-to-place + ``Esc`` cancel). Instead they auto-place
-through the P2 async path (``load_external_paths`` → ``on_images_dropped``
-→ ``load_preview_async``): imageless slot + loading toast synchronously,
-preview worker queued, no armed pending state.
+``tab.handle_drop`` and ``controller.begin_paste_placement`` must NOT arm
+``begin_pending_paste`` (highlight + click-to-place + ``Esc`` cancel). Instead
+they auto-place through the P2 async path (``load_external_paths`` →
+``on_images_dropped`` → ``load_preview_async``): imageless slot + loading
+toast synchronously, preview worker queued, no armed pending state.
 
 P7: ``tab.handle_drop`` additionally defers that direct load one tick past
 the window ``acceptProposedAction`` (no slot/toast/stat before accept), so
@@ -180,16 +179,16 @@ def test_handle_drop_ignores_non_images(tmp_path):
     assert widget._pending_paste_paths is None
 
 
-def test_begin_pending_image_insert_service_loads_directly(tmp_path):
-    """Carry route: service loads, no begin_pending_paste arming."""
+def test_handle_drop_pending_insert_hint_loads_directly(qapp, tmp_path):
+    """Position-less tab drop: direct load, no begin_pending_paste arming."""
     pool = _CapturingPool()
     bundle = _make_tab(pool)
-    tab, _, _, _, _, _ = bundle
+    tab, _, widget, _, _, _ = bundle
     path = _png(tmp_path)
 
-    started = tab.create_service("begin_pending_image_insert", [path])
-
-    assert started is True
+    assert tab.handle_drop([path], hint={"pending_insert": True}) is True
+    assert widget.state.slots == []  # deferred past window accept
+    _pump(qapp)
     _assert_direct_loaded(bundle, path)
     # Worker still lands through the P2 path (preview tier).
     pool.run_one()
@@ -198,13 +197,13 @@ def test_begin_pending_image_insert_service_loads_directly(tmp_path):
     assert isinstance(_resolve(bundle[1].pixel_cache, bundle[2].state.slots[0]), QImage)
 
 
-def test_begin_pending_image_insert_rejects_non_images(tmp_path):
+def test_handle_drop_pending_insert_hint_rejects_non_images(qapp, tmp_path):
     pool = _CapturingPool()
     bundle = _make_tab(pool)
     tab, _, widget, _, _, _ = bundle
 
-    assert tab.create_service("begin_pending_image_insert", [tmp_path / "x.txt"]) is False
-    assert tab.create_service("begin_pending_image_insert", None) is False
+    assert tab.handle_drop([tmp_path / "x.txt"], hint={"pending_insert": True}) is False
+    _pump(qapp)
     assert widget.state.slots == []
     assert widget._pending_paste_paths is None
 

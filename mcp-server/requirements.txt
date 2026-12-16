@@ -1,4 +1,4 @@
-# Improve-ImgSLI app MCP server — dependencies
+# BlinkTable app MCP server — dependencies
 #
 # The official Model Context Protocol Python SDK. It speaks protocol revision
 # 2026-07-28 (verified: mcp 2.3.0 ships LATEST_PROTOCOL_VERSION == "2026-07-28")

@@ -152,12 +152,6 @@ class ImageCompareContextMenuProvider:
                 data=ref,
             ),
             ContextMenuAction(
-                "image_compare.carry_list_item",
-                self._tr("image_compare.action.context_carry_image", "Move"),
-                icon=Icon.MOVE,
-                data=ref,
-            ),
-            ContextMenuAction(
                 "image_compare.crop_override_list_item",
                 self._crop_toggle_label(),
                 icon=Icon.SCISSORS,
@@ -193,9 +187,6 @@ class ImageCompareContextMenuProvider:
             return True
         if action_id == "image_compare.show_properties":
             self._show_list_item_properties(list_num, index)
-            return True
-        if action_id == "image_compare.carry_list_item":
-            self._begin_carry_list_item(list_num, index)
             return True
         if action_id == "image_compare.crop_override_list_item":
             self._cycle_crop_override_list_item(list_num, index)
@@ -594,18 +585,7 @@ class ImageCompareContextMenuProvider:
         image = self._peek_image(slot)
         from events.image_carry import begin_image_carry
 
-        # ``tab_hint=False``: Image Compare's Move must not decorate the
-        # workspace tab strip (owner decision 2026-10-25). Delivery on a tab
-        # click is unchanged — only the wiggle overlay is suppressed.
-        begin_image_carry([path], image=image, tab_hint=False)
-
-    def _begin_carry_list_item(self, list_num: int, index: int) -> None:
-        path = self._list_item_path(list_num, index)
-        if not path:
-            return
-        from events.image_carry import begin_image_carry
-
-        begin_image_carry([path], tab_hint=False)
+        begin_image_carry([path], image=image)
 
     def _rating_for(self, slot: int) -> int | None:
         document = self.store.get_session_state_slot("document")

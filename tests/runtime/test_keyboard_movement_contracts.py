@@ -143,3 +143,4 @@ def test_global_wasdqe_release_stops_movement_after_overlay_is_disabled():
     keyboard.handle_key_release(_KeyEvent(Qt.Key.Key_W))
 
     assert movement_calls == ["start", "stop"]
+

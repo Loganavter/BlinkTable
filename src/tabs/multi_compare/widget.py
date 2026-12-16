@@ -244,6 +244,11 @@ class MultiCompareWidget(QWidget):
             self._on_labels_visibility_changed
         )
         self.font_settings_flyout.closed.connect(self._on_font_settings_closed)
+        drag_drop.install_in_window_drop_target(self)
+        self.destroyed.connect(self._on_destroyed_drop_target)
+
+    def _on_destroyed_drop_target(self, *_args) -> None:
+        drag_drop.remove_in_window_drop_target(self)
 
     def _sync_zoom_indicator(self) -> None:
         chrome.sync_zoom_indicator(self)
@@ -388,6 +393,19 @@ class MultiCompareWidget(QWidget):
 
     def reset_view(self) -> None:
         placement.reset_view(self)
+
+    def can_accept_drop(self, payload: dict) -> bool:
+        """In-window row-drag target protocol (``DragAndDropService``)."""
+        return drag_drop.in_window_drop_accepts(self, payload)
+
+    def update_drop_indicator(self, global_pos) -> None:
+        drag_drop.update_in_window_drop_preview(self, global_pos)
+
+    def clear_drop_indicator(self) -> None:
+        drag_drop.clear_in_window_drop_preview(self)
+
+    def handle_drop(self, payload: dict, global_pos) -> None:
+        drag_drop.finish_in_window_drop(self, payload, global_pos)
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         drag_drop.drag_enter_event(self, event)

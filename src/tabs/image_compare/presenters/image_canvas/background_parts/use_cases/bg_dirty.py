@@ -219,46 +219,42 @@ def handle_background(presenter, source1, source2, peeked, current_label_dims, l
                     else:
                         _s1_ready = _pyramid_complete(_s1)
                         _s2_ready = _pyramid_complete(_s2)
-                    _pending = False
+                    # Hold only the side(s) whose own full store is not ready
+                    # yet (or the whole pair while unified sizing is in
+                    # flight). Forcing a side whose complete store is already
+                    # settled back to its preview made the other half of a
+                    # pair flash/jump while one slot decoded a replacement
+                    # (DnD into the other slot mid-load).
+                    _pending_unify = False
                     try:
-                        from tabs.image_compare.pipeline.session import resolve_session_controller
-
-                        _ctrl = resolve_session_controller(presenter)
-                        _svc = getattr(_ctrl, "_image_load_service", None) if _ctrl is not None else None
-                        if _svc is None and _ctrl is not None:
-                            _svc = getattr(_ctrl, "pipeline", None)
-                        if _svc is not None and hasattr(_svc, "is_loading"):
-                            _cs = None
-                            try:
-                                if hasattr(_ctrl, "_get_crop_service"):
-                                    _cs = _ctrl._get_crop_service()
-                            except Exception:
-                                _cs = None
-                            _path1 = peeked.get("path1")
-                            _path2 = peeked.get("path2")
-                            if _path1 and _svc.is_loading(_path1, _cs):
-                                _pending = True
-                            if _path2 and _svc.is_loading(_path2, _cs):
-                                _pending = True
-                        # also check unify still in progress via render_cache flag
+                        # The save-time "is loading" check is intentionally not
+                        # folded into the hold: a path still decoding owns its
+                        # own preview/store transition; the already-settled
+                        # other side must not be downgraded while it waits.
                         try:
                             if getattr(presenter.store.viewport.session_data.render_cache, "unification_in_progress", False):
-                                _pending = True
+                                _pending_unify = True
                         except Exception:
                             pass
                     except Exception:
-                        _pending = False
-                    if not (_s1_ready and _s2_ready) or _pending:
+                        _pending_unify = False
+                    _s1_hold = (not _s1_ready) or _pending_unify
+                    _s2_hold = (not _s2_ready) or _pending_unify
+                    if _s1_hold or _s2_hold:
                         # would we have flipped at least one side to store?
                         _t1_pick = "full_res" if img1 is peeked["peeked_pixel1"] and img1 is not None else _source_tier(img1, peeked["peeked_preview1"], None, _s1)
                         _t2_pick = "full_res" if img2 is peeked["peeked_pixel2"] and img2 is not None else _source_tier(img2, peeked["peeked_preview2"], None, _s2)
-                        if _t1_pick != "preview" or _t2_pick != "preview":
+                        _force1 = _s1_hold and _t1_pick != "preview"
+                        _force2 = _s2_hold and _t2_pick != "preview"
+                        if _force1 or _force2:
                             _preview_log(
-                                "joint preview hold: both previews available but stores not both pyramid-complete/pending s1_ready=%s s2_ready=%s pending=%s -> force preview/preview (was %s/%s)",
-                                _s1_ready, _s2_ready, _pending, _t1_pick, _t2_pick,
+                                "joint preview hold: stores not both pyramid-complete/pending s1_ready=%s s2_ready=%s pending=%s -> force slot1=%s slot2=%s preview (was %s/%s)",
+                                _s1_ready, _s2_ready, _pending_unify, _force1, _force2, _t1_pick, _t2_pick,
                             )
-                            img1 = peeked["peeked_preview1"]
-                            img2 = peeked["peeked_preview2"]
+                            if _force1:
+                                img1 = peeked["peeked_preview1"]
+                            if _force2:
+                                img2 = peeked["peeked_preview2"]
             except Exception:
                 pass
             # Unify size-mismatch gate: even when both pyramids are "complete"

@@ -44,10 +44,12 @@ Os controles do divisor na barra de ferramentas, nas formas compacta e expandida
 
 **Mover** envia uma imagem para outra aba do espaço de trabalho sem copiá-la para o projeto primeiro.
 
-1. No menu de contexto da imagem, no canvas ou na lista, escolha **Mover**.
+1. No menu de contexto da imagem no canvas, escolha **Mover**.
 2. Uma cópia semitransparente da imagem aparece ao lado do cursor.
 3. Clique na aba do espaço de trabalho ou no canvas onde a imagem deve ficar — o mesmo posicionamento de **Duplicar** ou colar.
 4. Pressione `Esc` ou clique com o botão direito para cancelar a movimentação.
+
+Também é possível arrastar uma linha da lista diretamente: passe o cursor sobre outra aba do espaço de trabalho para destacá-la, segure para alternar até ela e solte sobre a aba ou o conteúdo da aba de destino. Soltar de volta na aba de origem cancela o arraste.
 
 ### Ações do menu de contexto {#context-menu-actions}
 

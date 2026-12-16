@@ -7,6 +7,16 @@ from PySide6.QtGui import QColor, QPixmap
 
 from ui.canvas_infra.viewport.state import ensure_zoom_viewport_state
 
+#: Per-frame feature payloads written by ``apply()`` appliers that must
+#: outlive a ``_flush_render_scene`` rebuild (``render_scene.feature_overrides``
+#: is replaced with static feature-hook output on every store change).
+DYNAMIC_OVERLAY_PAYLOAD_KEYS: tuple[str, ...] = (
+    "capture_circles",
+    "hidden_capture_circles",
+    "occluded_capture_arcs",
+    "hidden_magnifier_circles",
+)
+
 
 @dataclass(slots=True)
 class _FeatureOverlayGpuState:

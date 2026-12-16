@@ -378,25 +378,6 @@ class MultiCompareTab(TabContract):
             return ClipboardService(*args, controller=self._controller, **kwargs)
         if service_id == "requires_first_run_onboarding":
             return True
-        if service_id == "begin_pending_image_insert":
-            paths = args[0] if args else kwargs.get("paths")
-            if paths is None or self._widget is None:
-                return False
-            image_paths = [
-                p if isinstance(p, Path) else Path(p) for p in paths
-            ]
-            image_paths = _filter_image_paths(image_paths)
-            if not image_paths:
-                return False
-            # P3A: load directly like IC instead of arming begin_pending_paste
-            # (no click-to-place, no Esc cancel); carry drops carry no canvas
-            # position, so placement is auto (load_external_paths).
-            if self._controller is not None:
-                return bool(self._controller.load_external_paths(image_paths))
-            self._widget.images_dropped.emit(
-                list(image_paths), (None, False), None
-            )
-            return True
         if service_id == "toast_anchor_widget":
             # Content-below-strip contract (wave C): the toast anchor is
             # this tab's own canvas, which lives inside workspace_stack /
@@ -456,8 +437,8 @@ class MultiCompareTab(TabContract):
         # P3A: load directly like IC — auto-place via the P2 async path
         # (imageless slot + toast now, preview worker decode). No
         # begin_pending_paste arming, so no click-to-place and no Esc
-        # cancel; the chrome/carry hint carries no canvas position and is
-        # ignored for placement. Same placement UX as external canvas DnD.
+        # cancel; the chrome/direct-load route carries no canvas position and
+        # is ignored for placement. Same placement UX as external canvas DnD.
         # A ``side`` hint is the one exception: a mouse drop never sends it
         # (no position on the chrome-wide overlay), but the control surface's
         # ``open_folder(side=...)`` does — it picks the split axis so a

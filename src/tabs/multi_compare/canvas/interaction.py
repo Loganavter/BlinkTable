@@ -972,16 +972,15 @@ def start_internal_drag(widget, slot_id: int) -> None:
     rects = widget._leaf_rects()
     rect = next((r for l, r in rects if l.slot_id == slot_id), None)
     if rect is not None and slot is not None:
-        from PySide6.QtGui import QPixmap
-
-        from engine.store.tiled_pixel_store import qimage_from_pixel_source
+        from ui.widgets.image_ghost_center import (
+            image_ghost_for_pixel_source,
+            image_ghost_hotspot_point,
+        )
 
         source = _source_for(widget, slot)
         if source is not None:
-            qimg = qimage_from_pixel_source(source)
-            preview = QPixmap.fromImage(qimg).scaledToWidth(
-                160, Qt.TransformationMode.SmoothTransformation
-            )
-            drag.setPixmap(preview)
-            drag.setHotSpot(QPoint(preview.width() // 2, preview.height() // 2))
+            preview = image_ghost_for_pixel_source(source, count=1)
+            if preview is not None and not preview.isNull():
+                drag.setPixmap(preview)
+                drag.setHotSpot(image_ghost_hotspot_point(preview))
     drag.exec(Qt.DropAction.MoveAction)

@@ -255,6 +255,24 @@ class _ScrollValueFlyout(BaseFlyout):
         if timer is not None:
             timer.stop()
 
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        # A pill can be dismissed without going through the anchor: the
+        # flyout controller's global-press sweep, another flyout's group-show
+        # policy, window deactivation. Those call hide() on the pill itself,
+        # so the anchor's _is_scrolling would stay True and the digit it
+        # suppresses would never come back after the popup vanished. Settle
+        # through the anchor's own path; it is a no-op when the anchor is
+        # already hiding this pill. The guard also covers teardown, when the
+        # C++ side of the anchor can be gone before the flyout's hide lands.
+        anchor = getattr(self, "_anchor_widget", None)
+        hide_flyout = getattr(anchor, "_hide_flyout", None)
+        if callable(hide_flyout):
+            try:
+                hide_flyout()
+            except RuntimeError:
+                pass
+
     def focusOutEvent(self, event) -> None:  # noqa: N802
         super().focusOutEvent(event)
         # Focus is leaving the pill. Down/Esc hand the keyboard back to the
@@ -339,7 +357,7 @@ class _ScrollValueFlyout(BaseFlyout):
                     pass
         super().keyPressEvent(event)
 
-    def show_value(self, text: str, icon=None, anchor: QWidget | None = None) -> None:
+    def _set_value_content(self, text: str, icon=None) -> None:
         if icon is not None:
             from sli_ui_toolkit.icons import resolve_icon
             from sli_ui_toolkit.widgets import normalized_icon_pixmap, widget_dpr
@@ -353,6 +371,13 @@ class _ScrollValueFlyout(BaseFlyout):
         else:
             self._label.clear()
             self._label.setText(text)
+
+    def update_preview(self, text: str, icon=None) -> None:
+        """Replace the visible pill's value without re-showing or re-anchoring."""
+        self._set_value_content(text, icon)
+
+    def show_value(self, text: str, icon=None, anchor: QWidget | None = None) -> None:
+        self._set_value_content(text, icon)
         if anchor is not None:
             # The pill is always a preview: it never steals focus, so the ring
             # stays on the button and Up moves the keyboard into the pill.
@@ -435,6 +460,9 @@ class ScrollValueButton(Button):
         # resulting focusInEvent does not immediately re-open the preview the
         # user just left (Esc dismisses; Down returns the keyboard).
         self._suppress_focus_preview = False
+        # Guards the flyout's hideEvent -> _hide_flyout notification against
+        # the re-entrant hide this method itself performs.
+        self._hide_in_progress = False
 
         regions, split = self._build_regions()
         super().__init__(
@@ -569,6 +597,15 @@ class ScrollValueButton(Button):
         scroll_value_debug("set_value %s→%s emit=%s widget=%s reason=%s", old, clamped, emit, id(self), "api")
         self.setUnderlineThickness(self._underline_thickness_for_value(clamped))
         self._sync_regions()
+        # A visible pill mirrors the control's current state. The toggle
+        # binding writes the hidden zero via set_value(emit=False); without
+        # this refresh the flyout opened by the same press kept showing the
+        # pre-toggle digit over the closed-eye button.
+        if self._flyout is not None and self._flyout.isVisible():
+            if self._is_at_zero():
+                self._flyout.update_preview("", icon=themed_icon(self._zero_icon))
+            else:
+                self._flyout.update_preview(str(self._value))
         if emit:
             scroll_value_debug("valueChanged emit %s widget=%s", clamped, id(self))
             if clamped == 0:
@@ -1008,13 +1045,19 @@ class ScrollValueButton(Button):
             self._suppress_focus_preview = False
 
     def _hide_flyout(self) -> None:
-        self._flyout_hide_timer.stop()
-        scroll_value_debug("hide flyout widget=%s", id(self))
-        if self._flyout is not None:
-            self._flyout.hide()
-        if self._is_scrolling:
-            self._is_scrolling = False
-            self._sync_regions()
+        if self._hide_in_progress:
+            return
+        self._hide_in_progress = True
+        try:
+            self._flyout_hide_timer.stop()
+            scroll_value_debug("hide flyout widget=%s", id(self))
+            if self._flyout is not None:
+                self._flyout.hide()
+            if self._is_scrolling:
+                self._is_scrolling = False
+                self._sync_regions()
+        finally:
+            self._hide_in_progress = False
 
 ScrollValueButton.inspect_spec = InspectSpec(
     family="ScrollValueButton",

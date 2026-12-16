@@ -190,6 +190,8 @@ def set_feature_overlay_gpu_params(
 
 
 def clear_feature_overlay_gpu(widget):
+    from tabs.image_compare.canvas.state import DYNAMIC_OVERLAY_PAYLOAD_KEYS
+
     state = widget.runtime_state
     overlay = state._feature_overlay_gpu
     overlay._gpu_active = False
@@ -206,6 +208,10 @@ def clear_feature_overlay_gpu(widget):
     state._hidden_capture_circles = []
     state._occluded_capture_arcs = []
     state._hidden_overlay_circles = []
+    dynamic_overrides = getattr(state, "_dynamic_feature_overrides", None)
+    if isinstance(dynamic_overrides, dict):
+        for key in DYNAMIC_OVERLAY_PAYLOAD_KEYS:
+            dynamic_overrides.pop(key, None)
     overlay._centers = []
     overlay._radius = 0
     widget._request_update()
