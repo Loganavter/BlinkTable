@@ -137,3 +137,101 @@ def test_hovered_value_region_resolves_the_hover_wash(qtbot, qapp):
         "value region resolved base only — the capsule would be the idle "
         f"colour on a hovered body: {[c.name() for c in layers]}"
     )
+
+
+def test_click_to_hide_guides_drives_button_value_to_zero(qtbot, qapp):
+    """A left click on the guides/lasers button must move BOTH the checked
+    state and the numeric value to the hidden state.
+
+    The native click flips ``checked``; the value is a separate projection
+    that only the toolbar sync writes. The toggle command
+    (``command_viewport_toggle_guides``) mutates the Store without emitting
+    ``state_changed``, so the generic toolbar fanout does not run for this
+    click. The binding's toggle hook itself must project the new state onto
+    the button, or a hidden icon sits beside the stale digit 1.
+
+    Everything below is reached through the generic discovery/registry APIs —
+    no tab-internals import (root tests own host-level contracts only).
+    """
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+    from tabs.registry import TabRegistry
+    from ui.canvas_infra.scene.registry import get_canvas_registry
+
+    TabRegistry().discover(tier="bootstrap")
+    registry = get_canvas_registry("image_compare")
+    binding = registry.get_feature_toolbar_binding("guides.enabled")
+    assert binding is not None and binding.on_toggled is not None
+    assert binding.sync_state is not None
+
+    host = QWidget()
+    host.resize(240, 140)
+    layout = QVBoxLayout(host)
+    layout.setContentsMargins(20, 20, 20, 20)
+    button = ScrollValueButton(
+        icon="magnifier_guides",
+        toggle=True,
+        min_value=0,
+        max_value=10,
+        zero_icon="divider_hidden",
+        show_underline=True,
+        parent=host,
+    )
+    layout.addWidget(button)
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+
+    # Real GuidesWidgetState / real commands: a tiny store with no dispatcher
+    # and no state_changed fanout, which is the path the toggle command takes.
+    view_state = SimpleNamespace(canvas_widget_state={})
+    state = registry.get_feature_command_by_alias("guides.widget_state")(view_state)
+    state.enabled = True
+    state.thickness = 1
+    store = SimpleNamespace(
+        viewport=SimpleNamespace(view_state=view_state),
+        invalidate_render_cache=lambda: None,
+        emit_state_change=lambda: None,
+    )
+    presenter = SimpleNamespace(
+        store=store,
+        widget=SimpleNamespace(
+            btn_magnifier_guides=button,
+            btn_magnifier_guides_simple=None,
+            btn_magnifier_guides_width=None,
+        ),
+    )
+    binding.sync_state(presenter)
+    assert button.get_value() == 1
+    assert button.isChecked() is False
+
+    # The real wiring inverts `checked` when calling the toggle hook.
+    button.toggled.connect(lambda checked: binding.on_toggled(presenter, not checked))
+    QTest.mouseMove(button, button.rect().center())
+    qapp.processEvents()
+    QTest.mouseClick(
+        button,
+        Qt.MouseButton.LeftButton,
+        pos=QPoint(button.rect().center().x(), button.rect().top() + 5),
+    )
+    qapp.processEvents()
+
+    assert state.enabled is False
+    assert button.isChecked() is True, "the hidden toggle icon must be latched"
+    assert button.get_value() == 0, (
+        "the click must drive the value to the hidden state too; "
+        f"checked icon beside digit {button.get_value()} is a desync"
+    )
+    button._hide_flyout()
+    value_region = button.region("value")
+    assert value_region is not None
+    assert [
+        getattr(row, "text", None)
+        for row in (getattr(value_region, "rows", None) or [])
+    ] == [], "at zero the value region shows zero_icon, not a stale digit"
+    assert value_region.icon == "divider_hidden"
+    assert button._show_underline is False
