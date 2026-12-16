@@ -1,5 +1,7 @@
 """Shared delivery and tab interaction for tab-content image paths.
 
+Audit-Meta: pattern=thin-owner reason="single host path-drop router: shared strip hover/dwell, delivery and active-canvas helpers for every path gesture"
+
 One router for every path-drop gesture: gallery cards and Multi Compare slots
 (QDrag on the strip), double-list row drags (``DragAndDropService``), and
 context-menu Move / Image Carry (``ImageCarryService``). Each gesture supplies
