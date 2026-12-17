@@ -377,10 +377,6 @@ MAGNIFIER_COMMAND_ALIASES = (
     CanvasFeatureCommandAlias(
         "overlay.settings.set_optimize_movement", "settings.set_optimize_movement"
     ),
-    CanvasFeatureCommandAlias(
-        "overlay.settings.set_movement_interpolation",
-        "settings.set_movement_interpolation",
-    ),
     CanvasFeatureCommandAlias("project.serialize_magnifier", "project.serialize"),
     CanvasFeatureCommandAlias("project.restore_magnifier", "project.restore"),
 )

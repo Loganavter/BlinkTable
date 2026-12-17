@@ -136,8 +136,10 @@ ALLOWLIST: frozenset[tuple[str, int, str]] = frozenset(
         ("src/tabs/image_compare/services/snapshot_render_plan_builder.py", 356, "self.store.viewport.session_data.render_cache"),
         ("src/tabs/image_compare/services/snapshot_render_plan_builder.py", 358, "self.store.viewport.session_data.render_cache"),
         # -- UI settings persistence writes --
-        ("src/tabs/image_compare/ui/settings_persistence.py", 68, "image_state"),
-        ("src/tabs/image_compare/ui/settings_persistence.py", 69, "image_state"),
+        # NOTE: lines shifted 68/69 -> 66/67 by removal of the movement-only
+        # interpolation persistence block (same fallback sites, not new bypasses).
+        ("src/tabs/image_compare/ui/settings_persistence.py", 66, "image_state"),
+        ("src/tabs/image_compare/ui/settings_persistence.py", 67, "image_state"),
         # transient_interpolation.py now has ZERO setattr bypasses — both
         # fallbacks dispatch SetInterpolationMethodAction and drop the write
         # when no dispatcher exists (task-transient-interp-setattr-2026-10-28);

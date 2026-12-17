@@ -318,7 +318,6 @@ def _restore_render_config(
                 SetIncludeFileNamesInSavedAction,
                 SetInterpolationMethodAction,
                 SetMaxNameLengthAction,
-                SetMovementInterpolationMethodAction,
                 SetTextAlphaPercentAction,
                 SetTextPlacementModeAction,
             )
@@ -328,43 +327,6 @@ def _restore_render_config(
             cur = viewport.render_config
             if restored.interpolation_method != cur.interpolation_method:
                 actions.append(SetInterpolationMethodAction(method=restored.interpolation_method))
-            if (
-                restored.interactive_movement_interpolation_method
-                != cur.interactive_movement_interpolation_method
-            ):
-                # Interactive method has no core Action; project it through
-                # the magnifier feature's own settings command via the
-                # capability alias (canvas-features import dogma forbids
-                # importing the feature's Action class here). The command
-                # dispatches only when the value differs and also projects
-                # movement onto the interactive value.
-                try:
-                    _move_cmd = get_canvas_registry(
-                        "image_compare"
-                    ).get_feature_command_by_alias(
-                        "overlay.settings.set_movement_interpolation"
-                    )
-                except Exception:
-                    _move_cmd = None
-                if _move_cmd is not None:
-                    try:
-                        _move_cmd(
-                            store,
-                            restored.interactive_movement_interpolation_method,
-                        )
-                    except Exception:
-                        pass
-            try:
-                live_movement = store.viewport.render_config.movement_interpolation_method  # type: ignore[union-attr]
-            except Exception:
-                live_movement = cur.movement_interpolation_method
-            movement_changed = (
-                restored.movement_interpolation_method != live_movement
-            )
-            if movement_changed:
-                actions.append(
-                    SetMovementInterpolationMethodAction(method=restored.movement_interpolation_method)
-                )
             if restored.include_file_names_in_saved != cur.include_file_names_in_saved:
                 actions.append(
                     SetIncludeFileNamesInSavedAction(enabled=restored.include_file_names_in_saved)

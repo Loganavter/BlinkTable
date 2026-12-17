@@ -128,7 +128,6 @@ class DialogManager:
             ),
             current_ui_mode=getattr(self.host.store.settings, "ui_mode", "beginner"),
             optimize_magnifier_movement=self.host.store.viewport.view_state.optimize_interactive_movement,
-            movement_interpolation_method=self.host.store.viewport.render_config.interactive_movement_interpolation_method,
             optimize_laser_smoothing=guides_state.smoothing_enabled,
             interpolation_method=self.host.store.viewport.render_config.interpolation_method,
             magnifier_intersection_highlight_enabled=bool(

@@ -34,7 +34,6 @@ from tabs.image_compare.canvas.features.magnifier.commands.settings import (
     settings_set_stroke,
     settings_initialize,
     settings_persist,
-    settings_set_movement_interpolation,
     settings_set_optimize_movement,
 )
 from tabs.image_compare.canvas.features.magnifier.commands.viewport import (
@@ -237,7 +236,6 @@ def build_magnifier_commands(render_canvas_payload) -> dict[str, Any]:
         "settings.initialize": settings_initialize,
         "settings.persist": settings_persist,
         "settings.set_optimize_movement": settings_set_optimize_movement,
-        "settings.set_movement_interpolation": settings_set_movement_interpolation,
         "query.movement_handler": get_movement_handler,
         "interaction.preview_begin": preview_begin,
         "interaction.preview_restore": preview_restore,

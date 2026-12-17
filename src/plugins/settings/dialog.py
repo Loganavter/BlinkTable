@@ -69,7 +69,6 @@ class SettingsDialog(ThemedDialog):
         current_ui_scale_factor: float = 1.0,
         current_ui_mode: str = "beginner",
         optimize_magnifier_movement: bool = True,
-        movement_interpolation_method: str = "BILINEAR",
         optimize_laser_smoothing: bool = False,
         interpolation_method: str = "LANCZOS",
         magnifier_intersection_highlight_enabled: bool = True,
@@ -104,7 +103,6 @@ class SettingsDialog(ThemedDialog):
             current_ui_scale_factor=current_ui_scale_factor,
             current_ui_mode=current_ui_mode,
             optimize_magnifier_movement=optimize_magnifier_movement,
-            movement_interpolation_method=movement_interpolation_method,
             optimize_laser_smoothing=optimize_laser_smoothing,
             interpolation_method=interpolation_method,
             magnifier_intersection_highlight_enabled=magnifier_intersection_highlight_enabled,
@@ -445,9 +443,6 @@ class SettingsDialog(ThemedDialog):
             optimize_magnifier_movement=_val(
                 "optimize_movement_checkbox", ctx.optimize_magnifier_movement
             ),
-            magnifier_interpolation_method=_val(
-                "combo_mag_interp", ctx.movement_interpolation_method
-            ) or "BILINEAR",
             optimize_laser_smoothing=_val(
                 "laser_smoothing_checkbox", ctx.optimize_laser_smoothing
             ),

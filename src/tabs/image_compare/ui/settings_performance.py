@@ -74,18 +74,6 @@ def _build_interactive_optimization_group(dialog, layout, p):
     )
     apply_settings_body(dialog.optimize_movement_checkbox)
     dialog.optimize_movement_checkbox.setChecked(True)
-    # The loupe has ONE interpolation (see ImageRenderConfigReducer): no
-    # second, movement-only filter is offered. The widget is still built because
-    # the dialog data/locale plumbing reads it, but it never reaches the row —
-    # a hidden value that only applied while dragging read as a bug ("Nearest"
-    # shown in the panel, bicubic drawn during a drag, owner report 2026-10-26).
-    dialog.combo_mag_interp = ComboBox()
-    apply_settings_body(dialog.combo_mag_interp)
-    dialog.combo_mag_interp.setMinimumWidth(scaled_px(140))
-    dialog.combo_mag_interp.setSizePolicy(
-        QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-    )
-
     # «Сглаживание лазеров» is gone from the panel (owner decision 2026-10-26:
     # the laser guides are drawn as thin lines where a resampling filter is
     # invisible, so the toggle only added a state that looked broken). The
@@ -240,31 +228,20 @@ def _populate_interpolation_combos(dialog, p):
     }
     for key in AppConstants.INTERPOLATION_METHODS_MAP.keys():
         text = dialog._tr(interp_map.get(key, key), dialog.current_language)
-        dialog.combo_mag_interp.addItem(text, key)
         dialog.combo_laser_interp.addItem(text, key)
 
     store_obj = p.store
     if store_obj and hasattr(store_obj, "viewport"):
-        mag_method = getattr(
-            store_obj.viewport.render_config,
-            "magnifier_movement_interpolation_method",
-            None,
-        )
         laser_method = getattr(
             store_obj.viewport.render_config,
             "laser_smoothing_interpolation_method",
             None,
         )
     else:
-        mag_method = p.movement_interpolation_method
         laser_method = "BILINEAR"
-    for combo, value in (
-        (dialog.combo_mag_interp, mag_method),
-        (dialog.combo_laser_interp, laser_method),
-    ):
-        idx = combo.findData(value)
-        if idx != -1:
-            combo.setCurrentIndex(idx)
+    idx = dialog.combo_laser_interp.findData(laser_method)
+    if idx != -1:
+        dialog.combo_laser_interp.setCurrentIndex(idx)
 
 
 def _build_video_group(dialog, layout, p):

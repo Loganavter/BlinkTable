@@ -64,9 +64,7 @@ def _store():
         canvas_widget_state={},
     )
     render_config = SimpleNamespace(
-        interactive_movement_interpolation_method="BILINEAR",
         laser_smoothing_interpolation_method="BILINEAR",
-        magnifier_movement_interpolation_method="BILINEAR",
     )
     store = SimpleNamespace(
         viewport=SimpleNamespace(
