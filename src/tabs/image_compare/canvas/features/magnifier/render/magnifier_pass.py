@@ -167,7 +167,13 @@ def _project_canvas_px(ctx, widget, px_x, px_y) -> tuple[float, float]:
 
 
 def _content_radius_px(radius_px: float, border_width_px: float) -> float:
-    """Content disk radius inside the outline (never past the outer ring)."""
+    """Content disk radius inside the outline (same content-px basis).
+
+    The old ``+ 1.0`` widget-px underlap subtracted a fixed logical pixel
+    from the content-space outline ring (and could erase it entirely once
+    the fit scale shrank the ring below 1 widget px); the ring and content
+    share one radius boundary instead.
+    """
     return max(1.0, float(radius_px) - max(0.0, float(border_width_px)))
 
 

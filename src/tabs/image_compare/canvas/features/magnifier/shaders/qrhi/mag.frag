@@ -332,7 +332,7 @@ vec4 applyCombinedDivider(
     if (half_thickness <= 0.0) return col;
     float dist = abs(coord - split_pos);
     if (half_thickness >= 0.5 * pixel_span) {
-        if (dist > half_thickness) return col;
+        if (dist >= half_thickness) return col;
         return mix(col, color, color.a);
     }
     // Sub-pixel stroke (zoomed out / high-res source): integrate the
