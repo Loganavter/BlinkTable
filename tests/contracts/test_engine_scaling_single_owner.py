@@ -199,9 +199,7 @@ def test_tab_call_sites_route_through_engine_scaling_helpers():
             "resolve_view_px",
         },
         "src/tabs/image_compare/canvas/render_context.py": {"RenderMetrics"},
-        "src/tabs/image_compare/canvas/features/magnifier/geometry/layout_plan.py": {
-            "resolve_relative_px"
-        },
+        "src/tabs/image_compare/canvas/features/magnifier/geometry/layout_plan.py": set(),
         "src/tabs/multi_compare/scene/passes/labels.py": {"resolve_relative_px"},
         "src/tabs/multi_compare/scene/projection.py": {"content_display_scale"},
     }
@@ -231,4 +229,12 @@ def test_tab_call_sites_route_through_engine_scaling_helpers():
     )
     assert "divider_fit_scale" not in filename_passes, (
         "filename overlay still carries its local fit-scale formula"
+    )
+    layout_plan = _read(
+        ROOT
+        / "src/tabs/image_compare/canvas/features/magnifier/geometry/layout_plan.py"
+    )
+    assert "resolve_relative_px" not in layout_plan, (
+        "magnifier divider/border must stay in content/source px, not a "
+        "short-edge du override (the downsteam fit * zoom is applied once)"
     )

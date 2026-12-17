@@ -321,10 +321,38 @@ vec4 computeDiff(vec2 tc, vec2 ddx_tc, vec2 ddy_tc) {
     return applyChannel(c1);
 }
 
+vec4 applyCombinedDivider(
+    vec4 col,
+    float coord,
+    float split_pos,
+    float half_thickness,
+    float pixel_span,
+    vec4 color
+) {
+    if (half_thickness <= 0.0) return col;
+    float dist = abs(coord - split_pos);
+    if (half_thickness >= 0.5 * pixel_span) {
+        if (dist >= half_thickness) return col;
+        return mix(col, color, color.a);
+    }
+    // Sub-pixel stroke (zoomed out / high-res source): integrate the
+    // content-space line box over this fragment's footprint instead of
+    // snapping to a full-opacity hairline.
+    float lo = max(split_pos - half_thickness, coord - 0.5 * pixel_span);
+    float hi = min(split_pos + half_thickness, coord + 0.5 * pixel_span);
+    float coverage = clamp((hi - lo) / pixel_span, 0.0, 1.0);
+    if (coverage <= 0.0) return col;
+    return mix(col, color, color.a * coverage);
+}
+
 void main()
 {
     vec2 ddx_tc = dFdx(TexCoord);
     vec2 ddy_tc = dFdy(TexCoord);
+    vec2 tc_fw = fwidth(TexCoord);
+    float split_pixel_span = max(
+        abs((combHorizontal != 0) ? tc_fw.y : tc_fw.x), 1e-6
+    );
 
     // Per-record clip in tc space, replacing GPU scissor state for
     // multi-tile magnifier captures: each tile-record draw call used to
@@ -352,10 +380,10 @@ void main()
                 ? sampleBgFromSource(0, TexCoord, ddx_tc, ddy_tc)
                 : sampleBgFromSource(1, TexCoord, ddx_tc, ddy_tc);
             if (showCombDivider != 0 && combDividerThickness > 0.0) {
-                float dist = abs(coord - internalSplit);
-                if (dist < combDividerThickness) {
-                    col = mix(col, combDividerColor, combDividerColor.a);
-                }
+                col = applyCombinedDivider(
+                    col, coord, internalSplit, combDividerThickness,
+                    split_pixel_span, combDividerColor
+                );
             }
         } else if (magSourceMode == 2 && magDiffMode != 0) {
             col = computeDiff(TexCoord, ddx_tc, ddy_tc);
@@ -369,10 +397,10 @@ void main()
                 ? texture(magTex, TexCoord)
                 : texture(magTex2, TexCoord);
             if (showCombDivider != 0 && combDividerThickness > 0.0) {
-                float dist = abs(coord - internalSplit);
-                if (dist < combDividerThickness) {
-                    col = mix(col, combDividerColor, combDividerColor.a);
-                }
+                col = applyCombinedDivider(
+                    col, coord, internalSplit, combDividerThickness,
+                    split_pixel_span, combDividerColor
+                );
             }
         } else {
             col = texture(magTex, TexCoord);
