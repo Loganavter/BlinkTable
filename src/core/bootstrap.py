@@ -151,6 +151,7 @@ class ApplicationContext:
         self._deferred_plugins_loaded = False
         self._is_shutting_down = False
         self._logging_ready_marked = False
+        self._post_first_frame_bootstrap_plugins: list = []
 
     def initialize(self):
         if self._initialized:
@@ -183,8 +184,6 @@ class ApplicationContext:
         self._build_runtime_services()
         self._initialize_plugins()
         startup_mark("ctx.plugins.bootstrap")
-        self._load_canvas_feature_settings()
-        startup_mark("ctx.canvas_settings")
 
         self._initialized = True
         logger.debug("ApplicationContext initialized")
@@ -296,7 +295,14 @@ class ApplicationContext:
         from core.plugin_system.settings import SETTINGS_APP, SETTINGS_ORG
 
         self.settings_manager = SettingsManager(SETTINGS_ORG, SETTINGS_APP)
-        self.settings_manager.load_all_settings(self.store)
+        # Canvas-feature settings are only read by tab pages (the initial
+        # session picker has none). Loading them here imports every canvas
+        # feature's widget/settings modules before the first frame; the
+        # deferred startup block reads them once the window is up. Scalar
+        # settings still land before UI construction.
+        self.settings_manager.load_all_settings(
+            self.store, include_canvas_features=False
+        )
         # Apply the persisted chrome scale before any widget is constructed:
         # scaled_px()/UiScale read sites bake the factor in at build time
         # (shell, dialogs, QSS first paint), so waiting for the lifecycle
@@ -366,15 +372,37 @@ class ApplicationContext:
     def _build_runtime_services(self):
         self.plugin_registry = PluginRegistry(self)
 
+    #: Bootstrap plugins whose initialize() pulls the canvas-feature command
+    #: bindings (and with them every feature widget/settings module) into
+    #: startup. Nothing the first frame draws depends on them; the deferred
+    #: startup block starts them after the first frame is presented.
+    _POST_FIRST_FRAME_BOOTSTRAP_PLUGINS = frozenset({"settings"})
+
     def _initialize_plugins(self):
         discovered_plugins = list(
             self.plugin_registry.discover_plugins(tier="bootstrap")
         )
 
         self.plugin_coordinator = PluginCoordinator(self.event_bus)
-        self.plugin_coordinator.register_plugins(discovered_plugins)
+        deferred = [
+            plugin
+            for plugin in discovered_plugins
+            if getattr(plugin, "_plugin_meta", {}).get("name")
+            in self._POST_FIRST_FRAME_BOOTSTRAP_PLUGINS
+        ]
+        immediate = [plugin for plugin in discovered_plugins if plugin not in deferred]
+        self._post_first_frame_bootstrap_plugins = deferred
+        self.plugin_coordinator.register_plugins(immediate)
         self.plugin_coordinator.initialize(self)
         self.session_manager = SessionManager(self.store, self.plugin_coordinator)
+
+    def start_post_first_frame_bootstrap_plugins(self) -> tuple[str, ...]:
+        """Register and start bootstrap plugins deferred past the first frame."""
+        plugins = self._post_first_frame_bootstrap_plugins
+        self._post_first_frame_bootstrap_plugins = []
+        if not plugins or self.plugin_coordinator is None:
+            return ()
+        return self.plugin_coordinator.register_and_start(plugins, self)
 
     def ensure_deferred_plugins_loaded(self) -> tuple[str, ...]:
         """Load deferred plugins if not already loaded. Idempotent."""

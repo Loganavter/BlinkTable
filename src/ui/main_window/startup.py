@@ -301,6 +301,20 @@ class MainWindowStartupRuntime:
         if ctx is None:
             return
 
+        ctx.start_post_first_frame_bootstrap_plugins()
+        main_controller = window.main_controller
+        presenter = window.presenter
+        coordinator = getattr(ctx, "plugin_coordinator", None)
+        settings_plugin = (
+            coordinator.get_plugin("settings") if coordinator is not None else None
+        )
+        if settings_plugin is not None and presenter is not None:
+            bind = getattr(settings_plugin, "bind_window_shell", None)
+            if callable(bind):
+                bind(presenter)
+        if main_controller is not None:
+            main_controller.refresh_runtime_bindings()
+
         ctx.load_deferred_plugins()
 
         tab_registry = TabRegistry()

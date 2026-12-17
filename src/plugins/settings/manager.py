@@ -428,7 +428,9 @@ class SettingsManager:
             return default
 
     @_settings_read_pass
-    def load_all_settings(self, store: Store):
+    def load_all_settings(
+        self, store: Store, *, include_canvas_features: bool = True
+    ):
         from core.startup_trace import startup_mark
 
         startup_mark("settings.load.begin")
@@ -496,10 +498,11 @@ class SettingsManager:
             main_interp,
         )
 
-        startup_mark("settings.canvas_features.begin")
-        self._load_canvas_feature_settings(v)
-        self._load_tab_canvas_feature_settings(store)
-        startup_mark("settings.canvas_features.end")
+        if include_canvas_features:
+            startup_mark("settings.canvas_features.begin")
+            self._load_canvas_feature_settings(v)
+            self._load_tab_canvas_feature_settings(store)
+            startup_mark("settings.canvas_features.end")
 
         s.window_width = self._get_setting("window_width", 1024, int)
         s.window_height = self._get_setting("window_height", 768, int)
