@@ -493,8 +493,8 @@ class SettingsManager:
             main_interp,
         )
 
-        if not getattr(self, "_skip_canvas", False): self._load_canvas_feature_settings(v)
-        if not getattr(self, "_skip_canvas", False): self._load_tab_canvas_feature_settings(store)
+        self._load_canvas_feature_settings(v)
+        self._load_tab_canvas_feature_settings(store)
 
         s.window_width = self._get_setting("window_width", 1024, int)
         s.window_height = self._get_setting("window_height", 768, int)
@@ -759,6 +759,8 @@ class SettingsManager:
                 yield prop
 
     def _load_canvas_feature_settings(self, viewport_state) -> None:
+        if getattr(self, "_skip_canvas", False):
+            return
         for prop in self._iter_all_canvas_feature_properties():
             if not self._settings_contains(prop.setting_key):
                 continue
@@ -773,6 +775,8 @@ class SettingsManager:
             self._save_setting(prop.setting_key, raw_value)
 
     def _load_tab_canvas_feature_settings(self, store: Store) -> None:
+        if getattr(self, "_skip_canvas", False):
+            return
         from tabs.registry import TabRegistry
 
         registry = TabRegistry()

@@ -50,34 +50,45 @@ class _FakeSettings:
         self.values[key] = value
 
 
-class _FakeManager(SettingsManager):
-    def __init__(self) -> None:
-        self.settings = _FakeSettings()
-        self._read_session = None
-        self._backup_path = ""
-        self.calls: list[str] = []
-
-    def _load_canvas_feature_settings(self, viewport_state) -> None:
-        self.calls.append("canvas")
-
-    def _load_tab_canvas_feature_settings(self, store) -> None:
-        self.calls.append("tab_canvas")
-
-
-def test_load_all_settings_can_skip_canvas_feature_reads():
-    manager = _FakeManager()
+def test_load_all_settings_can_skip_canvas_feature_reads(monkeypatch):
+    manager = object.__new__(SettingsManager)
+    manager.settings = _FakeSettings()
+    manager._read_session = None
+    manager._backup_path = ""
     store = Store()
+    canvas_passes: list[int] = []
+    tab_passes: list[int] = []
+
+    monkeypatch.setattr(
+        SettingsManager,
+        "_iter_all_canvas_feature_properties",
+        lambda self: canvas_passes.append(1) or iter(()),
+    )
+    import tabs.registry as tab_registry_mod
+
+    monkeypatch.setattr(
+        tab_registry_mod,
+        "TabRegistry",
+        lambda: tab_passes.append(1)
+        or SimpleNamespace(
+            discover=lambda **kwargs: None,
+            create_service=lambda *args, **kwargs: None,
+        ),
+    )
 
     manager.load_settings_without_canvas_features(store)
-    assert manager.calls == [], (
+    assert canvas_passes == [], (
         "pre-first-frame settings load must not read canvas feature settings"
+    )
+    assert tab_passes == [], (
+        "pre-first-frame settings load must not run the tab feature service pass"
     )
     # Scalar settings still load before UI construction.
     assert store.settings.theme == "auto"
     assert store.settings.current_language == "en"
 
     manager.load_all_settings(store)
-    assert manager.calls == ["canvas", "tab_canvas"], (
+    assert canvas_passes == [1] and tab_passes == [1], (
         "the default SettingsManager full pass must keep loading canvas features"
     )
 
