@@ -81,8 +81,15 @@ def activate_default(registry: "TabRegistry") -> None:
 
 
 def activate(registry: "TabRegistry", session_type: str) -> None:
+    from core.startup_trace import is_startup_trace_enabled, startup_mark
+
+    traced = is_startup_trace_enabled()
+    if traced:
+        startup_mark("tab.activate.begin")
     if session_type == registry._active_session_type:
         _sync_active_session_for_type(registry, session_type)
+        if traced:
+            startup_mark(f"tab.activate.sync_active.same_type={session_type}")
         return
     previous = registry._active_session_type
     tab = registry._tabs.get(session_type)
@@ -96,6 +103,8 @@ def activate(registry: "TabRegistry", session_type: str) -> None:
         )
         return
     page = pages._ensure_page(registry, session_type)
+    if traced:
+        startup_mark("tab.activate.ensure_page")
     if page is None and getattr(registry, "_stack", None) is not None:
         # Fail-closed: page creation failed while a live stack is installed,
         # so the visible page still shows the previous tab — keep it active
@@ -109,6 +118,8 @@ def activate(registry: "TabRegistry", session_type: str) -> None:
         return
     if previous is not None:
         deactivate(registry, previous)
+    if traced:
+        startup_mark("tab.activate.deactivate")
     if registry._context is not None:
         try:
             tab.on_activated(registry._context)
@@ -116,8 +127,12 @@ def activate(registry: "TabRegistry", session_type: str) -> None:
             logger.error(f"Tab activate error ({session_type}): {e}")
             _rollback_activation(registry, session_type, previous)
             return
+    if traced:
+        startup_mark("tab.activate.on_activated")
     registry._active_session_type = session_type
     _sync_active_session_for_type(registry, session_type)
+    if traced:
+        startup_mark(f"tab.activate.done={session_type}")
 
 
 def _rollback_activation(
@@ -185,6 +200,11 @@ def notify_active_session_changed(
     tab = registry._tabs.get(session_type)
     if tab is None or registry._context is None:
         return
+    from core.startup_trace import is_startup_trace_enabled, startup_mark
+
+    traced = is_startup_trace_enabled()
+    if traced:
+        startup_mark("tab.session_change.begin")
     try:
         tab.on_active_session_changed(session_id, registry._context)
         registry._active_session_id = session_id
@@ -194,6 +214,8 @@ def notify_active_session_changed(
             session_type,
             e,
         )
+    if traced:
+        startup_mark(f"tab.session_change.done={session_type}")
 
 
 def deactivate(registry: "TabRegistry", session_type: str) -> None:

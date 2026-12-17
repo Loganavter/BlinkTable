@@ -1675,6 +1675,16 @@
       }
     },
     {
+      "path": "src/ui/presenters/main_window/workspace.py",
+      "limit": 500,
+      "marker": "Audit-Meta:",
+      "raw": "pattern=single-owner reason=\"MainWindow workspace transition owner: tab-strip sync, active-session switch, dismiss guard and transition cover share one ordering contract\"",
+      "parsed": {
+        "pattern": "single-owner",
+        "reason": "MainWindow workspace transition owner: tab-strip sync, active-session switch, dismiss guard and transition cover share one ordering contract"
+      }
+    },
+    {
       "path": "src/ui/widgets/color/picker_dialog.py",
       "limit": 500,
       "marker": "Audit-Meta:",

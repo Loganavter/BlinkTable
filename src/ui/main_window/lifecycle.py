@@ -238,8 +238,11 @@ class MainWindowStartupPipeline:
     )
 
     def run(self, window) -> None:
+        from core.startup_trace import startup_mark
+
         for step in self.steps:
             startup_debug("main window startup step: %s", step.name)
+            startup_mark(f"startup.step.{step.name}.begin")
             try:
                 step.run(window)
             except Exception as exc:
@@ -252,6 +255,7 @@ class MainWindowStartupPipeline:
                     formatted,
                 )
                 raise
+            startup_mark(f"startup.step.{step.name}.end")
 
 def _remeasure_menu_strip(window) -> None:
     """Force the CSD menu strip's final widths before the window is exposed.
@@ -308,10 +312,13 @@ class MainWindowStartupController:
                     sync()
                 except Exception:
                     pass
+        startup_mark("window.show.before")
         window.show()
+        startup_mark("window.show.returned")
         app = QApplication.instance()
         if app is not None:
             app.processEvents()
+            startup_mark("window.first_process_events")
         # The window may have been shown before its layout ever ran: the
         # root layout sizes the title bar only on the first real pass, and
         # the bar's own layout can stay at its construction-time activation
@@ -351,6 +358,7 @@ class MainWindowStartupController:
                     window.size().toTuple(),
                     window.isMaximized(),
                 )
+                startup_mark(f"window.drain.pass{_ + 1}")
         startup_debug(
             "drain done: window=%s maximized=%s",
             window.size().toTuple(),

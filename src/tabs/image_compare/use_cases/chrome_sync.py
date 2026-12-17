@@ -591,7 +591,10 @@ class ImageCompareChromeSync(QObject):
             active,
             "comparison",
         ):
-            window_presenter._last_active_session_id = getattr(active, "id", None)
+            # Non-comparison tabs do not own this canvas: keep the last
+            # comparison session id so returning to the same session can skip
+            # the full clear/re-upload path. A different comparison session
+            # still differs from it and refreshes below.
             return
         last_id = getattr(window_presenter, "_last_active_session_id", None)
         window_presenter._last_active_session_id = active.id

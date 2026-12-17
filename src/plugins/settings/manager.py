@@ -759,6 +759,8 @@ class SettingsManager:
                 yield prop
 
     def _load_canvas_feature_settings(self, viewport_state) -> None:
+        if getattr(self, "_skip_canvas", False):
+            return
         for prop in self._iter_all_canvas_feature_properties():
             if not self._settings_contains(prop.setting_key):
                 continue
@@ -773,6 +775,8 @@ class SettingsManager:
             self._save_setting(prop.setting_key, raw_value)
 
     def _load_tab_canvas_feature_settings(self, store: Store) -> None:
+        if getattr(self, "_skip_canvas", False):
+            return
         from tabs.registry import TabRegistry
 
         registry = TabRegistry()
@@ -889,3 +893,19 @@ class SettingsManager:
 
     def set_last_seen_app_version(self, version: str) -> None:
         self._save_setting("last_seen_app_version", version)
+
+    def load_settings_without_canvas_features(self, store: Store) -> None:
+        """``load_all_settings`` minus the canvas-feature property load.
+
+        The initial startup window is the session picker and owns no canvas
+        feature state; the after-first-frame startup block loads the canvas
+        feature settings once the window is up, keeping the feature-module
+        imports off the first-paint path. Scalar settings still load before
+        UI construction.
+        """
+        previous = getattr(self, "_skip_canvas", False)
+        self._skip_canvas = True
+        try:
+            self.load_all_settings(store)
+        finally:
+            self._skip_canvas = previous
