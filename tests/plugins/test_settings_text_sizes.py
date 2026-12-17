@@ -157,7 +157,6 @@ def test_settings_radios_combos_spins_are_body(qapp: QApplication):
             dialog.combo_theme,
             dialog.combo_font_family,
             dialog.combo_rhi_backend,
-            dialog.combo_mag_interp,
             dialog.combo_laser_interp,
         ):
             assert isinstance(combo, ComboBox)

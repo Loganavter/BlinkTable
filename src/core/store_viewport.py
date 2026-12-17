@@ -14,8 +14,6 @@ logger = logging.getLogger(APP_LOGGER_NAME)
 @dataclass
 class RenderConfig:
     interpolation_method: str = "NEAREST"
-    movement_interpolation_method: str = "NEAREST"
-    interactive_movement_interpolation_method: str = "NEAREST"
     jpeg_quality: int = 95
 
     include_file_names_in_saved: bool = False
@@ -34,8 +32,6 @@ class RenderConfig:
     def to_dict(self) -> dict:
         return {
             "interpolation_method": self.interpolation_method,
-            "movement_interpolation_method": self.movement_interpolation_method,
-            "interactive_movement_interpolation_method": self.interactive_movement_interpolation_method,
             "jpeg_quality": self.jpeg_quality,
             "include_file_names_in_saved": self.include_file_names_in_saved,
             "font_size_percent": self.font_size_percent,
@@ -91,8 +87,6 @@ class RenderConfig:
 
         for key in (
             "interpolation_method",
-            "movement_interpolation_method",
-            "interactive_movement_interpolation_method",
             "text_placement_mode",
         ):
             if key in data and data[key] is not None:

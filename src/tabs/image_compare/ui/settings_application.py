@@ -24,7 +24,6 @@ class ImageCompareSettingsApplication:
 
     def apply(self) -> bool:
         self._apply_magnifier_movement_optimization()
-        self._apply_magnifier_interpolation()
         self._apply_magnifier_behavior_settings()
         self._apply_magnifier_stroke()
         self._apply_metrics_settings()
@@ -92,20 +91,6 @@ class ImageCompareSettingsApplication:
         ):
             self.render_update_needed = True
             self._save_setting("optimize_magnifier_movement", value)
-
-    def _apply_magnifier_interpolation(self) -> None:
-        method = self.data.magnifier_interpolation_method
-        if not self._execute_alias(
-            "overlay.settings.set_movement_interpolation",
-            self.store,
-            method,
-        ):
-            return
-
-        self.store.emit_state_change()
-        self._save_setting("magnifier_movement_interpolation_method", method)
-        self._emit_update_requested()
-        self.render_update_needed = True
 
     def _apply_magnifier_stroke(self) -> None:
         """Loupe outline + detection-ring thickness (settings window, 2026-11-04)."""

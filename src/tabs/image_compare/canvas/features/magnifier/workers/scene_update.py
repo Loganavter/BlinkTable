@@ -68,19 +68,6 @@ def _build_and_apply_scene_snapshot(presenter, image_label, geometry):
     return scene
 
 
-def _resolve_magnifier_interpolation_method(vp, *, effective_interactive: bool) -> str:
-    if effective_interactive:
-        return str(
-            getattr(
-                vp.render_config,
-                "interactive_movement_interpolation_method",
-                "BILINEAR",
-            )
-            or "BILINEAR"
-        )
-    return str(get_effective_main_interpolation_method(vp) or "BILINEAR")
-
-
 def _is_ssim_pending(presenter, diff_mode_str, tex_img1=None, tex_img2=None) -> bool:
     if diff_mode_str != "ssim":
         return False
@@ -358,11 +345,7 @@ def rebuild_magnifier_overlay(presenter, frame_context=None):
                 pass
         _mark("diff_cache")
 
-        effective_interactive = is_effective_magnifier_interactive(vp)
-        interpolation_method = _resolve_magnifier_interpolation_method(
-            vp,
-            effective_interactive=effective_interactive,
-        )
+        interpolation_method = get_effective_main_interpolation_method(vp)
         if diff_mode_str == "ssim":
             if diff_image_for_magnifier is None and _is_ssim_pending(presenter, diff_mode_str, tex_img1, tex_img2):
                 # P3 (M1 point 3): silent early return -> reason record.

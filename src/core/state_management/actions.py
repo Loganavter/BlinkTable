@@ -9,7 +9,6 @@ from core.state_management.appearance_actions import (
     SetIncludeFileNamesInSavedAction,
     SetInterpolationMethodAction,
     SetMaxNameLengthAction,
-    SetMovementInterpolationMethodAction,
     SetTextAlphaPercentAction,
     SetTextPlacementModeAction,
 )

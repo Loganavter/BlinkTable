@@ -161,7 +161,6 @@ _ALLOWLISTED_IDENTIFIERS: frozenset[tuple[str, str]] = frozenset(
         ("src/plugins/settings/dialog.py", "magnifier_intersection_highlight_enabled"),
         ("src/plugins/settings/dialog.py", "magnifier_auto_color_new_instances"),
         ("src/plugins/settings/models.py", "optimize_magnifier_movement"),
-        ("src/plugins/settings/models.py", "magnifier_interpolation_method"),
         ("src/plugins/settings/models.py", "magnifier_intersection_highlight_enabled"),
         ("src/plugins/settings/models.py", "magnifier_auto_color_new_instances"),
         ("src/plugins/settings/dialog_context.py", "optimize_magnifier_movement"),

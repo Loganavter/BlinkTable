@@ -81,25 +81,6 @@ def load_image_compare_feature_settings(store, get_setting: Callable) -> None:
     # movement — a stale False in an old profile must not silently disable it.
     _execute_alias("overlay.settings.set_optimize_movement", store, True)
 
-    # ONE filter (see ImageRenderConfigReducer): the loupe uses the main
-    # interpolation while moving too. The old per-movement keys stay readable
-    # only so a saved profile does not resurrect a hidden second filter — the
-    # stored value is ignored on purpose (owner report 2026-10-26: "Nearest"
-    # in the panel, bicubic during a drag).
-    from core.constants import AppConstants as _AppConstants
-
-    main_interp = getattr(render, "interpolation_method", None) or get_setting(
-        "interpolation_method", _AppConstants.DEFAULT_INTERPOLATION_METHOD, str
-    )
-    magnifier_movement_interp = main_interp
-
-    _execute_alias(
-        "overlay.settings.set_movement_interpolation",
-        store,
-        magnifier_movement_interp,
-    )
-    render.movement_interpolation_method = magnifier_movement_interp
-
     _execute_alias("overlay.settings_initialize", store, get_setting)
 
 
@@ -119,11 +100,6 @@ def save_image_compare_feature_settings(store, save_setting: Callable) -> None:
 
     _execute_alias("overlay.settings.persist", store, save_setting)
     save_setting("optimize_magnifier_movement", view.optimize_interactive_movement)
-    save_setting(
-        "magnifier_movement_interpolation_method",
-        render.interactive_movement_interpolation_method,
-    )
-    save_setting("movement_interpolation_method", render.movement_interpolation_method)
 
 
 def _execute_alias(alias: str, *args):

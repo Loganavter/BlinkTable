@@ -21,7 +21,6 @@ class SettingsDialogContext:
     current_ui_scale_factor: float = 1.0
     current_ui_mode: str = "beginner"
     optimize_magnifier_movement: bool = True
-    movement_interpolation_method: str = "BILINEAR"
     optimize_laser_smoothing: bool = False
     interpolation_method: str = "LANCZOS"
     magnifier_intersection_highlight_enabled: bool = True
