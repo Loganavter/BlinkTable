@@ -893,6 +893,7 @@ class SettingsManager:
 
     def set_last_seen_app_version(self, version: str) -> None:
         self._save_setting("last_seen_app_version", version)
+
     def load_settings_without_canvas_features(self, store: Store) -> None:
         """``load_all_settings`` minus the canvas-feature property load.
 
