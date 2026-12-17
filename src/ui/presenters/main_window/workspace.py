@@ -18,6 +18,7 @@ def initialize_workspace_state(presenter) -> None:
     presenter._first_dialog_load_pending = True
     presenter._last_active_session_id = None
     presenter._last_covered_session_id = None
+    presenter._tab_switch_dismissed_session_id = None
 
 
 def configure_workspace_actions(presenter):
@@ -159,11 +160,14 @@ def on_workspace_tab_changed(presenter, index: int):
     debug = workspace_transition_debug_enabled()
     t0 = time.perf_counter() if debug else 0.0
     _dismiss_ordinary_flyouts_on_tab_change(presenter)
+    presenter._tab_switch_dismissed_session_id = session_id
     t1 = time.perf_counter() if debug else 0.0
     # Cover runs from on_store_state_changed(workspace) so session-picker /
     # Find Action / create-session paths also get the flash (workspace tabs
     # strip is often hidden).
-    presenter.main_controller.workspace.switch_workspace_session(session_id)
+    switched = presenter.main_controller.workspace.switch_workspace_session(session_id)
+    if not switched:
+        presenter._tab_switch_dismissed_session_id = None
     if debug:
         t2 = time.perf_counter()
         workspace_transition_debug(
@@ -367,7 +371,10 @@ def cover_active_session_transition(presenter) -> None:
     # open on the old tab never got dismissed for that path.
     debug = workspace_transition_debug_enabled()
     t0 = time.perf_counter() if debug else 0.0
-    _dismiss_ordinary_flyouts_on_tab_change(presenter)
+    if getattr(presenter, "_tab_switch_dismissed_session_id", None) == active.id:
+        presenter._tab_switch_dismissed_session_id = None
+    else:
+        _dismiss_ordinary_flyouts_on_tab_change(presenter)
     t1 = time.perf_counter() if debug else 0.0
     presenter._last_covered_session_id = active.id
     _cover_transition_for_session(presenter, active.id)

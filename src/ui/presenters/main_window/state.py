@@ -29,7 +29,6 @@ def on_store_state_changed(presenter, domain: str):
         )
         from ui.presenters.main_window.workspace import (
             cover_active_session_transition,
-            sync_session_mode,
             sync_workspace_tabs,
         )
 
@@ -40,21 +39,18 @@ def on_store_state_changed(presenter, domain: str):
         t1 = time.perf_counter() if debug else 0.0
         sync_workspace_tabs(presenter)
         t2 = time.perf_counter() if debug else 0.0
-        sync_session_mode(presenter)
-        t3 = time.perf_counter() if debug else 0.0
         chrome = _chrome_sync(presenter)
         if chrome is not None:
             chrome.on_workspace_changed(presenter)
         if debug:
-            t4 = time.perf_counter()
+            t3 = time.perf_counter()
             workspace_transition_debug(
                 "on_store_state_changed workspace cover_ms=%.2f tabs_ms=%.2f "
-                "sync_mode_ms=%.2f chrome_ms=%.2f total_ms=%.2f",
+                "chrome_ms=%.2f total_ms=%.2f",
                 (t1 - t0) * 1000.0,
                 (t2 - t1) * 1000.0,
                 (t3 - t2) * 1000.0,
-                (t4 - t3) * 1000.0,
-                (t4 - t0) * 1000.0,
+                (t3 - t0) * 1000.0,
             )
         return
 

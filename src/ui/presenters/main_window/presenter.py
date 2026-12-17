@@ -83,7 +83,6 @@ class MainWindowPresenter(QObject):
             self._apply_initial_settings_to_ui()
             self._configure_workspace_actions()
             self.sync_workspace_tabs()
-            self.sync_session_mode()
             self.repopulate_flyouts()
         except Exception:
             logger.exception(

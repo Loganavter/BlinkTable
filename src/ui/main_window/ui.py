@@ -128,7 +128,10 @@ class Ui_ImageComparisonApp:
         try:
             sessions = list(sessions)
             desired_ids = [getattr(session, "id", None) for session in sessions]
-            self._drop_stale_workspace_tabs(tabs, desired_ids)
+            structure_changed = self._drop_stale_workspace_tabs(
+                tabs, desired_ids
+            )
+            text_changed = False
 
             active_index = -1
             for position, session in enumerate(sessions):
@@ -140,12 +143,15 @@ class Ui_ImageComparisonApp:
                 if index < 0:
                     tabs.insertTab(position, tab_text)
                     index = position
+                    structure_changed = True
                 elif index != position:
                     # Restore the persisted order (saved in the session list
                     # order, which is what a project file writes/reads).
                     tabs.moveTab(index, position)
+                    structure_changed = True
                 if tabs.tabText(index) != tab_text:
                     tabs.setTabText(index, tab_text)
+                    text_changed = True
                 if tabs.tabData(index) != session.id:
                     tabs.setTabData(index, session.id)
                 if hasattr(tabs, "setTabIcon"):
@@ -153,13 +159,29 @@ class Ui_ImageComparisonApp:
                         getattr(session, "session_type", "")
                     )
                     if icon is not None:
-                        tabs.setTabIcon(index, icon)
+                        current_icon = None
+                        if hasattr(tabs, "tabIcon"):
+                            try:
+                                current_icon = tabs.tabIcon(index)
+                            except Exception:
+                                current_icon = None
+                        if (
+                            current_icon is None
+                            or current_icon.cacheKey() != icon.cacheKey()
+                        ):
+                            tabs.setTabIcon(index, icon)
                 if session.id == active_session_id:
                     active_index = position
 
             if active_index >= 0 and tabs.currentIndex() != active_index:
                 tabs.setCurrentIndex(active_index)
-            tabs.refresh_close_buttons()
+            if (
+                structure_changed
+                or text_changed
+                or not getattr(self, "_workspace_tabs_synced", False)
+            ):
+                tabs.refresh_close_buttons()
+                self._workspace_tabs_synced = True
         finally:
             tabs.blockSignals(False)
             self._restoring_tab_order = False
@@ -220,16 +242,19 @@ class Ui_ImageComparisonApp:
         return -1
 
     @staticmethod
-    def _drop_stale_workspace_tabs(tabs, desired_ids) -> None:
+    def _drop_stale_workspace_tabs(tabs, desired_ids) -> bool:
         """Remove tabs whose session is gone.
 
         A closed session's tab must disappear instead of being reused for
         whatever session lands on the same index next.
         """
         wanted = {session_id for session_id in desired_ids if session_id}
+        removed = False
         for index in range(tabs.count() - 1, -1, -1):
             if tabs.tabData(index) not in wanted:
                 tabs.removeTab(index)
+                removed = True
+        return removed
 
     def _localized_session_title(self, session, language: str) -> str:
         from domain.workspace import WorkspaceState
