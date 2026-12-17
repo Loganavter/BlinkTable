@@ -39,7 +39,6 @@ from tabs.image_compare.canvas.helpers import reset_canvas_overlays
 from tabs.image_compare.canvas.features.magnifier.workers.common import (
     get_effective_main_interpolation_method,
     get_live_image_label,
-    is_effective_magnifier_interactive,
 )
 from engine.cache.image_identity import image_uid
 

@@ -42,8 +42,6 @@ def _deferred_auto_calculate(store, psnr_val: bool, ssim_val: bool) -> None:
 
 
 def load_image_compare_feature_settings(store, get_setting: Callable) -> None:
-    render = store.viewport.render_config
-
     image_state = store.viewport.session_data.image_state
     if image_state is not None:
         psnr_val = bool(get_setting("auto_calculate_psnr", False, bool))
@@ -85,7 +83,6 @@ def load_image_compare_feature_settings(store, get_setting: Callable) -> None:
 
 
 def save_image_compare_feature_settings(store, save_setting: Callable) -> None:
-    render = store.viewport.render_config
     view = store.viewport.view_state
 
     image_state = store.viewport.session_data.image_state
