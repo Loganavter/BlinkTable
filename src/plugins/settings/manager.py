@@ -429,6 +429,9 @@ class SettingsManager:
 
     @_settings_read_pass
     def load_all_settings(self, store: Store):
+        from core.startup_trace import startup_mark
+
+        startup_mark("settings.load.begin")
         v, s = store.viewport, store.settings
         render = v.render_config
         view = v.view_state
@@ -493,8 +496,10 @@ class SettingsManager:
             main_interp,
         )
 
+        startup_mark("settings.canvas_features.begin")
         self._load_canvas_feature_settings(v)
         self._load_tab_canvas_feature_settings(store)
+        startup_mark("settings.canvas_features.end")
 
         s.window_width = self._get_setting("window_width", 1024, int)
         s.window_height = self._get_setting("window_height", 768, int)
@@ -568,6 +573,7 @@ class SettingsManager:
             s.window_height,
             self._settings_key_count(),
         )
+        startup_mark("settings.load.end")
 
     def schedule_persist(self, store: Store) -> None:
         """Debounced full-snapshot save — the single writer for dialog-apply

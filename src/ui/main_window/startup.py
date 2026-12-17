@@ -58,6 +58,9 @@ class MainWindowStartupRuntime:
         window._startup_cover.hide()
         window.onboarding_host = None
         self.sync_cover_geometry()
+        from core.startup_trace import startup_mark
+
+        startup_mark("main.shell_built")
 
     def _build_custom_title_bar(self):
         from ui.main_window.menu_controller import MainWindowMenuController
@@ -111,10 +114,14 @@ class MainWindowStartupRuntime:
             self.reveal_if_ready()
             return
 
+        from core.startup_trace import startup_mark
+
+        startup_mark("main.bootstrap_main_app.begin")
         window.ui = Ui_ImageComparisonApp()
         window._app_host.store = window.store
         window.ui.setupUi(window._app_host)
         window.ui.main_window = window
+        startup_mark("main.ui_ready")
         # Compose attached the transition mask while ``ui.main_window`` was still
         # ``_app_host``; ensure the MainWindow keeps the same reference.
         host_mask = getattr(window._app_host, "_workspace_transition_mask", None)
@@ -130,6 +137,7 @@ class MainWindowStartupRuntime:
         window.event_handler = components.event_handler
         window.presenter = components.presenter
         window.ui_resource_manager = components.ui_resource_manager
+        startup_mark("main.components_ready")
 
         menu = getattr(window, "_menu_controller", None)
         if menu is not None:
@@ -149,12 +157,11 @@ class MainWindowStartupRuntime:
         window.appearance.update_image_label_background()
         if window.main_controller and window.main_controller.sessions:
             window.main_controller.sessions.initialize_app_display()
+        startup_mark("main.display_initialized")
 
         _tab_registry = TabRegistry()
         _tab_registry.discover(tier="bootstrap")
         _tab_registry.notify_all("refresh_startup_button_visuals", window.ui)
-
-        from core.startup_trace import startup_mark
 
         startup_mark("main.bootstrap_main_app")
 

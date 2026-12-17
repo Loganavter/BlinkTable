@@ -33,6 +33,9 @@ class MainWindowComposer:
         return True
 
     def compose(self, window) -> MainWindowComponents:
+        from core.startup_trace import startup_mark
+
+        startup_mark("compose.begin")
         geometry_manager = GeometryManager(
             window,
             self.context.settings_manager.settings,
@@ -82,6 +85,7 @@ class MainWindowComposer:
             app = QApplication.instance()
             if app is not None:
                 tray_manager.quit_requested.connect(app.quit)
+        startup_mark("compose.tray")
 
         main_controller = MainController(self.context)
         event_handler = EventHandler(self.context.store, None)
@@ -116,6 +120,7 @@ class MainWindowComposer:
         self.context.notification_service.set_tray_icon(
             tray_manager.tray_icon if tray_manager is not None else None
         )
+        startup_mark("compose.presenter")
 
         return MainWindowComponents(
             geometry_manager=geometry_manager,
