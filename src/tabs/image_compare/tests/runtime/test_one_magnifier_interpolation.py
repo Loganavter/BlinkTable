@@ -2,8 +2,8 @@
 
 Owner report 2026-10-26: the toolbar panel showed "Ближайший сосед" (Nearest)
 and the loupe still looked bicubic *while being dragged*. The movement had its
-own filter (`interactive_movement_interpolation_method`) applied only while the
-pointer interacted, and that value was visible nowhere in the panel.
+own hidden filter applied only while the pointer interacted, and that value was
+visible nowhere in the panel.
 
 The split was removed because the filter is only a per-record sampler uniform
 (`MagnifierPass`): tiles, LOD level selection and uploads are unchanged, so the
