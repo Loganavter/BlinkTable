@@ -15,7 +15,6 @@ class SettingsDialogData:
     ui_font_family: str
     ui_scale_factor: float
     optimize_magnifier_movement: bool
-    magnifier_interpolation_method: str
     optimize_laser_smoothing: bool
     laser_interpolation_method: str
     magnifier_intersection_highlight_enabled: bool

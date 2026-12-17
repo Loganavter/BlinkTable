@@ -64,13 +64,6 @@ class SetInterpolationMethodAction(Action):
     method: str
     type: str = field(default=ActionType.SET_INTERPOLATION_METHOD.value, kw_only=True)
     def get_payload(self): return {"method": self.method}
-
-@dataclass
-class SetMovementInterpolationMethodAction(Action):
-    method: str
-    type: str = field(default=ActionType.SET_MOVEMENT_INTERPOLATION_METHOD.value, kw_only=True)
-    def get_payload(self): return {"method": self.method}
-
 @dataclass
 class SetMaxNameLengthAction(Action):
     length: int

@@ -22,10 +22,9 @@ Related non-slot state restored alongside the slots by
 `src/tabs/image_compare/session_persistence.py::restore_viewport_block`
 (documented here because the project `viewport` blob carries it):
 
-* `viewport.render_config` — dispatch-only via appearance/session/magnifier
-  actions (`SetIncludeFileNamesInSavedAction`, `SetFontSizePercentAction`,
-  …, and the `overlay.settings.set_movement_interpolation` capability alias
-  for `interactive_movement_interpolation_method`). Gap: `jpeg_quality` has
+* `viewport.render_config` — dispatch-only via appearance/session actions
+  (`SetIncludeFileNamesInSavedAction`, `SetFontSizePercentAction`,
+  `SetInterpolationMethodAction`, …). Gap: `jpeg_quality` has
   no dedicated Action/reducer, so live restore intentionally leaves it at the
   current value (still serialized; round-trips once an action exists).
 * `viewport` image-state prefs (`auto_calculate_psnr/ssim`) — dispatch-only

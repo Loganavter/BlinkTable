@@ -121,8 +121,9 @@ def test_choice_applies_through_dispatcher_and_emits_once():
     controller.apply_choice(LANCZOS_INDEX)
 
     assert store.viewport.render_config.interpolation_method == "LANCZOS"
-    # The reducer keeps the loupe's movement filter in step (one filter).
-    assert store.viewport.render_config.movement_interpolation_method == "LANCZOS"
+    assert not hasattr(
+        store.viewport.render_config, "movement_interpolation_method"
+    )
     assert emitted == ["viewport"]
     assert [a.type for a in dispatcher.get_action_history()] == [
         "SET_INTERPOLATION_METHOD"

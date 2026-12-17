@@ -1,15 +1,13 @@
-"""The loupe has ONE interpolation — moving must not switch to a hidden one.
+"""The loupe has ONE interpolation — no hidden movement-only state.
 
 Owner report 2026-10-26: the toolbar panel showed "Ближайший сосед" (Nearest)
 and the loupe still looked bicubic *while being dragged*. The movement had its
-own filter (`interactive_movement_interpolation_method`) applied only while the
-pointer interacted, and that value was visible nowhere in the panel.
+own hidden filter applied only while the pointer interacted, and that value was
+visible nowhere in the panel.
 
-Why the split was removed rather than documented: the filter costs nothing —
-`MagnifierPass` packs it as a per-record uniform (`magnifier_pass.py:683`), while
-tiles, LOD level selection and uploads are unchanged — so the "optimisation"
-bought no frame time and produced a knob whose effect depends on whether you are
-moving the mouse.
+The split was removed because the filter is only a per-record sampler uniform
+(`MagnifierPass`): tiles, LOD level selection and uploads are unchanged, so the
+"optimisation" bought no frame time. The removed fields must not come back.
 """
 
 from __future__ import annotations
@@ -19,23 +17,14 @@ from core.store_viewport import RenderConfig
 from tabs.image_compare.state.reducers import ImageRenderConfigReducer
 
 
-def _config(**kw):
-    base = dict(
-        interpolation_method="LANCZOS",
-        movement_interpolation_method="BICUBIC",
-        interactive_movement_interpolation_method="BICUBIC",
-    )
-    base.update(kw)
-    return RenderConfig(**base)
-
-
-def test_setting_the_main_method_moves_the_movement_knobs_with_it():
+def test_setting_the_main_method_is_the_only_filter():
     reduced = ImageRenderConfigReducer.reduce(
-        _config(), SetInterpolationMethodAction(method="NEAREST")
+        RenderConfig(interpolation_method="LANCZOS"),
+        SetInterpolationMethodAction(method="NEAREST"),
     )
     assert reduced.interpolation_method == "NEAREST"
-    assert reduced.movement_interpolation_method == "NEAREST"
-    assert reduced.interactive_movement_interpolation_method == "NEAREST"
+    assert not hasattr(reduced, "movement_interpolation_method")
+    assert not hasattr(reduced, "interactive_movement_interpolation_method")
     # Live zoom has no filter knob at all: it is nearest-neighbour by
     # construction (owner decision 2026-11-04), so there is nothing here that
     # could stay behind.
