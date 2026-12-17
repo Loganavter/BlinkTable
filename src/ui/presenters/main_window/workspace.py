@@ -1,3 +1,4 @@
+# Audit-Meta: pattern=single-owner reason="MainWindow workspace transition owner: tab-strip sync, active-session switch, dismiss guard and transition cover share one ordering contract"
 from __future__ import annotations
 
 import logging
