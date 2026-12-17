@@ -428,12 +428,7 @@ class SettingsManager:
             return default
 
     @_settings_read_pass
-    def load_all_settings(
-        self, store: Store, *, include_canvas_features: bool = True
-    ):
-        from core.startup_trace import startup_mark
-
-        startup_mark("settings.load.begin")
+    def load_all_settings(self, store: Store):
         v, s = store.viewport, store.settings
         render = v.render_config
         view = v.view_state
@@ -498,11 +493,8 @@ class SettingsManager:
             main_interp,
         )
 
-        if include_canvas_features:
-            startup_mark("settings.canvas_features.begin")
-            self._load_canvas_feature_settings(v)
-            self._load_tab_canvas_feature_settings(store)
-            startup_mark("settings.canvas_features.end")
+        if not getattr(self, "_skip_canvas", False): self._load_canvas_feature_settings(v)
+        if not getattr(self, "_skip_canvas", False): self._load_tab_canvas_feature_settings(store)
 
         s.window_width = self._get_setting("window_width", 1024, int)
         s.window_height = self._get_setting("window_height", 768, int)
@@ -576,7 +568,6 @@ class SettingsManager:
             s.window_height,
             self._settings_key_count(),
         )
-        startup_mark("settings.load.end")
 
     def schedule_persist(self, store: Store) -> None:
         """Debounced full-snapshot save — the single writer for dialog-apply
@@ -898,3 +889,18 @@ class SettingsManager:
 
     def set_last_seen_app_version(self, version: str) -> None:
         self._save_setting("last_seen_app_version", version)
+    def load_settings_without_canvas_features(self, store: Store) -> None:
+        """``load_all_settings`` minus the canvas-feature property load.
+
+        The initial startup window is the session picker and owns no canvas
+        feature state; the after-first-frame startup block loads the canvas
+        feature settings once the window is up, keeping the feature-module
+        imports off the first-paint path. Scalar settings still load before
+        UI construction.
+        """
+        previous = getattr(self, "_skip_canvas", False)
+        self._skip_canvas = True
+        try:
+            self.load_all_settings(store)
+        finally:
+            self._skip_canvas = previous

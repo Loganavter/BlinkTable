@@ -300,9 +300,7 @@ class ApplicationContext:
         # feature's widget/settings modules before the first frame; the
         # deferred startup block reads them once the window is up. Scalar
         # settings still land before UI construction.
-        self.settings_manager.load_all_settings(
-            self.store, include_canvas_features=False
-        )
+        self.settings_manager.load_settings_without_canvas_features(self.store)
         # Apply the persisted chrome scale before any widget is constructed:
         # scaled_px()/UiScale read sites bake the factor in at build time
         # (shell, dialogs, QSS first paint), so waiting for the lifecycle

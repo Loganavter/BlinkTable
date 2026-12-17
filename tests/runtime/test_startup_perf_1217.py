@@ -10,8 +10,8 @@ deferred to the existing after-first-frame startup block while scalar settings
 once the window is presented.
 
 Falsifiable contracts:
-* ``load_all_settings(..., include_canvas_features=False)`` skips both canvas
-  reads, while the default path keeps the existing full-pass behavior;
+* ``load_settings_without_canvas_features`` skips both canvas reads,
+  while the default ``load_all_settings`` path keeps the full-pass behavior;
 * bootstrap withholds the settings plugin from the immediate coordinator
   start, and ``start_post_first_frame_bootstrap_plugins`` starts it once;
 * the deferred startup block starts that plugin and binds it to the presenter
@@ -68,7 +68,7 @@ def test_load_all_settings_can_skip_canvas_feature_reads():
     manager = _FakeManager()
     store = Store()
 
-    manager.load_all_settings(store, include_canvas_features=False)
+    manager.load_settings_without_canvas_features(store)
     assert manager.calls == [], (
         "pre-first-frame settings load must not read canvas feature settings"
     )
