@@ -171,15 +171,6 @@ class SetMagnifierLaserEnabledAction(Action):
 
 
 @dataclass
-class SetMagnifierMovementInterpolationMethodAction(Action):
-    method: str
-    type: str = field(default="SET_MAGNIFIER_MOVEMENT_INTERPOLATION_METHOD", kw_only=True)
-
-    def get_payload(self):
-        return {"method": self.method}
-
-
-@dataclass
 class SetMagnifierScreenCenterAction(Action):
     center: Point
     type: str = field(default="SET_MAGNIFIER_SCREEN_CENTER", kw_only=True)

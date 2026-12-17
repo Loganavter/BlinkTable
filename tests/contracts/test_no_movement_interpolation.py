@@ -7,6 +7,8 @@ render-config fields that can change the sampled filter while moving.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from core.store_viewport import RenderConfig
 
 from ._framework import SRC, iter_py, rel
@@ -26,6 +28,9 @@ _FORBIDDEN_TOKENS = (
 def test_no_movement_only_interpolation_mechanism_in_src():
     offenders: list[str] = []
     for path in iter_py(SRC):
+        rel_path = rel(path)
+        if "tests" in Path(rel_path).parts:
+            continue
         text = path.read_text(encoding="utf-8", errors="ignore")
         for token in _FORBIDDEN_TOKENS:
             if token in text:

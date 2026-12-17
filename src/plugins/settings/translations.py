@@ -176,23 +176,12 @@ def _rebuild_font_family_combo(dialog, lang: str) -> None:
 
 
 def _rebuild_interpolation_combos(dialog, lang: str) -> None:
-    if not all(
-        hasattr(dialog, name)
-        for name in ("combo_mag_interp", "combo_laser_interp")
-    ):
+    combo = getattr(dialog, "combo_laser_interp", None)
+    if combo is None:
         return
-    current_mag = dialog.combo_mag_interp.currentData()
-    current_laser = dialog.combo_laser_interp.currentData()
-
-    dialog.combo_mag_interp.clear()
-    dialog.combo_laser_interp.clear()
+    current = combo.currentData()
+    combo.clear()
     for key in AppConstants.INTERPOLATION_METHODS_MAP.keys():
         text = dialog._tr(_INTERPOLATION_KEY_MAP.get(key, key), lang)
-        dialog.combo_mag_interp.addItem(text, key)
-        dialog.combo_laser_interp.addItem(text, key)
-
-    for combo, value, name in (
-        (dialog.combo_mag_interp, current_mag, "combo_mag_interp"),
-        (dialog.combo_laser_interp, current_laser, "combo_laser_interp"),
-    ):
-        _restore_combo_selection(combo, value, name)
+        combo.addItem(text, key)
+    _restore_combo_selection(combo, current, "combo_laser_interp")

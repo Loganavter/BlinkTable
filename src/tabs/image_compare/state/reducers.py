@@ -32,7 +32,6 @@ from core.state_management.actions import (
     SetIncludeFileNamesInSavedAction,
     SetInterpolationMethodAction,
     SetMaxNameLengthAction,
-    SetMovementInterpolationMethodAction,
     SetPendingUnificationPathsAction,
     SetPsnrValueAction,
     SetSsimValueAction,
@@ -483,20 +482,9 @@ class ImageRenderConfigReducer:
             if reduced is not config:
                 return reduced
         if isinstance(action, SetInterpolationMethodAction):
-            # ONE filter: the loupe must not switch to a hidden second method
-            # while it moves. The movement knobs existed to buy interactive
-            # latency, but the filter is only a sampler uniform in
-            # MagnifierPass (magnifier_pass.py:683) — tiles/LODs/uploads are
-            # identical — so the split bought nothing and made "Nearest" look
-            # like bicubic during a drag (owner report 2026-10-26).
-            return replace(
-                config,
-                interpolation_method=action.method,
-                movement_interpolation_method=action.method,
-                interactive_movement_interpolation_method=action.method,
-            )
-        if isinstance(action, SetMovementInterpolationMethodAction):
-            return replace(config, movement_interpolation_method=action.method)
+            # ONE filter: interpolation_method is the only sampler filter; the
+            # loupe has no movement-only override state.
+            return replace(config, interpolation_method=action.method)
         if isinstance(action, SetIncludeFileNamesInSavedAction):
             return replace(config, include_file_names_in_saved=action.enabled)
         if isinstance(action, SetFontSizePercentAction):

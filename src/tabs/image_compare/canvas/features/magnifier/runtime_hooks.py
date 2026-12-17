@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from core.constants import AppConstants
 from domain.qt_adapters import color_to_qcolor
 from domain.types import Point
 
@@ -80,23 +79,6 @@ def command_build_render_canvas_payload(store) -> dict[str, Any]:
         visual_offset = interaction.interactive_offset_relative_visual
         visual_spacing = interaction.interactive_spacing_relative_visual
 
-    main_interp = render.interpolation_method
-    optimize_movement = getattr(view, "optimize_interactive_movement", True)
-    movement_interp = getattr(
-        render,
-        "interactive_movement_interpolation_method",
-        "BILINEAR",
-    )
-
-    def resolve_interpolation(option: str) -> str:
-        main_speed = AppConstants.INTERPOLATION_SPEED_ORDER.get(main_interp, 999)
-        option_speed = AppConstants.INTERPOLATION_SPEED_ORDER.get(option, 999)
-        return main_interp if main_speed <= option_speed else option
-
-    effective_movement_interp = (
-        resolve_interpolation(movement_interp) if optimize_movement else main_interp
-    )
-
     is_mag_enabled = magnifier_enabled(view)
     return {
         "position": position,
@@ -118,7 +100,6 @@ def command_build_render_canvas_payload(store) -> dict[str, Any]:
             int(border_color.a),
         ),
         "capture_areas": capture_areas,
-        "movement_interpolation_method": effective_movement_interp,
         "real_offset": (real_offset.x, real_offset.y),
         "real_spacing": real_spacing,
     }

@@ -48,7 +48,6 @@ def _dialog_data(store, *, language: str) -> SettingsDialogData:
         ui_font_family="",
         ui_scale_factor=1.0,
         optimize_magnifier_movement=True,
-        magnifier_interpolation_method="BILINEAR",
         optimize_laser_smoothing=False,
         laser_interpolation_method="BILINEAR",
         magnifier_intersection_highlight_enabled=True,
