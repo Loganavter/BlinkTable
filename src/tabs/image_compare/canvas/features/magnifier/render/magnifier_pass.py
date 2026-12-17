@@ -166,6 +166,11 @@ def _project_canvas_px(ctx, widget, px_x, px_y) -> tuple[float, float]:
     )
 
 
+def _content_radius_px(radius_px: float, border_width_px: float) -> float:
+    """Content disk radius inside the outline (never past the outer ring)."""
+    return max(1.0, float(radius_px) - max(0.0, float(border_width_px)))
+
+
 def _comb_divider_thickness_uv(
     params, content_radius: float, fallback: float = 0.005
 ) -> float:
@@ -571,7 +576,7 @@ class MagnifierPass(CanvasRenderPass):
                 else float(overlay.border_width)
             )
             border_width = max(0.0, slot_border_width)
-            content_radius = max(1.0, r_px - border_width + 1.0)
+            content_radius = _content_radius_px(r_px, border_width)
 
             if border_width > 0.0:
                 slot_border_color = (

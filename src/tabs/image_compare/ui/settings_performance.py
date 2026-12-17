@@ -190,9 +190,9 @@ def _build_magnifier_stroke_rows(dialog, p):
     """Loupe outline + detection-area thickness (owner request 2026-11-04).
 
     Two spin rows, because they are two different strokes: the loupe's own
-    border is a per-instance model field, the detection ring is the loupe's
-    sampling area drawn by the capture pass. Both are view pixels, so the
-    range is the useful band of a 1x-4x canvas, not a style token.
+    border is a per-instance content/source px field (scaled by the canvas
+    display transform), the detection ring is the loupe's sampling area drawn
+    by the capture pass in view px.
     """
     rows = []
     seeded = seed_magnifier_stroke_payload(getattr(p, "store", None)) or {}

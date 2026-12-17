@@ -91,3 +91,13 @@ def test_magnifier_combined_divider_shader_has_subpixel_coverage():
     ).read_text()
     assert "fwidth" in shader and "coverage" in shader
     assert "if (dist < combDividerThickness) {" not in shader
+
+
+def test_content_disk_stays_inside_outline_at_subpixel_border_width():
+    from tabs.image_compare.canvas.features.magnifier.render.magnifier_pass import (
+        _content_radius_px,
+    )
+
+    assert _content_radius_px(50.0, 0.5) == pytest.approx(49.5)
+    assert _content_radius_px(50.0, 2.0) == pytest.approx(48.0)
+    assert _content_radius_px(1.0, 2.0) == pytest.approx(1.0)
