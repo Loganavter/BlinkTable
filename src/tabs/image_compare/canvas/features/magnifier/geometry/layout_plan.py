@@ -48,7 +48,6 @@ from ui.canvas_presentation.plan import (
     OverlayLayout,
     OverlaySlot,
 )
-from engine.cache.render_metrics import resolve_relative_px
 
 
 def clamp_capture_overlay_geometry(
@@ -132,24 +131,20 @@ def build_magnifier_layout(
         or abs(float(content_offset_y)) > 1e-6
     )
 
-    canvas_short_edge = float(max(1, min(int(width), int(height))))
     local_scale = max(1e-6, float(render_scale or 1.0))
-    divider_thickness_canvas_px = (
-        resolve_relative_px(
-            float(divider_thickness_px),
-            short_edge_px=canvas_short_edge,
-        )
-        / local_scale
-    )
+    # Content/source px, matching the main divider's content-space policy:
+    # apply_magnifier_plan_overlay applies canvas_to_view once and
+    # MagnifierPass applies the camera zoom once, so the painted width equals
+    # resolve_content_stroke_px(value, canvas_to_view, zoom). A source-short-
+    # edge ``du`` here made the loupe line scale with image resolution instead
+    # of the content px the control shows.
+    divider_thickness_canvas_px = float(divider_thickness_px) / local_scale
 
     def _resolve_border_width_canvas_px(model) -> float:
         raw_width = float(
             getattr(model, "border_thickness", border_width) or border_width
         )
-        return (
-            resolve_relative_px(raw_width, short_edge_px=canvas_short_edge)
-            / local_scale
-        )
+        return raw_width / local_scale
 
     def _capture_geometry(model):
 
@@ -456,11 +451,7 @@ def build_magnifier_layout(
         overlay_centers=tuple(magnifier_centers),
         overlay_radius=mag_radius / render_scale,
         border_color=border_qcolor,
-        border_width=resolve_relative_px(
-            float(border_width),
-            short_edge_px=canvas_short_edge,
-        )
-        / local_scale,
+        border_width=float(border_width) / local_scale,
         channel_mode={"RGB": 0, "R": 1, "G": 2, "B": 3, "L": 4}.get(
             view.channel_view_mode, 0
         ),

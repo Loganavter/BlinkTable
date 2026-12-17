@@ -15,9 +15,9 @@ class MagnifierWidgetState:
     default_capture_size_relative: float = 0.1
     default_divider_visible: bool = True
     default_divider_thickness: int = 2
-    #: Loupe outline thickness in view px (the per-instance model field wins;
-    #: this is the value a new instance is created with and what the settings
-    #: row writes to every live instance).
+    #: Loupe outline thickness in content/source px (the per-instance model
+    #: field wins; this is the value a new instance is created with and what
+    #: the settings row writes to every live instance).
     default_border_thickness: int = 2
     #: Detection-area (capture ring) thickness in view px. ``None`` keeps the
     #: canvas style's own ring width, so an untouched install draws exactly what
