@@ -295,11 +295,8 @@ class ApplicationContext:
         from core.plugin_system.settings import SETTINGS_APP, SETTINGS_ORG
 
         self.settings_manager = SettingsManager(SETTINGS_ORG, SETTINGS_APP)
-        # Canvas-feature settings are only read by tab pages (the initial
-        # session picker has none). Loading them here imports every canvas
-        # feature's widget/settings modules before the first frame; the
-        # deferred startup block reads them once the window is up. Scalar
-        # settings still land before UI construction.
+        # Canvas-feature settings load after first frame with the settings
+        # plugin's feature bindings; scalars still land before UI construction.
         self.settings_manager.load_settings_without_canvas_features(self.store)
         # Apply the persisted chrome scale before any widget is constructed:
         # scaled_px()/UiScale read sites bake the factor in at build time
