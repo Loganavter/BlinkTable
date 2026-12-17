@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from core.store import INITIAL_WORKSPACE_SESSION_TYPE
-from ui.host_debug import workspace_transition_debug
+from ui.host_debug import (
+    workspace_transition_debug,
+    workspace_transition_debug_enabled,
+)
 from core.log_names import APP_LOGGER_NAME
 
 logger = logging.getLogger(APP_LOGGER_NAME)
@@ -80,30 +84,56 @@ def ensure_session_picker_visible(presenter) -> None:
 def sync_workspace_tabs(presenter):
     if not presenter.session_manager:
         return
+    debug = workspace_transition_debug_enabled()
+    t0 = time.perf_counter() if debug else 0.0
     active = presenter.session_manager.get_active_session()
     presenter.ui.sync_workspace_tabs(
         presenter.session_manager.list_sessions(),
         active.id if active else None,
     )
+    t1 = time.perf_counter() if debug else 0.0
     sync_session_mode(presenter)
+    if debug:
+        t2 = time.perf_counter()
+        workspace_transition_debug(
+            "sync_workspace_tabs timing ui_ms=%.2f sync_mode_ms=%.2f total_ms=%.2f",
+            (t1 - t0) * 1000.0,
+            (t2 - t1) * 1000.0,
+            (t2 - t0) * 1000.0,
+        )
 
 
 def sync_session_mode(presenter):
     if not presenter.session_manager:
         return
+    debug = workspace_transition_debug_enabled()
+    t0 = time.perf_counter() if debug else 0.0
     active = presenter.session_manager.get_active_session()
     session_type = active.session_type if active else INITIAL_WORKSPACE_SESSION_TYPE
     session_title = active.title if active else None
     presenter.ui.sync_session_mode(session_type, session_title)
+    t1 = time.perf_counter() if debug else 0.0
     from ui.presenters.main_window.state import flush_stale_workspace_language
 
     flush_stale_workspace_language(presenter)
+    t2 = time.perf_counter() if debug else 0.0
     # Active page may declare a higher window floor (e.g. Session Picker).
     main_window = getattr(presenter, "main_window_app", None)
     if main_window is not None and getattr(main_window, "_is_ui_stable", False):
         from ui.layout_geometry import apply_main_window_minimum
 
         apply_main_window_minimum(main_window)
+    if debug:
+        t3 = time.perf_counter()
+        workspace_transition_debug(
+            "sync_session_mode timing session_type=%r ui_ms=%.2f flush_ms=%.2f "
+            "floor_ms=%.2f total_ms=%.2f",
+            session_type,
+            (t1 - t0) * 1000.0,
+            (t2 - t1) * 1000.0,
+            (t3 - t2) * 1000.0,
+            (t3 - t0) * 1000.0,
+        )
 
 
 def on_workspace_tab_changed(presenter, index: int):
@@ -126,11 +156,25 @@ def on_workspace_tab_changed(presenter, index: int):
         index,
         session_id,
     )
+    debug = workspace_transition_debug_enabled()
+    t0 = time.perf_counter() if debug else 0.0
     _dismiss_ordinary_flyouts_on_tab_change(presenter)
+    t1 = time.perf_counter() if debug else 0.0
     # Cover runs from on_store_state_changed(workspace) so session-picker /
     # Find Action / create-session paths also get the flash (workspace tabs
     # strip is often hidden).
     presenter.main_controller.workspace.switch_workspace_session(session_id)
+    if debug:
+        t2 = time.perf_counter()
+        workspace_transition_debug(
+            "tab_changed timing index=%s session_id=%s dismiss_ms=%.2f "
+            "switch_ms=%.2f total_ms=%.2f",
+            index,
+            session_id,
+            (t1 - t0) * 1000.0,
+            (t2 - t1) * 1000.0,
+            (t2 - t0) * 1000.0,
+        )
 
 
 def _dismiss_ordinary_flyouts_on_tab_change(presenter=None) -> None:
@@ -321,9 +365,22 @@ def cover_active_session_transition(presenter) -> None:
     # log: opening a brand-new tab produces an "active session change" line
     # here with no matching "tab_changed" line at all, so a flyout left
     # open on the old tab never got dismissed for that path.
+    debug = workspace_transition_debug_enabled()
+    t0 = time.perf_counter() if debug else 0.0
     _dismiss_ordinary_flyouts_on_tab_change(presenter)
+    t1 = time.perf_counter() if debug else 0.0
     presenter._last_covered_session_id = active.id
     _cover_transition_for_session(presenter, active.id)
+    if debug:
+        t2 = time.perf_counter()
+        workspace_transition_debug(
+            "cover_active_session_transition timing session_id=%s dismiss_ms=%.2f "
+            "cover_ms=%.2f total_ms=%.2f",
+            active.id,
+            (t1 - t0) * 1000.0,
+            (t2 - t1) * 1000.0,
+            (t2 - t0) * 1000.0,
+        )
 
 
 def _cover_transition_for_session(presenter, session_id: str) -> None:

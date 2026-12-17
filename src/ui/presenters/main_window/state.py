@@ -1,3 +1,5 @@
+import time
+
 from core.state_management.viewport_scopes import LIGHTWEIGHT_VIEWPORT_SUBDOMAINS
 
 
@@ -21,19 +23,39 @@ def on_store_state_changed(presenter, domain: str):
     flyout_debug("on_store_state_changed(domain=%r)", domain)
 
     if domain == "workspace":
+        from ui.host_debug import (
+            workspace_transition_debug,
+            workspace_transition_debug_enabled,
+        )
         from ui.presenters.main_window.workspace import (
             cover_active_session_transition,
             sync_session_mode,
             sync_workspace_tabs,
         )
 
+        debug = workspace_transition_debug_enabled()
+        t0 = time.perf_counter() if debug else 0.0
         # Cover before swapping the stack page so the flash hides first paint.
         cover_active_session_transition(presenter)
+        t1 = time.perf_counter() if debug else 0.0
         sync_workspace_tabs(presenter)
+        t2 = time.perf_counter() if debug else 0.0
         sync_session_mode(presenter)
+        t3 = time.perf_counter() if debug else 0.0
         chrome = _chrome_sync(presenter)
         if chrome is not None:
             chrome.on_workspace_changed(presenter)
+        if debug:
+            t4 = time.perf_counter()
+            workspace_transition_debug(
+                "on_store_state_changed workspace cover_ms=%.2f tabs_ms=%.2f "
+                "sync_mode_ms=%.2f chrome_ms=%.2f total_ms=%.2f",
+                (t1 - t0) * 1000.0,
+                (t2 - t1) * 1000.0,
+                (t3 - t2) * 1000.0,
+                (t4 - t3) * 1000.0,
+                (t4 - t0) * 1000.0,
+            )
         return
 
     is_viewport_domain = domain == "viewport" or domain.startswith("viewport.")

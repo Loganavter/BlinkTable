@@ -1,4 +1,5 @@
 import logging
+import time
 
 from PySide6.QtWidgets import (
     QStackedWidget,
@@ -6,6 +7,10 @@ from PySide6.QtWidgets import (
 )
 
 from resources.translations import tr
+from ui.host_debug import (
+    workspace_transition_debug,
+    workspace_transition_debug_enabled,
+)
 from ui.icon_manager import AppIcon
 from ui.main_window.layouts import LayoutComposer
 from ui.widgets.workspace_tab_strip import WorkspaceTabStrip
@@ -111,6 +116,8 @@ class Ui_ImageComparisonApp:
             return "en"
 
     def sync_workspace_tabs(self, sessions, active_session_id):
+        debug = workspace_transition_debug_enabled()
+        t0 = time.perf_counter() if debug else 0.0
         tabs = self.workspace_tabs
         language = self._current_language()
         # Restoring the saved order is not a user drag: while this flag is set
@@ -156,6 +163,12 @@ class Ui_ImageComparisonApp:
         finally:
             tabs.blockSignals(False)
             self._restoring_tab_order = False
+        if debug:
+            workspace_transition_debug(
+                "ui.sync_workspace_tabs timing sessions=%d total_ms=%.2f",
+                len(sessions),
+                (time.perf_counter() - t0) * 1000.0,
+            )
 
     def _icon_for_session_type(self, session_type: str):
         registry = getattr(self, "_tab_registry", None)
@@ -240,17 +253,28 @@ class Ui_ImageComparisonApp:
         return session_type if translated == key else translated
 
     def sync_session_mode(self, session_type: str, session_title: str | None = None):
+        debug = workspace_transition_debug_enabled()
+        t0 = time.perf_counter() if debug else 0.0
         if self._tab_registry:
             self._tab_registry.activate(session_type)
+        t1 = time.perf_counter() if debug else 0.0
+        activate_ms = (t1 - t0) * 1000.0 if debug else 0.0
+        set_ms = appearance_ms = toast_ms = 0.0
         tab_page = (
             self._tab_registry.get_page(session_type) if self._tab_registry else None
         )
         if tab_page is not None:
             self.workspace_stack.setCurrentWidget(tab_page)
+            t_set = time.perf_counter() if debug else 0.0
+            if debug:
+                set_ms = (t_set - t1) * 1000.0
             if self._tab_registry:
                 # Theme may have flipped while this page was hidden.
                 main_window = self.workspace_stack.window()
                 self._tab_registry.flush_stale_appearance(main_window)
+                t_app = time.perf_counter() if debug else 0.0
+                if debug:
+                    appearance_ms = (t_app - t_set) * 1000.0
                 # Toasts are one shared host-owned manager; repoint it at
                 # the newly active tab's own canvas instead of leaving it
                 # anchored to whichever tab last claimed it.
@@ -276,7 +300,9 @@ class Ui_ImageComparisonApp:
                                 session_type,
                                 type(anchor).__name__,
                             )
-
+                if debug:
+                    toast_ms = (time.perf_counter() - t_app) * 1000.0
+        t_host = time.perf_counter() if debug else 0.0
         handled = (
             self._tab_registry.apply_host_session_mode(
                 session_type,
@@ -286,6 +312,20 @@ class Ui_ImageComparisonApp:
             if self._tab_registry
             else False
         )
+        if debug:
+            t_end = time.perf_counter()
+            workspace_transition_debug(
+                "ui.sync_session_mode timing session_type=%r activate_ms=%.2f "
+                "set_ms=%.2f appearance_ms=%.2f toast_ms=%.2f host_mode_ms=%.2f "
+                "total_ms=%.2f",
+                session_type,
+                activate_ms,
+                set_ms,
+                appearance_ms,
+                toast_ms,
+                (t_end - t_host) * 1000.0,
+                (t_end - t0) * 1000.0,
+            )
         if not handled:
             # Not a fault: a tab may legitimately have no host chrome to apply
             # (``TabContract.apply_host_session_mode`` defaults to False). Keep
