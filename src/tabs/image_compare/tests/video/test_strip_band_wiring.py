@@ -1149,6 +1149,7 @@ def test_band_render_passes_an_opaque_clear_color(qapp, monkeypatch):
     opaque color whatever the theme lookup returns.
     """
     from PySide6.QtGui import QColor
+    from ui.theming import resolve_theme_color
 
     harness = _Harness(qapp)
     host = harness.host(builder=_recording_builder)
@@ -1207,12 +1208,12 @@ def test_band_colors_follow_timeline_theme_tokens_not_preview_token(qapp):
         band = harness.widget.strip_band() or object()
         for theme_name in ("light", "dark"):
             tm = _activate_theme(qapp, theme_name)
-            expected_clear = QColor(tm.get_color("surface.background"))
+            expected_clear = QColor(resolve_theme_color(tm, "surface.background"))
             expected_clear.setAlpha(255)
             expected_track = timeline_theme.build_theme_colors(harness.widget)["track_bg"]
             expected_track = QColor(expected_track)
             expected_track.setAlpha(255)
-            preview_bg = QColor(tm.get_color("video.preview.background"))
+            preview_bg = QColor(resolve_theme_color(tm, "video.preview.background"))
             preview_bg.setAlpha(255)
 
             clear = strip_band_module._opaque_band_background(band, harness.widget)
@@ -1263,7 +1264,7 @@ def test_band_host_wires_theme_tokens_into_clear_and_placeholder(qapp, monkeypat
     try:
         host.attach()
         assert captured_placeholders
-        track = QColor(tm.get_color("AlternateBase"))
+        track = QColor(resolve_theme_color(tm, "AlternateBase"))
         track.setAlpha(255)
         assert captured_placeholders[-1] == (
             track.red(),
@@ -1278,7 +1279,7 @@ def test_band_host_wires_theme_tokens_into_clear_and_placeholder(qapp, monkeypat
         host._render("cb", band)
         assert drawn_clear
         clear = drawn_clear[-1]
-        surface = QColor(tm.get_color("surface.background"))
+        surface = QColor(resolve_theme_color(tm, "surface.background"))
         surface.setAlpha(255)
         assert clear.alpha() == 255
         assert clear.getRgb() == surface.getRgb()
