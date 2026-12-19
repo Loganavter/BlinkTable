@@ -147,10 +147,10 @@ def test_16bit_scales_by_257_never_truncates():
     to 44 (mod-256) — in preview-rate PIL converts and JXL-uint16 arrays."""
     arr16 = np.full((8, 8), 300, dtype=np.uint16)
     assert int(to_u8_array(arr16)[0, 0]) == 1
-    pil16 = Image.fromarray(arr16, mode="I;16")
+    pil16 = Image.fromarray(arr16)
     assert int(np.asarray(to_u8_rgb(pil16).convert("L"))[0, 0]) == 1
     # End to end: identical 16-bit content measures (near-)identical.
-    a = Image.fromarray(np.full((16, 16), 30000, dtype=np.uint16), mode="I;16")
-    b = Image.fromarray(np.full((16, 16), 30257, dtype=np.uint16), mode="I;16")
+    a = Image.fromarray(np.full((16, 16), 30000, dtype=np.uint16))
+    b = Image.fromarray(np.full((16, 16), 30257, dtype=np.uint16))
     assert _metrics.calculate_ssim(a, b) is not None
     assert _differ.create_grayscale_diff(a, b) is not None
