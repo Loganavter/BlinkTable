@@ -1199,6 +1199,7 @@ def test_band_colors_follow_timeline_theme_tokens_not_preview_token(qapp):
     """
     from PySide6.QtGui import QColor
 
+    from ui.theming import resolve_theme_color
     from sli_ui_toolkit.ui.widgets.composite.timeline_widget import (
         theme as timeline_theme,
     )
@@ -1245,6 +1246,7 @@ def test_band_colors_follow_timeline_theme_tokens_not_preview_token(qapp):
 def test_band_host_wires_theme_tokens_into_clear_and_placeholder(qapp, monkeypatch):
     """The host's render clear and placeholder rgba are the timeline tokens."""
     from PySide6.QtGui import QColor
+    from ui.theming import resolve_theme_color
 
     tm = _activate_theme(qapp, "light")
     harness = _Harness(qapp)
