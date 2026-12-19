@@ -1,6 +1,6 @@
 """Multi Compare export: Fill background is gated on real transparency.
 
-Owner report 2026-12-19: in Multi Compare the export dialog's Fill background
+Measured 2026-12-19: in Multi Compare the export dialog's Fill background
 was always enabled, because ``export_dialog_state_kwargs`` hard-coded
 ``virtual_canvas_active=True``. The option only makes sense when the composed
 result has transparent/empty pixels (letterbox bands, gaps, alpha sources);
