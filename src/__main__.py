@@ -60,6 +60,7 @@ early_mark("main.entry")
 
 from PySide6.QtCore import QLoggingCategory, QThreadPool, QTimer, Qt
 from PySide6.QtWidgets import QApplication
+from core import single_instance
 from core.runtime_flags import RuntimeFlags
 from plugins.settings.manager import SettingsManager
 from shared.debug_flags import env_flag
@@ -238,8 +239,10 @@ def _begin_session_marker() -> None:
 
     A normal exit rewrites the marker as clean; anything else (task-manager kill,
     power cut, segfault, a startup that died) leaves ``clean: false`` and the next
-    start offers a diagnostics report. Called first thing in :func:`main`, so a
-    startup that fails later still left its marker.
+    start offers a diagnostics report. Called in :func:`main` as soon as the
+    single-instance guard admits this launch (before any window/tab setup), so a
+    refused second launch never overwrites the live instance's marker and a startup
+    that fails later still left its own marker.
 
     Never raises: a crash DETECTOR must not be able to break startup.
     """
@@ -275,7 +278,6 @@ def _begin_session_marker() -> None:
 
 
 def main():
-    _begin_session_marker()
     parser = argparse.ArgumentParser(description="BlinkTable - Main entry point")
     parser.add_argument(
         "--enable-logging",
@@ -360,6 +362,12 @@ def main():
         action="store_true",
         help="On Windows, (re)register project file associations in HKCU and exit.",
     )
+    parser.add_argument(
+        "--allow-multiple",
+        action="store_true",
+        help="Start another BlinkTable instance even if one is already running "
+        "(also BLINKTABLE_ALLOW_MULTIPLE=1).",
+    )
 
     args = parser.parse_args()
 
@@ -415,6 +423,51 @@ def main():
         argv[0] = "blinktable"
     app = QApplication(argv)
     early_mark("main.qapp_ready")
+
+    # ONE BlinkTable instance per user session. `--allow-multiple` or BLINKTABLE_ALLOW_MULTIPLE=1 bypasses it;
+    # headless test/probe platforms skip it so the suite never collides with a live desktop window. The session
+    # marker is begun only after this check succeeds, so a refused second launch cannot overwrite the live
+    # instance's marker.
+    instance_lock = None
+    if not single_instance.headless_session() and not single_instance.alternative_allowed(
+        allow_flag=bool(args.allow_multiple)
+    ):
+        instance_lock = single_instance.acquire()
+        if instance_lock is None:
+            message = (
+                "BlinkTable is already running.\n"
+                "Use --allow-multiple to start another instance."
+            )
+            print("BlinkTable is already running. Use --allow-multiple to start another instance.",
+                  file=sys.stderr, flush=True)
+            # Use the app's own themed alert window (`AppMessageDialog`), not a stock QMessageBox. The normal theme
+            # bootstrap runs after this guard and this process exits right after the alert, so register the palettes
+            # and apply the saved/env theme here for this one window (best-effort, like the rest of startup).
+            try:
+                from core.plugin_system.settings import canonical_settings
+                from core.system_theme import resolve_theme
+                from core.theme import DARK_THEME_PALETTE, LIGHT_THEME_PALETTE
+                from sli_ui_toolkit.theme import ThemeManager
+
+                theme_manager = ThemeManager.get_instance()
+                theme_manager.register_palettes(LIGHT_THEME_PALETTE, DARK_THEME_PALETTE)
+                theme_from_env = os.getenv("APP_THEME", "auto").lower()
+                theme_setting = (
+                    theme_from_env
+                    if theme_from_env != "auto"
+                    else str(canonical_settings().value("theme", "auto") or "auto")
+                )
+                theme_manager.set_theme(resolve_theme(theme_setting), app, await_ripples=False)
+            except Exception:
+                pass
+            try:
+                from shared_toolkit.ui.message_dialog import AppMessageDialog
+
+                AppMessageDialog.warning(None, "BlinkTable", message)
+            except Exception:
+                pass
+            return 0
+    _begin_session_marker()
 
     # Cold-launch A/B (IMGSLI_FONT_PREWARM=1, diagnostic only): pay the
     # one-time font-engine init here — after QApplication (needs the platform
@@ -687,18 +740,65 @@ def main():
                 "unclean-shutdown offer not scheduled", exc_info=True
             )
     exit_code = app.exec()
+    if instance_lock is not None:
+        try:
+            instance_lock.unlock()
+        except Exception:
+            pass
+    # closeEvent queues the main window and the offscreen GPU exporter widgets
+    # for deleteLater. os._exit skips atexit, but Windows still runs Qt's DLL
+    # detach on ExitProcess: doing that while a QRhiWidget's D3D11 swapchain /
+    # QDxgiVSyncService thread is still alive prints "QDxgiVSyncService not
+    # destroyed in time" + QThreadStorage warnings and faults with an access
+    # violation. Deliver the deferred deletes now, before the hard exit, so
+    # QRhi widgets release their D3D11 resources while Qt is healthy.
+    try:
+        from PySide6.QtCore import QCoreApplication, QEvent
+
+        for _ in range(2):
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+    except Exception:
+        pass
     try:
         logging.shutdown()
     except Exception:
         pass
-    # This process is about to leave through os._exit (below), which skips atexit
-    # handlers — so the "clean exit" must be written HERE, explicitly.
+    # This process is about to leave through a hard exit (below), which skips
+    # atexit handlers - so the "clean exit" must be written HERE, explicitly.
     if _SESSION_MARKER is not None:
         try:
             _SESSION_MARKER.mark_clean()
         except Exception:
             pass
-    os._exit(int(exit_code) if isinstance(exit_code, int) else 0)
+    exit_code_int = int(exit_code) if isinstance(exit_code, int) else 0
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.flush()
+        except Exception:
+            pass
+    # os._exit() on Windows calls ExitProcess -> DLL_PROCESS_DETACH while Qt's
+    # DXGI vsync helper thread can still be alive; that surfaces as a delayed
+    # access violation / WER APPCRASH after the window is already gone (the
+    # DeferredDelete drain above does not join that native thread). End the
+    # process through TerminateProcess instead: it skips DLL detach/atexit and
+    # lets the OS reclaim the background thread. Logs/session marker are
+    # already flushed/written above.
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+            kernel32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+            kernel32.TerminateProcess.restype = ctypes.c_int
+            kernel32.TerminateProcess(
+                kernel32.GetCurrentProcess(),
+                ctypes.c_uint(exit_code_int & 0xFFFFFFFF),
+            )
+        except Exception:
+            pass
+    os._exit(exit_code_int)
 
 def _write_frozen_crash_log() -> Path | None:
     if not getattr(sys, "frozen", False):

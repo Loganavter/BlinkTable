@@ -114,8 +114,11 @@ def fake_keyring(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setenv("PATH", f"{root}:{os.environ.get('PATH', '')}")
+    monkeypatch.setenv("PATH", f"{root}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    # These tests simulate a POSIX keyring/session host; on Windows DPAPI is
+    # selected before keyring/session, so opt it out explicitly.
+    monkeypatch.setattr(secret_store, "dpapi_available", lambda: False)
     keyring = FakeKeyring(root)
     secret_store.reset_backend_probe()
     secret_store.forget_session_cache()
@@ -239,6 +242,7 @@ def test_page_entry_keeps_a_session_only_key(build_page, fake_keyring, monkeypat
     """MODE_SESSION has no disk backup: the in-memory copy is the only one."""
     monkeypatch.setattr(secret_store, "keyring_available", lambda: False)
     monkeypatch.setattr(secret_store, "cryptography_available", lambda: False)
+    monkeypatch.setattr(secret_store, "dpapi_available", lambda: False)
     secret_store.reset_backend_probe()
     secret_store.forget_session_cache()
     assert secret_store.store(KEY) == secret_store.MODE_SESSION

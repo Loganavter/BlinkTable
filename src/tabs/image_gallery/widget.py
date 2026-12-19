@@ -192,6 +192,12 @@ class ImageGalleryWidget(QWidget):
                 return default
 
         root = QVBoxLayout(self)
+        # Kept directly: toolkit's install_translator (called above when a
+        # context is supplied) creates a child QObject before this layout, and
+        # PySide6 6.11 on Windows then makes owner.layout() return a bare
+        # QObject wrapper for it.  The scale callbacks and the build path use
+        # this exact layout reference.
+        self._root_layout = root
         # real_design.md: horizontal padding 24, 12 between stacked regions and
         # NO bottom margin — the grid's OpaqueFillHost must paint to the tab's
         # bottom edge (the 40 px HUD-clearance band outlived the HUD and showed

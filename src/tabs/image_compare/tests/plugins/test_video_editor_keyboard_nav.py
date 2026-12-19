@@ -76,22 +76,16 @@ def _restore_nav_modality():
 
 
 def _destroy_dialog(dlg) -> None:
-    """Close *dlg* and let its ``WA_DeleteOnClose`` deletion land.
+    """Dispose *dlg* (close now only hides it for reuse).
 
-    The teardown workhorse for every dialog in this file — deliberately NOT
-    ``qtbot.addWidget``-registered: pytest-qt's teardown auto-closes every
-    registered widget, and a second ``close()`` on a dialog a test already
-    closed raises ``RuntimeError: Internal C++ object already deleted``
-    (WA_DeleteOnClose deletes during the test's own ``processEvents()``).
-    Owning the lifetime here keeps exactly one close per dialog, so no
-    widget is ever touched after its C++ object is gone.
+    Deliberately NOT ``qtbot.addWidget``-registered: these tests own the
+    dialog lifetime so a hidden reused dialog does not leak into the next
+    test. ``dispose()`` tears the presenter down and schedules deletion.
     """
     try:
-        if dlg.isVisible():
-            dlg.close()
-        QApplication.processEvents()  # deliver the DeferredDelete
+        dlg.dispose()
+        QApplication.processEvents()
     except RuntimeError:
-        # Already deleted by the test's own close() — nothing left to do.
         pass
     QApplication.processEvents()
 
@@ -579,20 +573,24 @@ def test_export_tab_bar_activation_keys_do_not_leak(dialog):
 def test_space_shortcut_semantics_unchanged(dialog):
     """The markup must not disturb the existing Space behavior:
 
-    * timeline focused — the dialog shortcut's guard stays silent (the
-      timeline owns Space; no double toggle);
-    * line edit focused — Space still types a space (the field's
+    * timeline focused - the timeline claims the key at ShortcutOverride and
+      emits its own ``playPauseRequested`` exactly once (dialog shortcut stays
+      silent; no dead press and no double toggle);
+    * line edit focused - Space still types a space (the field's
       ShortcutOverride claim wins over the window-level shortcut);
-    * a non-consuming focused widget — the dialog-level shortcut still
+    * a non-consuming focused widget - the dialog-level shortcut still
       toggles playback exactly once.
     """
     play_clicks: list[bool] = []
+    play_pause_requests: list[int] = []
     dialog.playClicked.connect(lambda checked: play_clicks.append(checked))
+    dialog.playPauseRequested.connect(lambda: play_pause_requests.append(1))
 
-    # Timeline: guard silent.
+    # Timeline: own widget path fires once, dialog shortcut stays silent.
     dialog.timeline.setFocus(_focus_reason())
     QApplication.processEvents()
     _press(Qt.Key.Key_Space)
+    assert play_pause_requests == [1]
     assert play_clicks == []
 
     # Line edit: types a space.
@@ -601,6 +599,7 @@ def test_space_shortcut_semantics_unchanged(dialog):
     dialog.edit_width.setText("1920")
     _press(Qt.Key.Key_Space)
     assert dialog.edit_width.text() == "1920 "
+    assert play_pause_requests == [1]
     assert play_clicks == []
 
     # Non-consuming widget (a button): the dialog shortcut toggles once.
@@ -608,3 +607,91 @@ def test_space_shortcut_semantics_unchanged(dialog):
     QApplication.processEvents()
     _press(Qt.Key.Key_Space)
     assert len(play_clicks) == 1
+    assert play_pause_requests == [1]
+
+
+def _seed_timeline_playback(dialog, *, total: int = 50, current: int = 5):
+    """Make the fake dialog's timeline/playback range real enough to step."""
+    dialog.timeline._total_frames = total
+    dialog.timeline._current_index = current
+    engine = dialog.presenter.playback_engine
+    engine.set_total_frames(total)
+    engine.set_range(0, total - 1)
+    engine.set_current_frame(current)
+    QApplication.processEvents()
+    return engine
+
+
+def test_timeline_space_starts_and_pauses_playback_end_to_end(dialog):
+    """Focused timeline: bare Space reaches timeline.playPauseRequested ->
+    dialog relay -> presenter toggle_playback, starting and pausing once."""
+    engine = _seed_timeline_playback(dialog)
+    dialog.timeline.setFocus(_focus_reason())
+    QApplication.processEvents()
+
+    _press(Qt.Key.Key_Space)
+    assert engine.is_playing() is True
+    _press(Qt.Key.Key_Space)
+    assert engine.is_playing() is False
+
+
+def test_timeline_delete_and_backspace_trim_selection_once(dialog):
+    """Focused timeline: Delete/Backspace use the widget's deletePressed path
+    (ShortcutOverride claim) and reach trimClicked exactly once per press; the
+    dialog-level shortcut still covers focus outside the timeline."""
+    dialog.timeline._has_selection = True
+    dialog.timeline._anchor_index = 0
+    dialog.timeline._drag_index = 1
+    delete_events: list[str] = []
+    trims: list[str] = []
+    dialog.timeline.deletePressed.connect(lambda: delete_events.append("delete"))
+    dialog.trimClicked.connect(lambda: trims.append("trim"))
+
+    # Timeline-focus path: timeline emits its own signal; dialog shortcut is
+    # suppressed by the ShortcutOverride claim - no double trim.
+    for key, expected in (
+        (Qt.Key.Key_Delete, ["delete"]),
+        (Qt.Key.Key_Backspace, ["delete", "delete"]),
+    ):
+        dialog.timeline.setFocus(_focus_reason())
+        QApplication.processEvents()
+        _press(key)
+        assert delete_events == expected
+        assert trims == ["trim"] * len(expected)
+
+    # Focus outside the timeline: window-level shortcut still trims once, and
+    # the timeline's deletePressed does not double-fire.
+    dialog.btn_play.setFocus(_focus_reason())
+    QApplication.processEvents()
+    _press(Qt.Key.Key_Delete)
+    assert delete_events == ["delete", "delete"]
+    assert trims == ["trim", "trim", "trim"]
+
+
+def test_timeline_left_right_arrows_step_frames_with_modifiers(dialog):
+    """Focused timeline: Left/Right reach the widget with their modifiers
+    intact through NavigationManager's trial dispatch (Shift = 10 frames)."""
+    engine = _seed_timeline_playback(dialog, total=50, current=5)
+    moves: list[int] = []
+    dialog.timeline.headMoved.connect(moves.append)
+    dialog.timeline.setFocus(_focus_reason())
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog.timeline
+
+    _press(Qt.Key.Key_Right)
+    assert dialog.timeline._current_index == 6
+    assert engine.get_current_frame() == 6
+    assert QApplication.focusWidget() is dialog.timeline
+
+    _press(Qt.Key.Key_Left)
+    assert dialog.timeline._current_index == 5
+    assert engine.get_current_frame() == 5
+    assert QApplication.focusWidget() is dialog.timeline
+
+    focused = QApplication.focusWidget()
+    QTest.keyClick(focused, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+    QApplication.processEvents()
+    assert dialog.timeline._current_index == 15
+    assert engine.get_current_frame() == 15
+    assert QApplication.focusWidget() is dialog.timeline
+    assert moves == [6, 5, 15]

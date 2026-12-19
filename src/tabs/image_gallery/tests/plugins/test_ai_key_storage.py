@@ -37,6 +37,9 @@ def sandbox(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setattr(secret_store, "keyring_available", lambda: False)
     monkeypatch.setattr(secret_store, "cryptography_available", lambda: False)
+    # Windows would otherwise pick its DPAPI backend before the simulated
+    # session/file backends these tests exercise.
+    monkeypatch.setattr(secret_store, "dpapi_available", lambda: False)
     secret_store.reset_backend_probe()
     secret_store.forget_session_cache()
     group = "image_gallery_ai_test_secret"

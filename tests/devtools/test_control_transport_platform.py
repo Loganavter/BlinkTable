@@ -144,7 +144,7 @@ def test_the_client_transport_follows_the_platform(monkeypatch):
 
 def test_the_windows_peer_check_trusts_the_pipe_dacl(windows, monkeypatch):
     """No uid exists on Windows: the OS already filtered the connection."""
-    monkeypatch.setattr(os, "getuid", _no_getuid)
+    monkeypatch.setattr(os, "getuid", _no_getuid, raising=False)
 
     assert discovery.peer_uid_ok(123) is True
     assert discovery.peer_uid_ok(-1) is False, "INVALID_HANDLE_VALUE is not a peer"
@@ -173,7 +173,7 @@ def test_the_posix_peer_check_still_refuses_a_foreign_uid(posix, monkeypatch):
 
 
 def test_the_windows_privacy_check_never_asks_for_a_uid(windows, tmp_path, monkeypatch):
-    monkeypatch.setattr(os, "getuid", _no_getuid)
+    monkeypatch.setattr(os, "getuid", _no_getuid, raising=False)
 
     directory = tmp_path / "run"
     directory.mkdir()
@@ -194,14 +194,17 @@ def test_the_windows_runtime_dir_publishes_without_posix_modes(
     writable directory is the honest rule — a ``0o700`` check would refuse every
     directory there (``stat`` reports ``0o777`` whatever the ACL says).
     """
-    monkeypatch.setattr(os, "getuid", _no_getuid)
+    monkeypatch.setattr(os, "getuid", _no_getuid, raising=False)
 
     override = tmp_path / "ctrl"
     monkeypatch.setenv("IMGSLI_CONTROL_DIR", str(override))
     assert discovery.runtime_dir() == override and override.is_dir()
 
     monkeypatch.delenv("IMGSLI_CONTROL_DIR")
+    # The app-data base is XDG_DATA_HOME on Linux and APPDATA on Windows;
+    # point both at the same throwaway dir so the assertion is platform-neutral.
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "data"))
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     assert discovery.runtime_dir() == tmp_path / "data" / "BlinkTable" / "run"
 
@@ -220,7 +223,7 @@ def test_the_windows_runtime_dir_publishes_without_posix_modes(
 def test_the_pointer_records_no_uid_on_windows_and_still_round_trips(
     windows, tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(os, "getuid", _no_getuid)
+    monkeypatch.setattr(os, "getuid", _no_getuid, raising=False)
     monkeypatch.setenv("IMGSLI_CONTROL_DIR", str(tmp_path / "ctrl"))
 
     endpoint = discovery.control_endpoint()
@@ -233,8 +236,11 @@ def test_the_pointer_records_no_uid_on_windows_and_still_round_trips(
     assert not endpoint.startswith("/"), "the pointer names the pipe, not a path"
 
 
-def test_the_client_treats_a_uidless_pointer_as_not_stated(posix, tmp_path):
+def test_the_client_treats_a_uidless_pointer_as_not_stated(posix, tmp_path, monkeypatch):
     """Missing/null uid is not a mismatch; a foreign uid still is (POSIX)."""
+    if not hasattr(os, "getuid"):
+        # POSIX-arm test running on a Windows host: give os the uid it lacks.
+        monkeypatch.setattr(os, "getuid", lambda: 4242, raising=False)
     directory = tmp_path / "run"
     directory.mkdir()
     pointer = directory / live.INSTANCE_POINTER_NAME
@@ -292,7 +298,7 @@ def test_the_client_finds_a_windows_pointer_and_speaks_over_its_pipe(
     windows, tmp_path, monkeypatch
 ):
     r"""Pointer → derived pipe name → ``\\.\pipe\<name>`` → the frozen protocol."""
-    monkeypatch.setattr(os, "getuid", _no_getuid)
+    monkeypatch.setattr(os, "getuid", _no_getuid, raising=False)
     directory = tmp_path / "run"
     directory.mkdir()
     endpoint = discovery.control_endpoint(directory, windows=True)
@@ -395,7 +401,7 @@ def test_the_server_binds_the_platform_endpoint_and_publishes_it(
     """Qt is handed the pipe name, not a path, and the pointer repeats it."""
     from core.control import server as control_server
 
-    monkeypatch.setattr(os, "getuid", _no_getuid)
+    monkeypatch.setattr(os, "getuid", _no_getuid, raising=False)
     monkeypatch.setattr(control_server, "QLocalServer", _FakeLocalServer)
     monkeypatch.setenv("IMGSLI_CONTROL_DIR", str(tmp_path / "ctrl"))
 

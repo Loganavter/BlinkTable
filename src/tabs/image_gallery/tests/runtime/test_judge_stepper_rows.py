@@ -13,7 +13,8 @@ clamp (the toolkit's own tests cover the gauge mechanics).
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtTest import QTest
 
 from sli_ui_toolkit.widgets import Stepper, SpinBox
 from tabs.image_gallery import services as _services  # noqa: F401  (import side effects)
@@ -53,9 +54,12 @@ def test_the_row_is_a_stepper_with_a_visible_gutter(dialog, attr):
     assert isinstance(widget, Stepper), f"{attr} must not be a bare SpinBox"
     assert isinstance(widget, SpinBox), "Stepper stays a SpinBox (same value API)"
     assert widget.stepButtonsVisible() is True
-    # isVisible() is False while the dialog itself is not shown; a button that
-    # was switched on is not hidden.
-    assert not widget._up_button.isHidden() and not widget._down_button.isHidden()
+    # The gutter is painted ink on the host now (no child StepButton widgets
+    # to hide): both arrow hit rects must be non-empty and side by side.
+    up = widget._up_button_rect()
+    down = widget._down_button_rect()
+    assert not up.isEmpty() and not down.isEmpty()
+    assert down.left() > up.left(), "Stepper keeps a wide side-by-side gauge"
 
 
 def test_the_step_sizes_suit_the_setting(dialog):
@@ -67,10 +71,24 @@ def test_the_step_sizes_suit_the_setting(dialog):
 
 def test_a_mouse_step_writes_through_the_store_clamp(dialog):
     concurrency = dialog.gallery_ai_judge_concurrency
-    concurrency.setValue(8)  # the store's max
+    # Unshown dialog with AI disabled: the row is rendered disabled until the
+    # feature is on, and a disabled field rightly ignores pointer input.
+    concurrency.setEnabled(True)
+    concurrency.setValue(7)
+    QTest.mouseClick(
+        concurrency,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        concurrency._up_button_rect().center(),
+    )
+    assert concurrency.value() == 8, "an up-step reaches the store's max"
 
-    concurrency._up_button.pressed.emit()
-    concurrency._up_button.released.emit()
-
+    # A further press on the up arrow must not overshoot the clamp.
+    QTest.mouseClick(
+        concurrency,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        concurrency._up_button_rect().center(),
+    )
     assert concurrency.value() == 8, "must clamp at JUDGE_CONCURRENCY_MAX"
     assert store_module.JUDGE_CONCURRENCY_MAX == 8

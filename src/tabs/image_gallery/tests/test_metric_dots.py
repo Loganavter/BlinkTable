@@ -259,19 +259,26 @@ def test_list_row_has_the_same_metric_dots(qapp) -> None:
     card.deleteLater()
 
 
-def test_dot_to_dot_mouse_move_refreshes_instantly(qtbot) -> None:
-    """Moving dot→dot inside ONE card refreshes the bubble with no re-delay.
+def test_dot_to_dot_mouse_move_hides_instead_of_following_the_pointer(qtbot, monkeypatch) -> None:
+    """Industrial tooltip rule: moving dot→dot never re-shows/follows the pointer inside the card.
 
-    Qt sends no ``Enter`` within a single widget and re-delays the next
-    ``ToolTip`` event, so the per-dot filter refreshes on ``MouseMove`` while
-    the ``PathTooltip`` session is live.
+    The stationary ``ToolTip`` event requests the dot's text through the same delayed ``PathTooltip.show_tooltip`` as
+    every other control; movement hides the bubble via the toolkit's mouse-move rule and the per-dot filter must not
+    re-open it on ``MouseMove``.
     """
-    from PySide6.QtCore import QEvent, QPointF, Qt
-    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QHelpEvent, QMouseEvent
     from PySide6.QtWidgets import QWidget
 
     from sli_ui_toolkit.ui.widgets.atomic.tooltips import PathTooltip
     from tabs.image_gallery.ui.card.dot_tooltip import _CardDotTooltipFilter
+
+    calls = []
+    monkeypatch.setattr(
+        PathTooltip,
+        "show_tooltip",
+        lambda self, pos, text, delay_ms=None: calls.append((QPoint(pos), text, delay_ms)),
+    )
 
     def _move(x: float, y: float) -> QMouseEvent:
         return QMouseEvent(
@@ -291,10 +298,12 @@ def test_dot_to_dot_mouse_move_refreshes_instantly(qtbot) -> None:
         "infos": (("Резкость", 68), ("Экспозиция", 74)),
     }
     filt = _CardDotTooltipFilter(w)
-    pt = PathTooltip.get_instance()
-    pt._session_until_ms = pt._now_ms() + 5000.0  # a tooltip was just shown
-    assert filt.eventFilter(w, _move(100, 24)) is False  # never swallowed
-    assert filt._shown_text == "Экспозиция: 74%"
-    # Off a dot the cache clears so the next dot re-shows.
-    filt.eventFilter(w, _move(5, 5))
-    assert filt._shown_text is None
+    event = QHelpEvent(QEvent.Type.ToolTip, QPoint(100, 10), w.mapToGlobal(QPoint(100, 10)))
+    assert filt.eventFilter(w, event) is True
+    assert len(calls) == 1 and calls[-1][1] == "Резкость: 68%"
+    assert calls[-1][2] is None, "the dot tooltip uses the same normal hover delay as every other tooltip"
+
+    calls.clear()
+    assert filt.eventFilter(w, _move(100, 24)) is False, "MouseMove is never swallowed"
+    assert calls == [], "moving dot→dot must not refresh or move the tooltip with the pointer"
+    assert filt.eventFilter(w, _move(5, 5)) is False

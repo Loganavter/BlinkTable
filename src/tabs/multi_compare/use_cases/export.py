@@ -241,18 +241,43 @@ def _export_sources(controller) -> dict[int, object]:
     return sources
 
 
-def native_canvas_size(controller) -> tuple[int, int] | None:
-    """Smallest canvas where every loaded slot renders at native resolution.
+def _content_zoom(state) -> float:
+    """Content camera zoom (plain wheel), clamped to the supported >= 1 range."""
+    try:
+        zoom = float(getattr(state, "zoom", 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+    if not (zoom > 1.0) or zoom != zoom:
+        return 1.0
+    return zoom
 
-    Delegates to the composition module so live render, export, and the
-    export dialog's suggested resolution all share one source of truth.
+
+def native_canvas_size(controller) -> tuple[int, int] | None:
+    """Default export size where every loaded slot renders at native density.
+
+    The composition canvas itself stays at the unzoomed image extents (that is
+    the live canvas grid), and the content camera (:state.zoom / pan) zooms
+    the images INSIDE their cells. Exporting that canvas at its unzoomed size
+    therefore writes zoomed-in content upscaled by ``zoom`` (each source pixel
+    covers ``zoom`` output pixels). To keep 1 source pixel = 1 output pixel,
+    the default output size is the native canvas divided by the content zoom;
+    the renderer fits the composition canvas into that smaller framebuffer,
+    and the layer zoom cancels the fit back to 1:1. Pan only selects the
+    visible region and does not change the density. Scene camera zoom is
+    handled by the Save view crop (``save_view_state_fields``), which already
+    works in this same native-density pixel space.
     """
     plan = build_composition_plan(
         controller.widget.state, include_labels=False, sources=_export_sources(controller)
     )
     if plan is None:
         return None
-    return compute_native_canvas_size(plan.root)
+    width, height = compute_native_canvas_size(plan.root)
+    zoom = _content_zoom(getattr(getattr(controller, "widget", None), "state", None))
+    if zoom > 1.0:
+        width = max(1, int(round(width / zoom)))
+        height = max(1, int(round(height / zoom)))
+    return (int(width), int(height))
 
 
 def _native_canvas_size_safe(controller) -> tuple[int, int] | None:
@@ -272,21 +297,40 @@ def _native_canvas_size_safe(controller) -> tuple[int, int] | None:
     return width, height
 
 
+def _content_camera_is_identity(state) -> bool:
+    """Whether the per-slot content camera (plain wheel/pan) is at rest."""
+    try:
+        zoom = float(getattr(state, "zoom", 1.0))
+        pan_x = float(getattr(state, "pan_x", 0.0))
+        pan_y = float(getattr(state, "pan_y", 0.0))
+    except (TypeError, ValueError):
+        return True
+    if not (zoom >= 1.0) or zoom != zoom:
+        zoom = 1.0
+    return (
+        abs(zoom - 1.0) <= 1e-9
+        and abs(pan_x) <= 1e-9
+        and abs(pan_y) <= 1e-9
+    )
+
+
 def save_view_state_fields(controller) -> dict:
     """The three dialog-state fields the host export dialog reads (save view).
 
     The scene camera is the tab's camera (``scene/projection.py``); the rect
     comes from the shared ``visible_view_rect`` helper so the exported crop is
-    exactly the region the canvas shows. save_view_available is False at
-    identity camera: saving "the view" is then the whole composition, i.e. the
-    option would be a no-op (the dialog greys it out rather than promising a
-    crop it would not apply).
+    exactly the region the canvas shows. The plain-wheel content camera also
+    changes what the viewport shows (each slot's content is zoomed/panned in
+    its cell, which the native export bakes in): with only the content camera
+    moved the visible region is the whole canvas, so the option stays
+    available while its rect is the full composition. Only when BOTH cameras
+    are at identity is saving the view a no-op and the option disabled.
 
     Fail-open: an unknown canvas size yields ``None`` rect/size and an
     unavailable option, never an exception into the dialog.
     """
     # Function-local imports (module style here): keeps this module's import
-    # block — and therefore every line number above — untouched, because the
+    # block - and therefore every line number above - untouched, because the
     # no-direct-settings-mutation contract pins the pre-existing
     # ``settings.*`` writes in this file by line number.
     from shared.image_processing.view_geometry import (
@@ -300,15 +344,21 @@ def save_view_state_fields(controller) -> dict:
 
     state = getattr(getattr(controller, "widget", None), "state", None)
     camera = scene_camera(state)
+    scene_moved = not scene_camera_is_identity(camera)
+    content_moved = not _content_camera_is_identity(state)
     zoom, pan_x, pan_y = camera
     rect: tuple[int, int, int, int] | None = None
     size: tuple[int, int] | None = None
     native = _native_canvas_size_safe(controller)
     if native is not None:
-        rect = visible_view_rect(native[0], native[1], zoom, pan_x, pan_y)
-        size = view_native_size(native[0], native[1], zoom, pan_x, pan_y)
+        if scene_moved:
+            rect = visible_view_rect(native[0], native[1], zoom, pan_x, pan_y)
+            size = view_native_size(native[0], native[1], zoom, pan_x, pan_y)
+        else:
+            rect = (0, 0, native[0], native[1])
+            size = (native[0], native[1])
     return {
-        "save_view_available": not scene_camera_is_identity(camera),
+        "save_view_available": bool(scene_moved or content_moved),
         "view_rect": rect,
         "view_native_size": size,
     }
@@ -449,7 +499,45 @@ def render_export_preview(
     )
 
 
-def export_dialog_state_kwargs(controller) -> dict:
+def preview_has_transparency(preview: object) -> bool:
+    """True when a rendered preview contains any non-opaque pixel.
+
+    Multi Compare's fill-background is only meaningful when the composed
+    result has transparent/empty areas (letterbox bands between mismatched
+    aspect ratios, gaps, or alpha in a source). The dialog used to receive a
+    hard-coded ``virtual_canvas_active=True`` so the option was always enabled;
+    the transparent preview (rendered with ``fill_background=False``) answers
+    it exactly.
+    """
+    if isinstance(preview, QPixmap):
+        image = preview.toImage()
+    elif isinstance(preview, QImage):
+        image = preview
+    else:
+        return False
+    if image.isNull() or not image.hasAlphaChannel():
+        return False
+    rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    width = int(rgba.width())
+    height = int(rgba.height())
+    if width <= 0 or height <= 0:
+        return False
+    raw = bytes(rgba.constBits())
+    stride = int(rgba.bytesPerLine())
+    row_bytes = width * 4
+    if len(raw) < stride * height:
+        return False
+    opaque_alpha = b"\xff" * width
+    for y in range(height):
+        row = raw[y * stride : y * stride + row_bytes]
+        if row[3::4] != opaque_alpha:
+            return True
+    return False
+
+
+def export_dialog_state_kwargs(
+    controller, *, virtual_canvas_active: bool = False
+) -> dict:
     """Raw field values for the host's export dialog state.
 
     Kept as a plain dict (not a dataclass import) so this module never
@@ -480,7 +568,7 @@ def export_dialog_state_kwargs(controller) -> dict:
         resolution_scale=float(
             getattr(settings, "export_resolution_scale", 1.0) or 1.0
         ),
-        virtual_canvas_active=True,
+        virtual_canvas_active=bool(virtual_canvas_active),
     )
     # Save-view ("export what the canvas shows"): the scene camera decides both
     # whether the option is applicable and which rect it would crop. The
@@ -564,11 +652,18 @@ def build_quick_export_options(controller) -> dict:
     save_view_pref = bool(
         getattr(settings, "export_save_view", False)
     ) if settings is not None else False
-    camera = scene_camera(getattr(getattr(controller, "widget", None), "state", None))
-    if save_view_pref and not scene_camera_is_identity(camera):
-        zoom, pan_x, pan_y = camera
-        rect = visible_view_rect(native_w, native_h, zoom, pan_x, pan_y)
-        view_w, view_h = view_native_size(native_w, native_h, zoom, pan_x, pan_y)
+    state = getattr(getattr(controller, "widget", None), "state", None)
+    camera = scene_camera(state)
+    scene_moved = not scene_camera_is_identity(camera)
+    content_moved = not _content_camera_is_identity(state)
+    if save_view_pref and (scene_moved or content_moved):
+        if scene_moved:
+            zoom, pan_x, pan_y = camera
+            rect = visible_view_rect(native_w, native_h, zoom, pan_x, pan_y)
+            view_w, view_h = view_native_size(native_w, native_h, zoom, pan_x, pan_y)
+        else:
+            rect = (0, 0, native_w, native_h)
+            view_w, view_h = native_w, native_h
         options["save_view"] = True
         options["view_rect"] = rect
         options["width"] = max(1, int(round(view_w * scale)))
@@ -707,21 +802,22 @@ def on_save_requested(controller) -> None:
         logger.error("MultiCompareController: no export dialog service wired")
         return
 
+    # Always render the preview with transparent empty areas: the dialog
+    # composites the chosen Fill-background colour under alpha itself (so
+    # toggling Fill background updates the preview without a re-render), and
+    # the alpha channel tells whether filling anything is possible at all.
     preview = render_export_preview(
         controller,
         *native_size,
         background_color_from_settings(getattr(controller.store, "settings", None)),  # type: ignore[call-arg]  # width/height are unpacked from native_size
-        bool(
-            getattr(
-                getattr(controller.store, "settings", None),
-                "export_fill_background",
-                False,
-            )
-        ),
+        False,
     )
 
     controller.open_export_dialog(
-        dialog_state=export_dialog_state_kwargs(controller),
+        dialog_state=export_dialog_state_kwargs(
+            controller,
+            virtual_canvas_active=preview_has_transparency(preview),
+        ),
         preview_image=preview,
         suggested_filename=build_suggested_export_filename(controller),
         native_size=native_size,

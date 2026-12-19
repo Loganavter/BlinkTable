@@ -98,22 +98,21 @@ def test_sync_source_badge_moves_source_now(qtbot) -> None:
 
     w = ImageGalleryWidget()
     qtbot.addWidget(w)
-    src = _item(path="/gallery/src.png", rank=1)
-    other = _item(path="/gallery/o.png", rank=2)
+    src_path = Path("/gallery/src.png")
+    other_path = Path("/gallery/o.png")
+    src = _item(path=src_path, rank=1)
+    other = _item(path=other_path, rank=2)
     src.badge, src.badge_kind = "SOURCE", KIND_SOURCE
     other.badge, other.badge_kind = "#2", KIND_RANK
     w._items = [src, other]
     w._series = []
-    w._source_path = "/gallery/src.png"
+    w._source_path = src_path
     repainted: list[list[str]] = []
     w.refresh_cards = lambda items: repainted.append([str(i.path) for i in items])
 
-    w.sync_source_badge("/gallery/o.png")
+    w.sync_source_badge(other_path)
 
     assert (other.badge, other.badge_kind) == ("SOURCE", KIND_SOURCE)
     assert (src.badge, src.badge_kind) == ("#1", KIND_RANK)
-    assert w._source_path == Path("/gallery/o.png")
-    assert repainted and set(repainted[0]) == {
-        str(Path("/gallery/src.png")),
-        str(Path("/gallery/o.png")),
-    }
+    assert w._source_path == other_path
+    assert repainted and set(repainted[0]) == {str(src_path), str(other_path)}

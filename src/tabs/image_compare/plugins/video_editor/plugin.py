@@ -71,18 +71,29 @@ class VideoEditorPlugin(Plugin, ISessionPlugin):
         try:
             if self._editor_dialog is not None:
                 try:
-                    if self._editor_dialog.isMinimized():
-                        self._editor_dialog.showNormal()
-                    # Re-contribute: showEvent does not fire when already visible.
-                    contribute = getattr(
-                        self._editor_dialog, "_contribute_find_actions", None
-                    )
-                    if callable(contribute):
-                        contribute()
-                    self._editor_dialog.show()
-                    self._editor_dialog.raise_()
-                    self._editor_dialog.activateWindow()
-                    return
+                    existing = self._editor_dialog
+                    if existing.can_reuse_for(snapshots, export_controller):
+                        if existing.isMinimized():
+                            existing.showNormal()
+                        # Re-contribute: showEvent does not fire when already visible.
+                        contribute = getattr(
+                            existing, "_contribute_find_actions", None
+                        )
+                        if callable(contribute):
+                            contribute()
+                        existing.show()
+                        existing.raise_()
+                        existing.activateWindow()
+                        return
+                    # Different recording/controller: retire the hidden editor
+                    # without letting its delayed destroyed signal clear the
+                    # new dialog reference.
+                    try:
+                        existing.destroyed.disconnect(self._forget_editor)
+                    except Exception:
+                        pass
+                    self._editor_dialog = None
+                    existing.dispose()
                 except RuntimeError:
                     self._editor_dialog = None
 
@@ -96,7 +107,9 @@ class VideoEditorPlugin(Plugin, ISessionPlugin):
                 parent=_transient_parent_for(main_window_app),
             )
             self._editor_dialog = dialog
-            dialog.destroyed.connect(self._forget_editor)
+            dialog.destroyed.connect(
+                lambda *_args, d=dialog: self._forget_editor(d)
+            )
             dialog.readyToShow.connect(self._show_editor_dialog)
             dialog.show()
             # Belt-and-suspenders: ensure catalog is live even if showEvent was odd.
@@ -153,8 +166,13 @@ class VideoEditorPlugin(Plugin, ISessionPlugin):
         active_window = app.activeWindow()
         return active_window is None or active_window is dialog
 
-    def _forget_editor(self, *_args) -> None:
-        dialog = self._editor_dialog
+    def _forget_editor(self, dialog=None, *_args) -> None:
+        # A retired dialog's delayed destroyed signal must not clear the
+        # reference to its replacement.
+        if dialog is not None and self._editor_dialog is not dialog:
+            return
+        if dialog is None:
+            dialog = self._editor_dialog
         self._editor_dialog = None
         if dialog is not None:
             withdraw = getattr(dialog, "_withdraw_find_actions", None)

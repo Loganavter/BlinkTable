@@ -106,7 +106,12 @@ class VideoEditorDialog(ThemedDialog):
         )
         self.setModal(False)
         self.setWindowModality(Qt.WindowModality.NonModal)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        # Closing hides and preserves the window for reuse (same recording):
+        # the presenter/timeline/GPU strip stay alive instead of being torn
+        # down and rebuilt on every open. VideoEditorPlugin calls dispose()
+        # when a different recording replaces the hidden dialog.
+        self._disposing = False
+        self._session_torn_down = False
 
         self.export_controller = export_controller
         self.main_window_app = main_window_app
@@ -124,7 +129,7 @@ class VideoEditorDialog(ThemedDialog):
         connect_ui_metrics(self, self._update_settings_panel_width)
         self.mark_theme_ui_ready()
         decorate_dialog(self, title=tr("video.video_editor_exporter", self.current_language))
-        install_dialog_help_menu(self, page="video")
+        install_dialog_help_menu(self, page="workspace.image_compare.video")
 
         main_controller = (
             export_controller.presenter.main_controller
@@ -639,14 +644,26 @@ class VideoEditorDialog(ThemedDialog):
         QTimer.singleShot(150, self._emit_window_signal_if_alive)
         self._contribute_find_actions()
 
-    def closeEvent(self, event):
-        # Drop the nav section first: no late key may reach a section whose
-        # owner is mid-teardown. Idempotent (the manager's destroyed-hook is
-        # the backstop for WA_DeleteOnClose).
+    def can_reuse_for(self, snapshots, export_controller) -> bool:
+        """True when this hidden dialog already holds the same recording."""
+        return (
+            getattr(self, "snapshots", None) is snapshots
+            and getattr(self, "export_controller", None) is export_controller
+            and not getattr(self, "_disposing", False)
+            and not getattr(self, "_session_torn_down", False)
+        )
+
+    def _withdraw_session_chrome(self) -> None:
         unregister_navigation(self)
         unregister_dialog_title_bar_navigation(self)
         self._withdraw_find_actions()
         self.persistence.persist_export_settings()
+
+    def _teardown_session(self) -> None:
+        if getattr(self, "_session_torn_down", False):
+            return
+        self._session_torn_down = True
+        self._withdraw_session_chrome()
         # Dialog side of the bidirectional disconnect (A-shell S1): drop
         # every presenter→dialog slot BEFORE presenter.cleanup, so no late
         # async completion lands on widgets mid-teardown. Both sides are
@@ -660,7 +677,40 @@ class VideoEditorDialog(ThemedDialog):
             )
         if hasattr(self, "presenter"):
             self._cleanup_presenter_safe()
-        super().closeEvent(event)
+
+    def dispose(self) -> None:
+        """Tear down and schedule deletion (replaced by a new recording)."""
+        if getattr(self, "_disposing", False):
+            return
+        self._disposing = True
+        self._teardown_session()
+        try:
+            self.hide()
+        except RuntimeError:
+            pass
+        try:
+            self.deleteLater()
+        except RuntimeError:
+            pass
+
+    def closeEvent(self, event):
+        if getattr(self, "_disposing", False):
+            self._teardown_session()
+            super().closeEvent(event)
+            return
+        # Close = hide + keep the session alive for reuse on the next open of
+        # the same recording. Withdraw the modal nav/find-action chrome first
+        # so a hidden editor never traps keys or keeps duplicate actions, and
+        # pause playback so no timer/preview work runs while invisible.
+        self._withdraw_session_chrome()
+        try:
+            engine = getattr(getattr(self, "presenter", None), "playback_engine", None)
+            if engine is not None and engine.is_playing():
+                engine.pause()
+        except Exception:
+            pass
+        self.hide()
+        event.ignore()
 
     def _cleanup_presenter_safe(self) -> None:
         """Tear the presenter down once, and never through a dead wrapper.

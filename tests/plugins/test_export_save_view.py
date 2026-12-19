@@ -136,27 +136,32 @@ def test_option_reports_the_remembered_choice(qapp):
     assert _sizes(dialog) == ("800", "600")
 
 
-def test_the_option_and_crop_to_images_are_mutually_exclusive(qapp):
+def test_save_view_overrides_the_automatic_content_crop_and_swaps_the_base(qapp):
     dialog = _dialog(
         _state(crop_available=True, crop_size=(1200, 400)),
         native=(1600, 1200),
     )
+    # No separate Crop to images checkbox: the content crop is automatic and
+    # already expresses the resolution base.
+    assert not hasattr(dialog, "checkbox_crop_to_image")
+    assert _sizes(dialog) == ("1200", "400")
+    assert dialog.get_export_options()["crop_to_image"] is True
+
     dialog.checkbox_save_view.setChecked(True)
     QApplication.processEvents()
-    assert dialog.checkbox_crop_to_image.isChecked() is False
+    # One base at a time: the fields describe the visible view now.
+    assert _sizes(dialog) == ("800", "600")
+    options = dialog.get_export_options()
+    assert options["save_view"] is True
+    assert options["view_rect"] == (400, 300, 800, 600)
 
-    dialog.checkbox_crop_to_image.setChecked(True)
+    dialog.checkbox_save_view.setChecked(False)
     QApplication.processEvents()
-    assert dialog.checkbox_save_view.isChecked() is False
-    # One base at a time: the fields describe the image area again.
+    # Back to the image area, Save view inert again.
     assert _sizes(dialog) == ("1200", "400")
     options = dialog.get_export_options()
-    assert options["crop_to_image"] is True
     assert options["save_view"] is False
     assert options["view_rect"] is None
-
-    # ... and no signal loop: the surviving option stays checked.
-    assert dialog.checkbox_crop_to_image.isChecked() is True
 
 
 def test_toggling_keeps_the_user_scale_and_swaps_the_base(qapp):
