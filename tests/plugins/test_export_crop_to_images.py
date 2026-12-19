@@ -1,6 +1,6 @@
 """Export dialog: Image Compare's content crop is automatic (one Save view checkbox).
 
-Owner report 2026-12-19: Image Compare showed two competing checkboxes,
+Measured 2026-12-19: Image Compare showed two competing checkboxes,
 "Crop to images" and "Save view", while Multi Compare's design has only
 "Save view". Image Compare now exports the images' cropped content by default
 (no checkbox); tabs without a content rect (Multi Compare) keep the full
