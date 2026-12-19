@@ -28,7 +28,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QScrollArea
 
 from plugins.settings.dialog import SettingsDialog
@@ -43,40 +42,6 @@ from ui.layout_spacing import control_edge_padding
 _SCALE = 1.25
 #: A 720p screen is 1280 px wide; the window minimum must stay under it.
 _WIDE_SCREEN_PX = 1280
-
-
-@pytest.fixture(autouse=True)
-def _isolated_ai_model_discovery(monkeypatch):
-    """The AI settings page fetches its model catalog on open; keep it hermetic.
-
-    Without this the page's discovery combo is populated by a real background
-    network/QSettings lookup that may or may not land before the width is
-    measured, changing the measured content width run to run. Mirror the
-    sibling AI-page suite: throwaway QSettings groups, an injected catalog seam
-    and an inline task dispatch (no thread, no network).
-    """
-    from tabs.image_gallery.services import ai_models
-    from tabs.image_gallery.services import ai_settings_store as store_module
-    from tabs.image_gallery.ui import settings_ai
-
-    monkeypatch.setattr(store_module, "_QS_GROUP", "settings_min_width_ai_test")
-    monkeypatch.setattr(ai_models, "_QS_GROUP", "settings_min_width_ai_models_test")
-    settings = QSettings(store_module._QS_ORG, store_module._QS_APP)
-    for group in ("settings_min_width_ai_test", "settings_min_width_ai_models_test"):
-        settings.remove(group)
-
-    def _fake_models_for(provider, api_key, *, refresh=False, report=None):
-        if report is not None:
-            report["reason"] = ai_models.REASON_OK
-        return ("model-a",), ai_models.SOURCE_NETWORK
-
-    monkeypatch.setattr(settings_ai, "MODELS_FOR", _fake_models_for)
-    monkeypatch.setattr(settings_ai, "START_TASK", lambda task, on_done: on_done(task()))
-    try:
-        yield
-    finally:
-        for group in ("settings_min_width_ai_test", "settings_min_width_ai_models_test"):
-            settings.remove(group)
 
 
 @pytest.fixture(autouse=True)
