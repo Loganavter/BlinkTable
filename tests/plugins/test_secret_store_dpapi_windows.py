@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import stat
 import types
 
@@ -113,7 +114,11 @@ def test_store_and_load_round_trip_through_the_dpapi_file(dpapi_env, tmp_path) -
 
     blob_path = secret_store._dpapi_value_path()
     assert blob_path.is_file()
-    assert stat.S_IMODE(blob_path.stat().st_mode) == 0o600
+    # NTFS has no POSIX permission bits: os.chmod(0o600) on Windows yields
+    # 0o666 in st_mode. The DPAPI blob's protection is user-scoped encryption +
+    # the ACL of the per-user AppData directory, not the POSIX mode field.
+    if os.name != "nt":
+        assert stat.S_IMODE(blob_path.stat().st_mode) == 0o600
     assert KEY.encode("utf-8") not in blob_path.read_bytes()
     assert _plaintext_on_disk(tmp_path) == []
 

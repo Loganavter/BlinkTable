@@ -66,13 +66,16 @@ def test_toast_notification_marks_progress_state_for_split_rounding():
     host = QWidget()
     toast = ToastNotification(host)
 
+    # The toast keeps message/progress as direct layouts on the widget (no
+    # content_widget/progress_container wrappers); hasProgress lives on the
+    # toast itself and its progress bar so QSS selectors keep matching.
     toast.show_message("Saving", max_width=280, progress=None)
-    assert toast.content_widget.property("hasProgress") is False
-    assert toast.progress_container.property("hasProgress") is False
+    assert toast.property("hasProgress") is False
+    assert toast.progress_bar.property("hasProgress") is False
 
     toast.show_message("Saving", max_width=280, progress=25)
-    assert toast.content_widget.property("hasProgress") is True
-    assert toast.progress_container.property("hasProgress") is True
+    assert toast.property("hasProgress") is True
+    assert toast.progress_bar.property("hasProgress") is True
 
 def test_metrics_service_shows_ssim_toast_outside_diff_mode():
     service, toast_manager = _build_metrics_service(diff_mode="off")

@@ -1173,3 +1173,236 @@ def test_band_render_passes_an_opaque_clear_color(qapp, monkeypatch):
     finally:
         host.detach()
         harness.close()
+
+
+def _activate_theme(qapp, theme_name: str):
+    from core.theme import DARK_THEME_PALETTE, LIGHT_THEME_PALETTE
+    from sli_ui_toolkit.managers import ThemeManager
+
+    tm = ThemeManager.get_instance()
+    tm.register_palettes(LIGHT_THEME_PALETTE, DARK_THEME_PALETTE)
+    tm.set_theme(theme_name, qapp, await_ripples=False)
+    assert tm.is_dark() == (theme_name == "dark")
+    return tm
+
+
+def test_band_colors_follow_timeline_theme_tokens_not_preview_token(qapp):
+    """Opaque strip fills come from the timeline tokens, light and dark.
+
+    The band's clear is the row background ``canvas_bg``
+    (``surface.background`` / ``set_canvas_background_color``); missing tiles
+    are ``track_bg`` (``timeline.track.background`` -> ``AlternateBase`` /
+    ``set_track_background_color``). The old code painted the main video
+    preview letterbox token ``video.preview.background`` (#0a0a0a), which made
+    the freshly-filled strip visibly wrong in both themes.
+    """
+    from PySide6.QtGui import QColor
+
+    from sli_ui_toolkit.ui.widgets.composite.timeline_widget import (
+        theme as timeline_theme,
+    )
+
+    harness = _Harness(qapp)
+    try:
+        band = harness.widget.strip_band() or object()
+        for theme_name in ("light", "dark"):
+            tm = _activate_theme(qapp, theme_name)
+            expected_clear = QColor(tm.get_color("surface.background"))
+            expected_clear.setAlpha(255)
+            expected_track = timeline_theme.build_theme_colors(harness.widget)["track_bg"]
+            expected_track = QColor(expected_track)
+            expected_track.setAlpha(255)
+            preview_bg = QColor(tm.get_color("video.preview.background"))
+            preview_bg.setAlpha(255)
+
+            clear = strip_band_module._opaque_band_background(band, harness.widget)
+            placeholder = strip_band_module._opaque_band_placeholder(band, harness.widget)
+            assert clear.getRgb() == expected_clear.getRgb()
+            assert placeholder.getRgb() == expected_track.getRgb()
+            assert clear.getRgb() != preview_bg.getRgb()
+            assert placeholder.getRgb() != preview_bg.getRgb()
+
+        # Widget-level timeline overrides win, exactly like the QPainter row.
+        harness.widget.set_canvas_background_color("#123456")
+        harness.widget.set_track_background_color("#654321")
+        assert strip_band_module._opaque_band_background(band, harness.widget).getRgb() == (
+            0x12,
+            0x34,
+            0x56,
+            255,
+        )
+        assert strip_band_module._opaque_band_placeholder(band, harness.widget).getRgb() == (
+            0x65,
+            0x43,
+            0x21,
+            255,
+        )
+    finally:
+        harness.close()
+
+
+def test_band_host_wires_theme_tokens_into_clear_and_placeholder(qapp, monkeypatch):
+    """The host's render clear and placeholder rgba are the timeline tokens."""
+    from PySide6.QtGui import QColor
+
+    tm = _activate_theme(qapp, "light")
+    harness = _Harness(qapp)
+    captured_placeholders: list = []
+
+    def _builder(recording, first_block, count, tile_w, tile_h, **kwargs):
+        captured_placeholders.append(kwargs.get("placeholder_rgba"))
+        return SimpleNamespace(first_block=first_block, count=count)
+
+    host = harness.host(builder=_builder)
+    drawn_clear: list = []
+
+    def _fake_render(target, window, *, rhi, command_buffer=None, clear_color=None, **_kwargs):
+        drawn_clear.append(clear_color)
+
+    monkeypatch.setattr(strip_band_module, "render_window", _fake_render)
+    try:
+        host.attach()
+        assert captured_placeholders
+        track = QColor(tm.get_color("AlternateBase"))
+        track.setAlpha(255)
+        assert captured_placeholders[-1] == (
+            track.red(),
+            track.green(),
+            track.blue(),
+            255,
+        )
+
+        band = harness.widget.strip_band()
+        monkeypatch.setattr(band, "renderTarget", lambda: object())
+        monkeypatch.setattr(band, "rhi", lambda: object())
+        host._render("cb", band)
+        assert drawn_clear
+        clear = drawn_clear[-1]
+        surface = QColor(tm.get_color("surface.background"))
+        surface.setAlpha(255)
+        assert clear.alpha() == 255
+        assert clear.getRgb() == surface.getRgb()
+        assert clear.getRgb() != (10, 10, 10, 255)
+    finally:
+        host.detach()
+        harness.close()
+
+
+def test_band_render_clears_opaque_before_the_first_window_exists(qapp, monkeypatch):
+    """Startup: the timeline is empty, yet QRhiWidget.render() must still pass.
+
+    The video editor constructs its timeline with no snapshots and attaches
+    the strip band immediately; set_snapshots/set_data arrive on a deferred
+    zero-delay timer. Until then there is no window, and the old early return
+    recorded no pass at all - QRhiWidget left the strip target unpainted, so
+    the translucent dialog shell showed the desktop through the whole row.
+    """
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(False)
+    timeline = VideoTimelineWidget([], store=None)
+    scroll.setWidget(timeline)
+    scroll.resize(*_VIEWPORT)
+    scroll.show()
+    qapp.processEvents()
+    recording = _Recording()
+    editor = _Editor(recording)
+    exporter = _Exporter()
+    host = StripBandHost(
+        view=SimpleNamespace(timeline=timeline),
+        editor_service=editor,
+        export_controller=SimpleNamespace(video_exporter=exporter),
+    )
+    cleared: list = []
+    target = object()
+    rhi = object()
+
+    def _fake_clear(t, *, rhi=None, command_buffer=None, clear_color=None):
+        cleared.append((t, rhi, command_buffer, clear_color))
+        return True
+
+    monkeypatch.setattr(strip_band_module, "clear_target", _fake_clear)
+    try:
+        assert host.attach() is True
+        assert host.window() is None, "empty timeline has no strip window yet"
+        band = timeline.strip_band()
+        monkeypatch.setattr(band, "renderTarget", lambda: target)
+        monkeypatch.setattr(band, "rhi", lambda: rhi)
+
+        host._render("cb", band)
+
+        assert len(cleared) == 1
+        got_target, got_rhi, got_cb, clear = cleared[0]
+        assert (got_target, got_rhi, got_cb) == (target, rhi, "cb")
+        assert clear.alpha() == 255
+    finally:
+        host.detach()
+        timeline.close()
+        scroll.close()
+        scroll.deleteLater()
+
+
+def test_band_render_clears_opaque_when_the_window_is_superseded(qapp, monkeypatch):
+    """A cancelled in-flight window still leaves an opaque frame, not a hole."""
+    harness = _Harness(qapp)
+    host = harness.host(builder=_recording_builder)
+    cleared: list = []
+    target = object()
+    rhi = object()
+
+    def _fake_clear(t, *, rhi=None, command_buffer=None, clear_color=None):
+        cleared.append((t, rhi, command_buffer, clear_color))
+        return True
+
+    def _cancelled(*_args, **_kwargs):
+        raise StripWindowCancelled("superseded")
+
+    monkeypatch.setattr(strip_band_module, "render_window", _cancelled)
+    monkeypatch.setattr(strip_band_module, "clear_target", _fake_clear)
+    try:
+        host.attach()
+        band = harness.widget.strip_band()
+        monkeypatch.setattr(band, "renderTarget", lambda: target)
+        monkeypatch.setattr(band, "rhi", lambda: rhi)
+
+        host._render("cb", band)
+
+        assert len(cleared) == 1
+        assert cleared[0][0] == target
+        assert cleared[0][3].alpha() == 255
+        assert host.render_count == 0
+    finally:
+        host.detach()
+        harness.close()
+
+
+def test_band_render_clears_opaque_when_the_window_pass_raises(qapp, monkeypatch):
+    """A failed tile pass still paints the opaque fallback plate."""
+    harness = _Harness(qapp)
+    host = harness.host(builder=_recording_builder)
+    cleared: list = []
+    target = object()
+    rhi = object()
+
+    def _fake_clear(t, *, rhi=None, command_buffer=None, clear_color=None):
+        cleared.append((t, rhi, command_buffer, clear_color))
+        return True
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("shader failed")
+
+    monkeypatch.setattr(strip_band_module, "render_window", _boom)
+    monkeypatch.setattr(strip_band_module, "clear_target", _fake_clear)
+    try:
+        host.attach()
+        band = harness.widget.strip_band()
+        monkeypatch.setattr(band, "renderTarget", lambda: target)
+        monkeypatch.setattr(band, "rhi", lambda: rhi)
+
+        host._render("cb", band)
+
+        assert len(cleared) == 1
+        assert cleared[0][3].alpha() == 255
+        assert host.render_count == 0
+    finally:
+        host.detach()
+        harness.close()

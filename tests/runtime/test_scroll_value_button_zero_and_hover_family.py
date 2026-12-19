@@ -44,9 +44,18 @@ def _button(qtbot, *, value: int, show_underline: bool = True) -> ScrollValueBut
     button.setUnderlineColor(LINE)
     button.set_value(value, emit=False)
     button.resize(36, 36)
+    # Park the widget away from the offscreen platform's default cursor
+    # position near (0, 0): otherwise showing it delivers an asynchronous
+    # Enter, the hover split's capsule masks the centre of the underline
+    # (intended, so the digit stays readable), and these idle underline
+    # assertions race the hover transition.
+    button.move(200, 200)
     qtbot.addWidget(button)
     button.show()
     qtbot.waitExposed(button)
+    button._mouse_hovered = False
+    button._set_hover_split(False)
+    QApplication.processEvents()
     return button
 
 
@@ -211,8 +220,10 @@ def test_click_to_hide_guides_drives_button_value_to_zero(qtbot, qapp):
 
     # The real wiring inverts `checked` when calling the toggle hook.
     button.toggled.connect(lambda checked: binding.on_toggled(presenter, not checked))
-    QTest.mouseMove(button, button.rect().center())
-    qapp.processEvents()
+    # Enter through the app so the hover split exists: the value region
+    # inspected below is created on hover. QTest.mouseMove alone does not
+    # deliver an Enter reliably on the offscreen platform.
+    _enter_through_app(button)
     QTest.mouseClick(
         button,
         Qt.MouseButton.LeftButton,

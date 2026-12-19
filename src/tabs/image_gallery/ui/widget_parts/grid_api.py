@@ -560,7 +560,8 @@ def sync_source_badge(owner, source) -> None:
     """
     try:
         try:
-            old = getattr(owner, "_source_path", None)
+            raw_old = getattr(owner, "_source_path", None)
+            old = Path(raw_old) if raw_old is not None else None
         except Exception:
             old = None
         try:
@@ -591,7 +592,8 @@ def sync_source_badge(owner, source) -> None:
         seen: set[str] = set()
         for item in items:
             try:
-                key = str(getattr(item, "path", ""))
+                raw_path = getattr(item, "path", "")
+                key = str(Path(raw_path)) if raw_path != "" else ""
             except Exception:
                 continue
             if key in want and key not in seen:

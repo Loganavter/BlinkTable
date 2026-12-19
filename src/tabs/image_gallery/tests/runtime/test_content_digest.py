@@ -155,7 +155,25 @@ class _NoReadOpen:
         raise AssertionError(f"the digest index re-read the file: {self.calls}")
 
 
+def _freeze_windows_change_token(monkeypatch) -> None:
+    """Keep the no-full-read contract measurable on Windows.
+
+    POSIX keys the index on st_ctime_ns (no file read). Windows deliberately
+    keys it on an edge marker that reads the first/last 4 KiB on every lookup
+    (see content_digest's docstring), so the ``_NoReadOpen`` spy would trip on
+    that small guard read before the full-digest cache is even consulted.
+    Freezing the token keeps the assertion about the FULL digest lookup.
+    """
+    if content_digest._platform() == "windows":
+        monkeypatch.setattr(
+            content_digest,
+            "_change_token",
+            lambda resolved, size, ctime_ns: 0,
+        )
+
+
 def test_an_unchanged_file_is_answered_without_reading_it_again(tmp_path, monkeypatch) -> None:
+    _freeze_windows_change_token(monkeypatch)
     path = _write(tmp_path / "frame.png", _PAYLOAD)
     first = content_digest.file_digest(path)
     assert first
@@ -172,6 +190,7 @@ def test_an_unchanged_file_is_answered_without_reading_it_again(tmp_path, monkey
 
 def test_the_index_survives_a_restart_without_reading_the_file(tmp_path, monkeypatch) -> None:
     """The disk index is what keeps a 5000-image folder from being re-read."""
+    _freeze_windows_change_token(monkeypatch)
     path = _write(tmp_path / "frame.png", _PAYLOAD)
     expected = content_digest.file_digest(path)
     content_digest._persist(force=True)

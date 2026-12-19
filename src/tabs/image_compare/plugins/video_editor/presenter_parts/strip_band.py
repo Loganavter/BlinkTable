@@ -65,6 +65,7 @@ from tabs.image_compare.services.video_snapshot_rendering.strip_window import (
     StripWindowCancelled,
     build_window,
     cancel,
+    clear_target,
     level_for_layout,
     next_level,
     prepare_level,
@@ -87,25 +88,92 @@ _VIEW_SIGNALS = ("viewportChanged", "zoomChanged", "viewportChangedState")
 #: translucent/CSD shell, and a transparent clear or placeholder composites as
 #: a see-through desktop hole on Windows/D3D while previews are still pending
 #: (the QPainter path painted an opaque surface behind it; the GPU path did not).
-_STRIP_BG_TOKENS = ("video.preview.background", "surface.background")
-_STRIP_BG_FALLBACK_HEX = "#0a0a0a"
+#:
+#: Colors come from the timeline's own theme contract, not the main video
+#: preview: QPainter ``draw_thumbnail_strip`` fills the row with ``canvas_bg``
+#: (``surface.background`` / widget ``set_canvas_background_color`` override)
+#: and missing tiles with ``track_bg`` (``timeline.track.background`` ->
+#: ``AlternateBase`` fallback / ``set_track_background_color`` override).
+#: ``video.preview.background`` is the letterboxed main preview colour (always
+#: near-black) and must not tint the strip row in either theme.
+_STRIP_BG_TOKENS = ("surface.background",)
+_STRIP_PLACEHOLDER_TOKENS = ("timeline.track.background", "AlternateBase")
+_STRIP_BG_FALLBACK_LIGHT_HEX = "#ffffff"
+_STRIP_BG_FALLBACK_DARK_HEX = "#2b2b2b"
+_STRIP_PLACEHOLDER_FALLBACK_LIGHT_HEX = "#f2f3f6"
+_STRIP_PLACEHOLDER_FALLBACK_DARK_HEX = "#505050"
 
 
-def _opaque_band_background(band=None):
-    """Resolve the band's background color from the theme, always opaque.
-
-    Fail-open: a missing manager, token or palette degrades to an opaque
-    fallback, never to alpha < 255 — the color may be wrong, the hole may not.
-    """
-    from PySide6.QtGui import QColor, QPalette
-
-    from ui.theming import try_resolve_theme_color
-
-    color = None
+def _strip_theme_manager(timeline=None):
+    manager = getattr(timeline, "theme_manager", None) if timeline is not None else None
+    if manager is not None:
+        return manager
     try:
         from sli_ui_toolkit.managers import ThemeManager
 
-        manager = ThemeManager.get_instance()
+        return ThemeManager.get_instance()
+    except Exception:
+        return None
+
+
+def _strip_override(timeline, key):
+    """The timeline's per-widget colour override (``set_*_background_color``)."""
+    if timeline is None:
+        return None
+    try:
+        overrides = getattr(timeline, "_color_overrides", None)
+        if not overrides:
+            return None
+        value = overrides.get(key)
+        if value is None:
+            return None
+        from PySide6.QtGui import QColor
+
+        color = QColor(value)
+        return color if color.isValid() else None
+    except Exception:
+        return None
+
+
+def _opaque_palette_fallback(band, fallback_hex):
+    from PySide6.QtGui import QColor, QPalette
+
+    if band is not None:
+        try:
+            candidate = band.palette().color(QPalette.ColorRole.Window)
+            if candidate.isValid():
+                color = QColor(candidate)
+                color.setAlpha(255)
+                return color
+        except Exception:
+            pass
+    color = QColor(fallback_hex)
+    color.setAlpha(255)
+    return color
+
+
+def _opaque_band_background(band=None, timeline=None):
+    """Resolve the strip row background, always opaque.
+
+    Mirrors the QPainter strip's ``canvas_bg``: the timeline widget override
+    (``canvas_bg``), else the ``surface.background`` theme token, else the
+    band/timeline palette, else the documented per-theme fallback. Never
+    returns alpha < 255 - the color is theme-correct in the app, and even a
+    missing token degrades to an opaque surface, never a hole.
+    """
+    from PySide6.QtGui import QColor
+
+    from ui.theming import try_resolve_theme_color
+
+    color = _strip_override(timeline, "canvas_bg")
+    manager = _strip_theme_manager(timeline)
+    dark = False
+    if manager is not None:
+        try:
+            dark = bool(manager.is_dark())
+        except Exception:
+            dark = False
+    if color is None and manager is not None:
         for token in _STRIP_BG_TOKENS:
             try:
                 resolved = try_resolve_theme_color(manager, token)
@@ -114,17 +182,51 @@ def _opaque_band_background(band=None):
             if resolved is not None and resolved.isValid():
                 color = QColor(resolved)
                 break
-    except Exception:
-        pass
-    if (color is None or not color.isValid()) and band is not None:
-        try:
-            candidate = band.palette().color(QPalette.ColorRole.Window)
-            if candidate.isValid():
-                color = QColor(candidate)
-        except Exception:
-            pass
     if color is None or not color.isValid():
-        color = QColor(_STRIP_BG_FALLBACK_HEX)
+        fallback = _STRIP_BG_FALLBACK_DARK_HEX if dark else _STRIP_BG_FALLBACK_LIGHT_HEX
+        return _opaque_palette_fallback(band, fallback)
+    opaque = QColor(color)
+    opaque.setAlpha(255)
+    return opaque
+
+
+def _opaque_band_placeholder(band=None, timeline=None):
+    """Resolve the missing-thumbnail cell fill, always opaque.
+
+    Mirrors ``draw_thumbnail_strip``'s QPainter placeholder: the timeline's
+    ``track_bg`` (``timeline.track.background`` with its ``AlternateBase``
+    fallback and ``set_track_background_color`` override), resolved through
+    the toolkit's own timeline theme helper so both render paths can never
+    disagree. Fail-open to opaque only.
+    """
+    from PySide6.QtGui import QColor
+
+    from ui.theming import try_resolve_theme_color
+
+    color = _strip_override(timeline, "track_bg")
+    manager = _strip_theme_manager(timeline)
+    dark = False
+    if manager is not None:
+        try:
+            dark = bool(manager.is_dark())
+        except Exception:
+            dark = False
+    if color is None and manager is not None:
+        for token in _STRIP_PLACEHOLDER_TOKENS:
+            try:
+                resolved = try_resolve_theme_color(manager, token)
+            except Exception:
+                resolved = None
+            if resolved is not None and resolved.isValid():
+                color = QColor(resolved)
+                break
+    if color is None or not color.isValid():
+        fallback = (
+            _STRIP_PLACEHOLDER_FALLBACK_DARK_HEX
+            if dark
+            else _STRIP_PLACEHOLDER_FALLBACK_LIGHT_HEX
+        )
+        return _opaque_palette_fallback(band, fallback)
     opaque = QColor(color)
     opaque.setAlpha(255)
     return opaque
@@ -179,6 +281,10 @@ class StripBandHost:
         #: rest are reused) and a level change (when the new level was prepared
         #: ahead); cleared when the recording's content changes.
         self._tile_cache = tile_cache if tile_cache is not None else StripTileCache()
+        # Header dimension cache shared by the per-window recording adapters
+        # (the thumbnail's content-space overlay scale needs the original
+        # image size, not the downscaled proxy pair).
+        self._source_size_cache: dict = {}
         #: The plan builder a preparation slice uses. ``None`` = the level
         #: cache's own (one renderer per recording, see ``StripTileCache``).
         self._prepare_plan_builder = prepare_plan_builder
@@ -365,8 +471,9 @@ class StripBandHost:
             proxy_pair=self._proxy_pair(),
             layout=layout,
             fps=layout.fps,
+            source_size_cache=self._source_size_cache,
         )
-        background = _opaque_band_background(self._band)
+        background = _opaque_band_placeholder(self._band, timeline)
         try:
             window = self._builder(
                 adapter,
@@ -607,26 +714,57 @@ class StripBandHost:
     # -- the band's GPU callbacks --------------------------------------
 
     def _render(self, command_buffer, band) -> None:
-        window = self._ensure_window("render")
+        clear_color = _opaque_band_background(band, self._timeline())
+        try:
+            window = self._ensure_window("render")
+        except Exception:
+            logger.debug("strip window ensure failed", exc_info=True)
+            window = None
         if window is None:
+            # Startup: the timeline/snapshots are not initialised yet (the
+            # editor bootstraps on a zero-delay timer), so there is no window.
+            # QRhiWidget.render() must still record a pass - returning early
+            # leaves the target unpainted and the strip row shows the desktop
+            # through the translucent CSD shell.
+            self._clear_band_frame(band, command_buffer, clear_color)
             return
-        target = band.renderTarget()
+        try:
+            target = band.renderTarget()
+            rhi = band.rhi()
+        except Exception:
+            target = None
+            rhi = None
         try:
             render_window(
                 target,
                 window,
-                rhi=band.rhi(),
+                rhi=rhi,
                 command_buffer=command_buffer,
-                clear_color=_opaque_band_background(band),
+                clear_color=clear_color,
             )
         except StripWindowCancelled:
             # A newer window superseded this one between build and render;
-            # the in-flight window is never applied.
+            # the in-flight window is never applied, but the frame still gets
+            # the opaque fallback clear.
+            self._clear_band_frame(band, command_buffer, clear_color)
             return
         except Exception:
             logger.debug("strip window render failed", exc_info=True)
+            self._clear_band_frame(band, command_buffer, clear_color)
             return
         self.render_count += 1
+
+    def _clear_band_frame(self, band, command_buffer, clear_color) -> None:
+        """Record an opaque clear-only frame when no tiles are drawn."""
+        try:
+            clear_target(
+                band.renderTarget(),
+                rhi=band.rhi(),
+                command_buffer=command_buffer,
+                clear_color=clear_color,
+            )
+        except Exception:
+            logger.debug("strip fallback clear failed", exc_info=True)
 
     def _release(self) -> None:
         band = self._band

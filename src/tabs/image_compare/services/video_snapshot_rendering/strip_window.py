@@ -322,6 +322,11 @@ class StripTile:
     canvas_h: int
     tile_w: int
     tile_h: int
+    #: Displayed tile px per source/canvas px (thumbnail content scale). The
+    #: divider thickness is authored in content px (live canvas contract), so
+    #: the tile multiplies it by this factor; 1.0 keeps synthetic fixtures
+    #: that carry no source dimensions unchanged.
+    divider_scale: float = 1.0
     uniforms: bytes = b""
     instance: bytes = b""
     #: Divider overlay block; packed during the pass (a divider's clip matrix
@@ -727,6 +732,7 @@ def _reposition(cached: StripTile, index: int, block: int, timestamp: float, rec
         canvas_h=cached.canvas_h,
         tile_w=cached.tile_w,
         tile_h=cached.tile_h,
+        divider_scale=float(getattr(cached, "divider_scale", 1.0) or 1.0),
     )
 
 
@@ -784,6 +790,39 @@ def _placeholder_tile(
     )
 
 
+def _strip_content_scale(tile_w: int, tile_h: int, source_size) -> float:
+    """Displayed tile px per source/canvas px for one strip tile.
+
+    The strip's thumbnail gate renders full-bleed COVER, so the scale is the
+    cover ratio; a non-thumbnail target keeps the fit-inside ratio. Grid cells
+    are always the thumbnail aspect, so the cover branch is the production one.
+    """
+    if source_size is None:
+        return 1.0
+    try:
+        sw, sh = int(source_size[0]), int(source_size[1])
+    except Exception:
+        return 1.0
+    if sw <= 0 or sh <= 0:
+        return 1.0
+    tw, th = max(1, int(tile_w)), max(1, int(tile_h))
+    try:
+        from tabs.image_compare.services.video_snapshot_rendering.geometry import (
+            is_thumbnail_target_size,
+        )
+
+        is_tile = is_thumbnail_target_size(tw, th)
+    except Exception:
+        is_tile = True
+    if is_tile:
+        scale = max(float(tw) / float(sw), float(th) / float(sh))
+    else:
+        scale = min(float(tw) / float(sw), float(th) / float(sh))
+    if not (scale > 0.0) or scale != scale:
+        return 1.0
+    return float(scale)
+
+
 def _plan_tile(
     recording,
     block: int,
@@ -833,6 +872,13 @@ def _plan_tile(
             0, block, timestamp, rect, tile_w, tile_h,
             "plan carries no pixels", rgba=placeholder_rgba,
         )
+    source_size = None
+    source_size_for = getattr(recording, "source_size_for", None)
+    if callable(source_size_for):
+        try:
+            source_size = source_size_for(snapshot)
+        except Exception:
+            source_size = None
     return StripTile(
         index=0,
         block=block,
@@ -845,6 +891,7 @@ def _plan_tile(
         canvas_h=int(getattr(plan, "canvas_h", 0) or tile_h),
         tile_w=tile_w,
         tile_h=tile_h,
+        divider_scale=_strip_content_scale(tile_w, tile_h, source_size),
     )
 
 
@@ -1515,8 +1562,19 @@ def divider_spec_for_tile(tile: StripTile):
     scene = getattr(tile.plan, "render_scene", None)
     payloads = getattr(scene, "feature_overrides", None)
     payloads = payloads if isinstance(payloads, dict) else {}
+    from engine.cache.render_metrics import resolve_content_stroke_px
+
     show = bool(payloads.get("show_divider", False))
-    thickness = float(payloads.get("divider_thickness", 0) or 0)
+    thickness_content = float(payloads.get("divider_thickness", 0) or 0)
+    # Live divider scales the content-space stroke by the image's
+    # display scale (canvas_to_view * zoom). A thumbnail is a downscaled
+    # render, so the same content px must shrink by tile_px/source_px; using
+    # the raw setting on the 128px tile painted a ~15x thicker bar than the
+    # preview/export frame it depicts.
+    thickness = resolve_content_stroke_px(
+        thickness_content,
+        canvas_to_view=float(getattr(tile, "divider_scale", 1.0) or 1.0),
+    )
     color = payloads.get("divider_color")
     is_horizontal = bool(scene_field(scene, "is_horizontal", False))
     split = float(scene_field(scene, "split_position_visual", 0.5))
@@ -1585,6 +1643,28 @@ def pack_tile_divider(tile: StripTile, clip_matrix) -> bytes:
 # ---------------------------------------------------------------------------
 
 
+def clear_target(
+    target,
+    *,
+    rhi,
+    command_buffer=None,
+    clear_color=None,
+) -> bool:
+    """Clear ``target`` with an opaque pass when there is no window to draw."""
+    if rhi is None or target is None or command_buffer is None:
+        return False
+    from tabs.image_compare.services.video_snapshot_rendering.strip_pass import (
+        clear_strip_target,
+    )
+
+    return clear_strip_target(
+        target,
+        command_buffer,
+        rhi=rhi,
+        clear_color=clear_color,
+    )
+
+
 def render_window(
     target,
     window: StripWindow,
@@ -1638,6 +1718,7 @@ __all__ = [
     "StripWindowError",
     "build_window",
     "cancel",
+    "clear_target",
     "cols_for_count",
     "current_generation",
     "divider_spec_for_tile",

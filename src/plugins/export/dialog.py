@@ -215,6 +215,10 @@ class ExportDialog(ThemedDialog):
                 self._preview_crop_pixmap = None
 
         self._init_ui()
+        # "Crop to images" is not a checkbox any more: like Multi Compare, a
+        # tab that offers a content crop gets it automatically. Initialise the
+        # resolution base to the same base build_resolution_row just used.
+        self._sync_resolution_base_to_effective()
         # Keyboard navigation: the dialog had no section at all (see
         # plugins/export/navigation.py).
         from plugins.export.navigation import register_export_navigation
@@ -230,7 +234,7 @@ class ExportDialog(ThemedDialog):
         self.mark_theme_ui_ready()
         from shared_toolkit.ui.decorate_dialog import decorate_dialog, install_dialog_help_menu
         decorate_dialog(self, title=self._tr("misc.export", "Export"))
-        install_dialog_help_menu(self, page="export")
+        install_dialog_help_menu(self, page="workspace.export")
 
         self._populate_from_state()
         self._suggest_default_filename()
@@ -324,7 +328,6 @@ class ExportDialog(ThemedDialog):
             (self.checkbox_png_optimize, "export.optimize_png", ""),
             (self.checkbox_fill_bg, "export.fill_background", ""),
             (self.btn_bg_color, "export.background_color", ""),
-            (self.checkbox_crop_to_image, "export.crop_to_image", ""),
             (self.checkbox_save_view, "export.save_view", ""),
             (self.checkbox_include_metadata, "export.include_metadata", ""),
             (self.comment_label, "export.comment", ":"),
@@ -340,13 +343,6 @@ class ExportDialog(ThemedDialog):
         self.btn_lock_ratio.setToolTip(
             self._tr("export.lock_aspect_ratio", "Lock aspect ratio")
         )
-        if hasattr(self, "checkbox_crop_to_image"):
-            self.checkbox_crop_to_image.setToolTip(
-                self._tr(
-                    "export.crop_to_image_tooltip",
-                    "Keep only the area the images occupy; empty margins are trimmed.",
-                )
-            )
         if hasattr(self, "checkbox_save_view"):
             self.checkbox_save_view.setToolTip(
                 self._tr(
@@ -511,12 +507,10 @@ class ExportDialog(ThemedDialog):
         # clears/disables when virtual canvas is inactive.
         self.checkbox_fill_bg.setChecked(bool(self.dialog_state.fill_background))
         self._sync_background_controls()
-        self.checkbox_crop_to_image.setChecked(
-            bool(getattr(self.dialog_state, "crop_to_image", False))
-        )
         # A remembered choice only applies while the tab can really report a
         # view rect: otherwise the option stays off and the fields keep
-        # describing the full canvas (behaviour C of the save-view contract).
+        # describing the content-cropped canvas (behaviour C of the save-view
+        # contract).
         self.checkbox_save_view.setChecked(
             bool(getattr(self.dialog_state, "save_view", False))
             and self._save_view_available()
@@ -564,8 +558,10 @@ class ExportDialog(ThemedDialog):
     # -- crop to images / save view ---------------------------------------
 
     def _crop_to_image_checked(self) -> bool:
-        box = getattr(self, "checkbox_crop_to_image", None)
-        return bool(box is not None and box.isChecked())
+        """Content crop is automatic for tabs that offer it (Multi Compare
+        design: one checkbox, Save view). Image Compare always exports the
+        cropped image area by default; Save view overrides it."""
+        return bool(getattr(self.dialog_state, "crop_to_image_available", False))
 
     def _save_view_checked(self) -> bool:
         box = getattr(self, "checkbox_save_view", None)
@@ -626,6 +622,24 @@ class ExportDialog(ThemedDialog):
             return (int(crop[0]), int(crop[1]))
         return (self._native_width, self._native_height)
 
+    def _sync_resolution_base_to_effective(self) -> None:
+        """Align the remembered base with the resolution fields' real base.
+
+        With the content crop automatic, ``build_resolution_row`` already sized
+        the fields for the cropped content (or the full canvas when the tab has
+        no crop) before any checkbox existed; Save view and manual edits must
+        start from that same base.
+        """
+        base = self._effective_native_size()
+        if base[0] <= 0 or base[1] <= 0:
+            return
+        self._resolution_base = (int(base[0]), int(base[1]))
+        self._aspect_ratio = (
+            self._resolution_base[0] / float(self._resolution_base[1])
+            if self._resolution_base[1] > 0
+            else 0.0
+        )
+
     def _rebase_resolution(self) -> None:
         """Re-express the resolution at the new base, keeping the user's scale.
 
@@ -676,15 +690,7 @@ class ExportDialog(ThemedDialog):
         finally:
             box.blockSignals(False)
 
-    def _on_crop_to_image_toggled(self, checked: bool = False) -> None:
-        """Crop and save-view are exclusive: both replace the resolution base."""
-        if checked:
-            self._uncheck_quietly(getattr(self, "checkbox_save_view", None))
-        self._rebase_resolution()
-
     def _on_save_view_toggled(self, checked: bool = False) -> None:
-        if checked:
-            self._uncheck_quietly(getattr(self, "checkbox_crop_to_image", None))
         self._rebase_resolution()
 
     def _effective_preview_source(self):
@@ -804,9 +810,6 @@ class ExportDialog(ThemedDialog):
 
         has_transparency = fmt in ("PNG", "TIFF", "WEBP", "JXL")
         fill_allowed = self._fill_background_allowed()
-        self.checkbox_crop_to_image.setVisible(
-            bool(getattr(self.dialog_state, "crop_to_image_available", False))
-        )
         # Keep the option discoverable in every export dialog: enabled with a
         # real view-rect snapshot, disabled (and unchecked) when the current
         # view is the full frame. Hiding it made users think the tab lacked
@@ -1030,10 +1033,10 @@ class ExportDialog(ThemedDialog):
                 else False
             ),
             "fill_background_editable": self._fill_background_allowed(),
-            "crop_to_image": bool(
-                self._crop_to_image_checked()
-                and getattr(self.dialog_state, "crop_to_image_available", False)
-            ),
+            # Content crop is automatic (single Save view checkbox, like Multi
+            # Compare). Even when Save view is on the option names the tab's
+            # default crop; the save path gives Save view precedence.
+            "crop_to_image": bool(self._crop_to_image_checked()),
             "save_view": bool(self._save_view_checked() and self._save_view_available()),
             # The rect only travels while the option is really on: a hidden or
             # unavailable option must never crop a tab-side export.

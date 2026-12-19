@@ -1289,6 +1289,80 @@ def test_opaque_clear_color_never_has_alpha_below_255():
     assert half.alpha() == 255
 
 
+def test_clear_target_records_one_opaque_pass_without_tiles():
+    """The no-window fallback is a real clear-only pass (beginPass/endPass)."""
+    from PySide6.QtGui import QColor
+
+    from tabs.image_compare.services.video_snapshot_rendering import strip_pass
+
+    class _Rhi:
+        def nextResourceUpdateBatch(self):
+            return object()
+
+    class _CommandBuffer:
+        def __init__(self):
+            self.clear_colors = []
+            self.ended = 0
+
+        def beginPass(self, target, clear_color, depth_stencil, batch):
+            self.clear_colors.append((target, clear_color))
+
+        def endPass(self):
+            self.ended += 1
+
+    target = object()
+    command_buffer = _CommandBuffer()
+    assert (
+        strip_pass.clear_strip_target(
+            target,
+            command_buffer,
+            rhi=_Rhi(),
+            clear_color=QColor(10, 20, 30, 0),
+        )
+        is True
+    )
+    assert len(command_buffer.clear_colors) == 1
+    got_target, clear = command_buffer.clear_colors[0]
+    assert got_target is target
+    assert (clear.red(), clear.green(), clear.blue(), clear.alpha()) == (10, 20, 30, 255)
+    assert command_buffer.ended == 1
+    assert strip_pass.clear_strip_target(None, command_buffer, rhi=_Rhi()) is False
+    assert strip_pass.clear_strip_target(target, None, rhi=_Rhi()) is False
+    assert strip_pass.clear_strip_target(target, command_buffer, rhi=None) is False
+
+
+def test_strip_window_clear_target_forwards_to_the_pass(monkeypatch):
+    """The band host calls the public strip_window fallback, opaque and all."""
+    from PySide6.QtGui import QColor
+
+    from tabs.image_compare.services.video_snapshot_rendering import (
+        strip_pass as pass_module,
+        strip_window as window_module,
+    )
+
+    calls: list = []
+
+    class _Rhi:
+        pass
+
+    def _fake_clear(target, command_buffer, *, rhi, clear_color=None):
+        calls.append((target, command_buffer, rhi, clear_color))
+        return True
+
+    monkeypatch.setattr(pass_module, "clear_strip_target", _fake_clear)
+    rhi = _Rhi()
+    target = object()
+    color = QColor(30, 40, 50, 255)
+    assert (
+        window_module.clear_target(
+            target, rhi=rhi, command_buffer="cb", clear_color=color
+        )
+        is True
+    )
+    assert calls == [(target, "cb", rhi, color)]
+    assert window_module.clear_target(None, rhi=rhi, command_buffer="cb") is False
+
+
 def test_render_window_forwards_the_clear_color_to_the_pass(monkeypatch):
     """The public render entry passes the theme color through to the pass."""
     from PySide6.QtGui import QColor
@@ -1313,3 +1387,193 @@ def test_render_window_forwards_the_clear_color_to_the_pass(monkeypatch):
 
     assert captured == [color]
     assert window.applied is True
+
+
+# ---------------------------------------------------------------------------
+# Divider stroke: content-space scaling for thumbnails
+# ---------------------------------------------------------------------------
+
+
+def _divider_plan_builder(snapshot, request, image1, image2):
+    from PySide6.QtGui import QColor as _QColor
+
+    prepared = _plan_builder(snapshot, request, image1, image2)
+    prepared.plan.render_scene.feature_overrides = {
+        "show_divider": True,
+        "divider_color": _QColor(255, 255, 255, 255),
+        "divider_thickness": 3,
+    }
+    return prepared
+
+
+class _RecordingWithSource(_Recording):
+    def __init__(self, *, blocks: int = 64, source_size=(2880, 1620)):
+        super().__init__(blocks=blocks)
+        self._source_size = source_size
+
+    def source_size_for(self, snapshot):
+        del snapshot
+        return self._source_size
+
+
+def test_divider_thickness_scales_by_thumbnail_content_scale():
+    """A thumbnail shrinks the content-space divider like the live canvas.
+
+    Live ``resolve_divider_spec`` multiplies the content-px setting by
+    ``canvas_to_view * zoom``. The tile plan's canvas is already downscaled to
+    the cell, so using the raw setting drew a 3 px bar on a 128 px tile (~15x
+    thicker than the frame it depicts). ``divider_scale`` restores the
+    content-space factor.
+    """
+    from PySide6.QtGui import QColor
+
+    from tabs.image_compare.services.video_snapshot_rendering.strip_window import (
+        StripTile,
+        _strip_content_scale,
+        divider_spec_for_tile,
+    )
+
+    def _tile(tile_w, tile_h, plan, scale):
+        return StripTile(
+            index=0,
+            block=0,
+            timestamp=0.0,
+            rect=(0, 0, tile_w, tile_h),
+            plan=plan,
+            image1=plan.image1,
+            image2=plan.image2,
+            canvas_w=tile_w,
+            canvas_h=tile_h,
+            tile_w=tile_w,
+            tile_h=tile_h,
+            divider_scale=float(scale),
+        )
+
+    for source_size, tile_size in (
+        ((2880, 1620), (128, 72)),
+        ((640, 480), (256, 144)),
+        ((480, 640), (128, 72)),
+        ((64, 36), (128, 72)),  # upscaled: the line grows with the image
+    ):
+        scale = _strip_content_scale(tile_size[0], tile_size[1], source_size)
+        plan = _plan(0, tile_size)
+        plan.render_scene.feature_overrides = {
+            "show_divider": True,
+            "divider_color": QColor(255, 255, 255, 255),
+            "divider_thickness": 3,
+        }
+        show, _position, thickness, _horizontal, _color, _clip = (
+            divider_spec_for_tile(_tile(tile_size[0], tile_size[1], plan, scale))
+        )
+        assert show is True
+        assert thickness == pytest.approx(3.0 * scale), (source_size, tile_size)
+
+    # Missing source dimensions keep the synthetic default unchanged.
+    default_plan = _plan(0, (128, 72))
+    default_plan.render_scene.feature_overrides = {
+        "show_divider": True,
+        "divider_thickness": 3,
+    }
+    default_tile = _tile(128, 72, default_plan, 1.0)
+    assert divider_spec_for_tile(default_tile)[2] == pytest.approx(3.0)
+
+
+def test_pack_tile_divider_uses_the_scaled_thickness():
+    import struct
+
+    from engine.overlay.semantic import DIVIDER_UNIFORM_FMT
+
+    from tabs.image_compare.services.video_snapshot_rendering.strip_window import (
+        StripTile,
+        _strip_content_scale,
+        pack_tile_divider,
+    )
+
+    plan = _plan(0, (128, 72))
+    plan.render_scene.feature_overrides = {
+        "show_divider": True,
+        "divider_thickness": 3,
+    }
+    scale = _strip_content_scale(128, 72, (2880, 1620))
+    tile = StripTile(
+        index=0,
+        block=0,
+        timestamp=0.0,
+        rect=(0, 0, 128, 72),
+        plan=plan,
+        image1=plan.image1,
+        image2=plan.image2,
+        canvas_w=128,
+        canvas_h=72,
+        tile_w=128,
+        tile_h=72,
+        divider_scale=scale,
+    )
+    identity = (
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    )
+    block = pack_tile_divider(tile, identity)
+    fields = struct.unpack(DIVIDER_UNIFORM_FMT, block)
+    expected = 3.0 * (128.0 / 2880.0)
+    assert fields[19] == pytest.approx(expected * 0.5)
+
+
+def test_build_window_propagates_source_scale_and_cache_keeps_it():
+    """The adapter's source dimensions reach the tile and survive cache reuse."""
+    from tabs.image_compare.services.video_snapshot_rendering.strip_window import (
+        StripTileCache,
+        divider_spec_for_tile,
+    )
+
+    recording = _RecordingWithSource(blocks=64)
+    cache = StripTileCache()
+    tile = (128, 72)
+    first = _window_with_cache(
+        cache,
+        recording=recording,
+        tile=tile,
+        count=2,
+        plan_builder=_divider_plan_builder,
+    )
+    expected = 128.0 / 2880.0
+    assert first.tiles[0].divider_scale == pytest.approx(expected)
+    assert divider_spec_for_tile(first.tiles[0])[2] == pytest.approx(3.0 * expected)
+
+    scrolled = _window_with_cache(
+        cache,
+        first_block=1,
+        recording=recording,
+        tile=tile,
+        count=2,
+        plan_builder=_divider_plan_builder,
+    )
+    assert scrolled.cache_hits == 1
+    reused = scrolled.tiles[0]
+    assert reused.divider_scale == pytest.approx(expected)
+    assert divider_spec_for_tile(reused)[2] == pytest.approx(3.0 * expected)
+
+
+def test_adapter_source_size_for_uses_header_envelope_and_caches(monkeypatch):
+    from shared.image_processing import progressive_loader
+
+    from tabs.image_compare.plugins.video_editor.services.strip_recording import (
+        StripRecordingAdapter,
+    )
+
+    dims = {"/a.png": (1000, 800), "/b.png": (1200, 900)}
+    calls: list[str] = []
+
+    def _fake_get_dimensions(path):
+        calls.append(path)
+        return dims.get(path)
+
+    monkeypatch.setattr(
+        progressive_loader, "get_image_dimensions", _fake_get_dimensions
+    )
+    adapter = StripRecordingAdapter(_Recording(), proxy_pair=lambda *_: None)
+    snap = SimpleNamespace(image1_path="/a.png", image2_path="/b.png")
+    assert adapter.source_size_for(snap) == (1200, 900)
+    assert adapter.source_size_for(snap) == (1200, 900)
+    assert calls == ["/a.png", "/b.png"], "header dimensions must be cached"
+    assert adapter.source_size_for(SimpleNamespace(image1_path=None, image2_path=None)) is None

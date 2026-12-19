@@ -54,6 +54,13 @@ def isolated_key_store(secret_store_keyring):
 
 def test_load_defaults_when_unset(monkeypatch):
     monkeypatch.setattr(store_module, "_QS_GROUP", "image_gallery_ai_test_defaults")
+    # Isolate the secret backend too: an earlier test may have left a value in
+    # the session cache or in the Windows DPAPI store.
+    monkeypatch.setattr(secret_store, "keyring_available", lambda: False)
+    monkeypatch.setattr(secret_store, "cryptography_available", lambda: False)
+    monkeypatch.setattr(secret_store, "dpapi_available", lambda: False)
+    secret_store.reset_backend_probe()
+    secret_store.forget_session_cache()
     settings = QSettings(store_module._QS_ORG, store_module._QS_APP)
     settings.remove("image_gallery_ai_test_defaults")
 
@@ -61,6 +68,8 @@ def test_load_defaults_when_unset(monkeypatch):
 
     assert result == AiSettings(enabled=False, base_url=DEFAULT_BASE_URL, api_key="", model="")
     settings.remove("image_gallery_ai_test_defaults")
+    secret_store.forget_session_cache()
+    secret_store.reset_backend_probe()
 
 
 def test_save_and_load_round_trip(monkeypatch, isolated_key_store, requires_script_keyring):
@@ -205,6 +214,9 @@ def fake_keyring(tmp_path, monkeypatch):
     tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("PATH", f"{root}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    # These cases simulate a POSIX keyring/session host; Windows DPAPI would
+    # win the backend order before keyring_available() is consulted.
+    monkeypatch.setattr(secret_store, "dpapi_available", lambda: False)
     secret_store.reset_backend_probe()
     secret_store.forget_session_cache()
     return _FakeKeyring(root)
@@ -219,6 +231,7 @@ def stale_boot(monkeypatch):
     """
     monkeypatch.setattr(secret_store, "keyring_available", lambda: False)
     monkeypatch.setattr(secret_store, "cryptography_available", lambda: False)
+    monkeypatch.setattr(secret_store, "dpapi_available", lambda: False)
     secret_store.reset_backend_probe()
     secret_store.forget_session_cache()
     assert secret_store.active_mode() == secret_store.MODE_SESSION

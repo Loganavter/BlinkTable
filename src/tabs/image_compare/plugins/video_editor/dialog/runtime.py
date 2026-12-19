@@ -16,7 +16,9 @@ from tabs.image_compare.plugins.video_editor.layout_geometry import (
 from tabs.image_compare.plugins.video_editor.widgets.timeline import (
     VideoTimelineWidget,
 )
+from sli_ui_toolkit.ui.managers.navigation_debug import widget_label
 from ui.theming import polish_themed_dialog
+from core.nav_debug import nav_debug
 from core.log_names import APP_LOGGER_NAME
 
 logger = logging.getLogger(APP_LOGGER_NAME)
@@ -183,7 +185,16 @@ class VideoEditorDialogRuntime:
         def handle_space():
             focused = d.focusWidget()
             if not focused_widget_consumes_space(focused):
+                nav_debug(
+                    "[nav-shortcut] Space shortcut -> toggle playback focused=%s",
+                    widget_label(focused),
+                )
                 d._on_play_toggled(not d.btn_play.isChecked())
+            else:
+                nav_debug(
+                    "[nav-shortcut] Space shortcut skipped (focused consumes Space) focused=%s",
+                    widget_label(focused),
+                )
 
         from PySide6.QtGui import QShortcut
 
@@ -199,7 +210,16 @@ class VideoEditorDialogRuntime:
         def handle_delete():
             focused = d.focusWidget()
             if not isinstance(focused, (QLineEdit, CustomLineEdit)):
+                nav_debug(
+                    "[nav-shortcut] Delete/Backspace shortcut -> trim focused=%s",
+                    widget_label(focused),
+                )
                 d._on_trim_clicked()
+            else:
+                nav_debug(
+                    "[nav-shortcut] Delete/Backspace shortcut skipped (line edit focused) focused=%s",
+                    widget_label(focused),
+                )
 
         d.shortcut_delete = QShortcut(QKeySequence(Qt.Key.Key_Delete), d)
         d.shortcut_delete.activated.connect(handle_delete)
