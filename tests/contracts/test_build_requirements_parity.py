@@ -68,10 +68,6 @@ AUR_PACKAGES = {
 #: Packages whose Flatpak module deliberately differs in *version* from the pin.
 VERSION_EXEMPT: dict[str, str] = {}
 
-#: Editable-only in the dev requirements (``-e ../sli-ui-toolkit``): the Flatpak
-#: vendors the released tarball, so only "a version is stated" is checked.
-EDITABLE_ONLY = {"sli-ui-toolkit"}
-
 
 def _parse_requirements(path: Path) -> dict[str, tuple[str, str]]:
     """``name -> (operator, version)`` for every pinned line."""
@@ -141,8 +137,6 @@ def test_flatpak_modules_match_requirements_gui():
         pinned = (flatpak.get(module) or {}).get(name)
         if pinned is None:
             problems.append(f"{name}: module {module} states no ==version")
-            continue
-        if name in EDITABLE_ONLY:
             continue
         if not _version_satisfies(pinned, operator, version):
             problems.append(
