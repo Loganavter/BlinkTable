@@ -48,10 +48,9 @@ The launcher:
 - Installs dependencies
 - Runs the application
 
-Note: `requirements-gui.txt` pulls `sli-ui-toolkit` from a sibling checkout
-(`-e ../sli-ui-toolkit`). Clone it next to this repo, or point the launcher at
-your copy with `export SLI_TOOLKIT_DIR=/path/to/sli-ui-toolkit` — without the
-sibling the launcher drops that line and the app fails on `import sli_ui_toolkit`.
+Note: `requirements-gui.txt` installs the pinned `sli-ui-toolkit==2026.12.20`
+from PyPI; no sibling toolkit checkout is required to run the app. For toolkit
+development, switch that line to `-e ../sli-ui-toolkit` (see `AGENTS.md`).
 
 Helpful commands:
 ```bash
@@ -63,18 +62,12 @@ Helpful commands:
 
 Manual venv (optional):
 ```bash
-# the app installs the toolkit editable from a sibling checkout
-git clone https://github.com/Loganavter/sli-ui-toolkit.git ../sli-ui-toolkit
 python -m venv venv
 source venv/bin/activate        # Linux/macOS
 # .\venv\Scripts\activate      # Windows PowerShell
 pip install -r requirements-gui.txt
 python -m src
 ```
-
-`requirements-gui.txt` contains `-e ../sli-ui-toolkit`; if the toolkit lives
-somewhere else, either edit that line or point the launcher at it with
-`SLI_TOOLKIT_DIR=/path/to/sli-ui-toolkit ./launcher.sh run`.
 
 ---
 
