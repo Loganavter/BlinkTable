@@ -19,9 +19,9 @@ Rule: the strip path contains no timer type, no settle/coalescing call and no
 (``is_current``/``cancel``), not temporal.
 
 Scope: the four app modules of the strip path, plus the toolkit ``StripBand``
-source when a sibling toolkit checkout is reachable (``requirements-gui.txt``
-installs it editable as ``-e ../sli-ui-toolkit``; a clone cell has no sibling,
-so that half is skipped there and runs in the main checkout / CI).
+source when a sibling toolkit checkout is reachable (dev/CI checkouts keep the
+sibling for cross-repo gates; a clone cell has no sibling, so that half is
+skipped there and runs in the main checkout / CI).
 
 Detection is AST-based, so a docstring or comment that *says* "no timer" is not
 an offence — only code is. Each finding is reported as

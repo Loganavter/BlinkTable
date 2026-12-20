@@ -226,13 +226,13 @@
             "name": "python3-sli-ui-toolkit",
             "buildsystem": "simple",
             "build-commands": [
-                "pip3 install --verbose --ignore-installed --exists-action=i --no-index --find-links=\"file://${PWD}\" --prefix=${FLATPAK_DEST} \"sli-ui-toolkit==4.0.1\" --no-build-isolation --no-deps"
+                "pip3 install --verbose --ignore-installed --exists-action=i --no-index --find-links=\"file://${PWD}\" --prefix=${FLATPAK_DEST} \"sli-ui-toolkit==2026.12.20\" --no-build-isolation --no-deps"
             ],
             "sources": [
                 {
                     "type": "file",
-                    "url": "https://files.pythonhosted.org/packages/source/s/sli-ui-toolkit/sli_ui_toolkit-4.0.1.tar.gz",
-                    "sha256": "01bf29b0ae23fcffed3c8039b562934a88f58a8faad347fbd34435f608a570b6"
+                    "url": "https://files.pythonhosted.org/packages/source/s/sli-ui-toolkit/sli_ui_toolkit-2026.12.20.tar.gz",
+                    "sha256": "a635581e227024fe8c29232b19aff9c9d4ee7add8999dd41103d1261909b4a4c"
                 }
             ]
         },

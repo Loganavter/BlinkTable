@@ -63,9 +63,12 @@ def test_flags_pkgbuild_floor_older_than_flatpak_pin(monkeypatch, tmp_path):
 
 def test_accepts_pkgbuild_floor_newer_than_flatpak_pin(monkeypatch, tmp_path):
     mod = _load_module()
+    flatpak_text = mod.FLATPAK_MODULES_PATH.read_text(encoding="utf-8")
+    pinned = re.search(r"sli_ui_toolkit-([0-9.]+)\.tar\.gz", flatpak_text).group(1)
+    newer = f"{int(pinned.split('.')[0]) + 1}.0.0"
     fake_pkgbuild = tmp_path / "PKGBUILD"
     fake_pkgbuild.write_text(
-        "depends=(\n  'python-sli-ui-toolkit>=999.0.0'\n)\n", encoding="utf-8"
+        f"depends=(\n  'python-sli-ui-toolkit>={newer}'\n)\n", encoding="utf-8"
     )
     monkeypatch.setattr(mod, "PKGBUILD_PATH", fake_pkgbuild)
 

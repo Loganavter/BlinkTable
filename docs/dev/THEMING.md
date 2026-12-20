@@ -148,9 +148,10 @@ For QPainter-based custom widgets, call `theme_manager.get_color(...)` inside `p
 
 ## Theme switch performance
 
-(The toolkit is consumed as an editable sibling checkout
-(`requirements-gui.txt`: `-e ../sli-ui-toolkit`), not a pinned release, so these
-paragraphs name the mechanism rather than a minimum toolkit version.)
+(The toolkit is consumed from `requirements-gui.txt` — currently the pinned
+`sli-ui-toolkit==2026.12.20` release; the editable sibling checkout is the
+toolkit development source — so these paragraphs name the mechanism rather
+than a minimum toolkit version.)
 
 `ThemeManager.set_theme` freezes top-level widget updates
 for the whole theme apply **and** the `theme_changed` fan-out, then issues one
