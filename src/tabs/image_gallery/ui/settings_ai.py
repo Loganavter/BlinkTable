@@ -451,6 +451,9 @@ def build(dialog, p):  # type: ignore[no-untyped-def]
         pass
     dialog.gallery_ai_model_list = ComboBox(dialog)
     apply_settings_body(dialog.gallery_ai_model_list)
+    # The discovery list is a helper picker beside the editable model field: cap it to the row so a long
+    # provider catalog populated asynchronously never widens the settings page past its minimum width.
+    dialog.gallery_ai_model_list.setFitWidth(True)
     try:
         AI_GROUP.tag_member(dialog.gallery_ai_model_list, "image_gallery.settings.model_name")
     except Exception:

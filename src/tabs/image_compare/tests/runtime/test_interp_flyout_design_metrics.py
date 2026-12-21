@@ -62,5 +62,16 @@ def test_design_metrics_roundtrip_stays_single_scaled(qapp):
     flyout.populate(["Nearest", "Bilinear"], current_index=0)
 
     assert flyout.rows()[0].height() == pytest.approx(51, abs=1)
-    assert flyout.rows()[0].label.font().pointSizeF() == pytest.approx(16.5, abs=0.5)
+    # The painted row label resolves its design point size into a pixel-sized
+    # scaled font (ui_font(pixel_size=15) at 1.5x -> 22 px). A double scaling
+    # would land at 33-34 px; point size is intentionally unset on the
+    # toolkit's pixel-sized label font.
+    from PySide6.QtGui import QGuiApplication
+
+    screen = QGuiApplication.primaryScreen()
+    dpi = screen.logicalDotsPerInch() if screen is not None else 96.0
+    design_px = max(1, round(font.pointSizeF() * dpi / 72.0))
+    assert flyout.rows()[0].label.font().pixelSize() == pytest.approx(
+        ui_font(pixel_size=design_px).pixelSize(), abs=1
+    )
     flyout.hide()

@@ -152,19 +152,16 @@ def dot_tooltip_text_at(card, x, y=None) -> str | None:
 
 
 class _CardDotTooltipFilter(QObject):
-    """Show the per-dot metric tooltip on ``ToolTip`` / ``MouseMove`` events.
+    """Show the per-dot metric tooltip on the stationary ``ToolTip`` event.
 
-    ``ToolTip`` shows the bubble (``delay_ms=0`` — the widget's own tooltip was
-    suppressed); ``MouseMove`` refreshes it INSTANTLY when the cursor crosses
-    dot-to-dot inside the same card (Qt sends no ``Enter`` within one widget and
-    re-delays the next ``ToolTip`` event), gated on ``PathTooltip``'s live
-    session so a first hover still pays the normal delay.
+    Same industrial tooltip rule as every other control: the bubble appears after the hover delay at the cursor and
+    stays put; moving the cursor hides it (the toolkit's application mouse-move rule) instead of refreshing and
+    following the pointer dot to dot. The next stationary hover raises the new dot's tooltip after the delay.
     """
 
     def __init__(self, card) -> None:
         super().__init__(card)
         self._card = card
-        self._shown_text: str | None = None
 
     def _dot_text_at_event(self, event) -> str:
         try:
@@ -201,35 +198,10 @@ class _CardDotTooltipFilter(QObject):
             try:
                 from sli_ui_toolkit.ui.widgets.atomic.tooltips import PathTooltip
 
-                PathTooltip.get_instance().show_tooltip(global_pos, text, delay_ms=0)
+                PathTooltip.get_instance().show_tooltip(global_pos, text)
             except Exception:
                 return False
-            self._shown_text = text
             return True
-        if et == QEvent.Type.MouseMove:
-            text = self._dot_text_at_event(event)
-            if not text:
-                self._shown_text = None
-                return False
-            if text == self._shown_text:
-                return False
-            try:
-                from sli_ui_toolkit.ui.widgets.atomic.tooltips import PathTooltip
-
-                pt = PathTooltip.get_instance()
-            except Exception:
-                return False
-            if not pt.session_active():
-                return False
-            global_pos = _global_pos(self._card, event)
-            if global_pos is None:
-                return False
-            try:
-                pt.show_tooltip(global_pos, text, delay_ms=0)
-            except Exception:
-                return False
-            self._shown_text = text
-            return False
         return False
 
 
@@ -240,12 +212,6 @@ def ensure_dot_tooltip(card) -> None:
             return
         filt = _CardDotTooltipFilter(card)
         card.installEventFilter(filt)
-        # MouseMove refreshes a dot-to-dot move instantly (no cross-widget Enter
-        # inside one card); tracking is required for MouseMove delivery.
-        try:
-            card.setMouseTracking(True)
-        except Exception:
-            pass
         card._gallery_dot_tooltip_installed = True  # type: ignore[attr-defined]
         card._gallery_dot_tooltip_filter = filt  # type: ignore[attr-defined]
         # The app-wide bubble interceptor would consume the ToolTip event

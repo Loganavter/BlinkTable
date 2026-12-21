@@ -131,6 +131,13 @@ def test_timeline_scroll_keeps_the_vertical_overlay_thumb(qapp):
 
         vbar = scroll.verticalScrollBar()
         assert vbar.maximum() > vbar.minimum(), "the vertical axis must overflow"
+        assert scroll.custom_v_scrollbar.scrub_report()["available"], (
+            "the vertical overlay thumb must be available on overflow"
+        )
+        # Auto-hiding overlay bars stay unmapped until real scroll activity;
+        # the gutter is reserved by the host either way.
+        vbar.setValue(vbar.maximum())
+        _settle(qapp)
         assert scroll.custom_v_scrollbar.isVisible()
         assert scroll.viewportMargins().right() > 0
         assert scroll.viewportMargins().bottom() == 0

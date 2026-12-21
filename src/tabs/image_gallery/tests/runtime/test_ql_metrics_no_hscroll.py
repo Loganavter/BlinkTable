@@ -161,6 +161,13 @@ def test_the_report_column_never_arms_a_horizontal_scrollbar(qtbot):
                 "the vertical axis stopped overflowing on a short column — the "
                 "fit fix must not disable vertical scrolling"
             )
+            # The overlay bar is available on overflow, and real scroll
+            # activity reveals it (auto-hiding bars stay unmapped until used).
+            assert scroll.custom_v_scrollbar.scrub_report()["available"], (
+                "the vertical overlay bar is not available on a short column"
+            )
+            scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+            _pump()
             assert scroll.custom_v_scrollbar.isVisible(), (
                 "the vertical overlay bar did not appear on a short column"
             )

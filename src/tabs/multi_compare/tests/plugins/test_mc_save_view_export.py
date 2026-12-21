@@ -143,12 +143,37 @@ def test_dialog_state_carries_the_visible_rect_of_the_scene_camera():
 
 def test_export_dialog_state_kwargs_merges_the_save_view_fields():
     controller = _controller(camera=dict(scene_zoom=2.0))
-    kwargs = mc_export.export_dialog_state_kwargs(controller)
+    kwargs = mc_export.export_dialog_state_kwargs(controller, virtual_canvas_active=True)
     assert kwargs["save_view_available"] is True
     assert kwargs["view_rect"] == visible_view_rect(*NATIVE, 2.0)
     assert kwargs["view_native_size"] == (NATIVE[0] // 2, NATIVE[1] // 2)
-    # The historical dialog fields are still there.
+    # The historical dialog fields are still there, and the fill-background
+    # gate is the caller's answer (the transparent-preview probe), not a
+    # hard-coded True.
     assert kwargs["virtual_canvas_active"] is True
+    assert mc_export.export_dialog_state_kwargs(controller)["virtual_canvas_active"] is False
+
+
+def test_content_zoom_offers_save_view_with_the_full_canvas_rect():
+    """Plain wheel zooms each slot's content in its cell (baked into export).
+
+    The viewport still shows the whole composition, so saving the view keeps
+    the full canvas - but the option must no longer be permanently greyed out
+    just because the scene camera (Ctrl+wheel) was never moved.
+    """
+    controller = _controller(camera=dict(zoom=2.0, pan_x=0.1, pan_y=-0.05))
+    fields = mc_export.save_view_state_fields(controller)
+    assert fields["save_view_available"] is True
+    assert fields["view_rect"] == (0, 0, NATIVE[0], NATIVE[1])
+    assert fields["view_native_size"] == NATIVE
+
+
+def test_content_zoom_with_scene_zoom_still_uses_the_scene_rect():
+    controller = _controller(camera=dict(zoom=2.0, scene_zoom=2.0))
+    fields = mc_export.save_view_state_fields(controller)
+    assert fields["save_view_available"] is True
+    assert fields["view_rect"] == visible_view_rect(*NATIVE, 2.0)
+    assert fields["view_native_size"] == (NATIVE[0] // 2, NATIVE[1] // 2)
 
 
 def test_save_view_fields_fail_open_without_a_known_native_size():
@@ -162,6 +187,40 @@ def test_save_view_fields_fail_open_without_a_known_native_size():
 # ---------------------------------------------------------------------------
 # composition / crop
 # ---------------------------------------------------------------------------
+
+
+def test_native_canvas_size_scales_with_content_zoom(monkeypatch):
+    """Content zoom is baked into the layers; default export size must follow.
+
+    Without this the zoomed image was written at the unzoomed canvas size -
+    source pixels upscaled by ``zoom`` - so the dialog's default resolution
+    behaved as if no zoom had been applied.
+    """
+    plan = SimpleNamespace(root=object(), canvas_w=400, canvas_h=300)
+    monkeypatch.setattr(mc_export, "build_composition_plan", lambda *a, **k: plan)
+    monkeypatch.setattr(mc_export, "_export_sources", lambda _c: {})
+    monkeypatch.setattr(
+        mc_export, "compute_native_canvas_size", lambda _root: (400, 300)
+    )
+
+    def _controller_for(zoom):
+        return SimpleNamespace(
+            widget=SimpleNamespace(state=_state(zoom=zoom)),
+            pixel_cache=None,
+        )
+
+    assert mc_export.native_canvas_size(_controller_for(1.0)) == (400, 300)
+    assert mc_export.native_canvas_size(_controller_for(2.0)) == (200, 150)
+    assert mc_export.native_canvas_size(_controller_for(1.25)) == (320, 240)
+    # Pan shifts the visible region but never changes native density.
+    assert mc_export.native_canvas_size(
+        SimpleNamespace(
+            widget=SimpleNamespace(state=_state(zoom=2.0, pan_x=0.1, pan_y=-0.1)),
+            pixel_cache=None,
+        )
+    ) == (200, 150)
+    # Invalid/floor zoom falls back to the unzoomed native canvas.
+    assert mc_export.native_canvas_size(_controller_for(0.5)) == (400, 300)
 
 
 def test_save_view_renders_native_then_crops_and_keeps_native_size():
@@ -315,6 +374,22 @@ def test_quick_save_options_stay_full_frame_without_the_setting_or_the_camera():
         _controller(camera={}, settings=off_identity_camera)
     )
     assert "save_view" not in options
+    assert (options["width"], options["height"]) == NATIVE
+
+
+def test_quick_save_options_honour_content_zoom_with_the_full_canvas_rect():
+    settings = SimpleNamespace(
+        export_save_view=True,
+        export_resolution_scale=1.0,
+        export_last_format="PNG",
+        export_default_dir="/tmp",
+        export_use_default_dir=True,
+    )
+    options = mc_export.build_quick_export_options(
+        _controller(camera=dict(zoom=2.0), settings=settings)
+    )
+    assert options["save_view"] is True
+    assert options["view_rect"] == (0, 0, NATIVE[0], NATIVE[1])
     assert (options["width"], options["height"]) == NATIVE
 
 

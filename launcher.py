@@ -65,6 +65,7 @@ _RUN_ALIAS_FLAGS = frozenset(
         "--debug",
         "-d",
         "--ui-inspector",
+        "--allow-multiple",
         "--dump-ui-layout",
         "--open-tab",
         "--run-action",
@@ -750,6 +751,8 @@ def run_action(args: argparse.Namespace, extras: list[str], ui: UI) -> int:
         gui_args.append("--ui-inspector")
     if args.debug:
         gui_args.append("--debug")
+    if getattr(args, "allow_multiple", False):
+        gui_args.append("--allow-multiple")
     gui_args.extend(extras)
 
     env = _app_env()
@@ -923,8 +926,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
         description="""\
 Run the application (GUI).
 
-Launcher-owned flags (--theme, --debug/-d, --ui-inspector) are consumed by
-the launcher; every other argument passes through to the app verbatim, e.g.:
+Launcher-owned flags (--theme, --debug/-d, --ui-inspector, --allow-multiple)
+are consumed by the launcher; every other argument passes through to the app
+verbatim, e.g.:
 
   ./launcher.sh run --theme dark --open-tab image_compare --dump-ui-layout /tmp/layout.json
   ./launcher.sh run --run-action platform.settings --dump-ui-layout /tmp/layout.json
@@ -936,6 +940,11 @@ the launcher; every other argument passes through to the app verbatim, e.g.:
     run.add_argument("--theme", choices=("dark", "light"), help="force a specific theme")
     run.add_argument("--debug", "-d", action="store_true", help="debug logging for this session only")
     run.add_argument("--ui-inspector", action="store_true", help="enable the developer UI inspector (implies --debug)")
+    run.add_argument(
+        "--allow-multiple",
+        action="store_true",
+        help="start another instance even if BlinkTable is already running",
+    )
 
     test = subparsers.add_parser(
         "test",

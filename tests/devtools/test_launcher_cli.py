@@ -80,6 +80,14 @@ def test_run_ui_inspector_implies_debug_flag_value():
     assert args.debug is False  # implication happens at action level
 
 
+def test_run_allow_multiple_is_a_launcher_owned_flag():
+    parser, _ = build()
+    args, extras = parser.parse_known_args(["run", "--allow-multiple"])
+    assert args.command == "run"
+    assert args.allow_multiple is True
+    assert extras == []
+
+
 def test_test_passthrough_keeps_pytest_flags():
     parser, _ = build()
     args, extras = parser.parse_known_args(["test", "-q", "tests/contracts", "-k", "undo"])
@@ -121,6 +129,7 @@ def test_top_level_flag_shim_maps_to_run(monkeypatch):
     monkeypatch.setattr(launcher, "ensure_venv_ready", lambda ui: None)
     monkeypatch.setitem(launcher.DISPATCH, "run", fake_handler)
     cases = (["--debug"], ["-d"], ["--theme", "dark"], ["--ui-inspector"],
+             ["--allow-multiple"],
              ["--dump-ui-layout", "/tmp/x.json"], ["--open-tab", "image_compare"],
              ["--run-action", "platform.settings"])
     for argv in cases:

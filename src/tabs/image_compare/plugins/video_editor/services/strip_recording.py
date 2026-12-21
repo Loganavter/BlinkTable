@@ -275,13 +275,24 @@ class StripRecordingAdapter:
     its diagnostics read the same numbers the timeline drew.
     """
 
-    def __init__(self, recording, *, proxy_pair, layout=None, fps=None):
+    def __init__(
+        self,
+        recording,
+        *,
+        proxy_pair,
+        layout=None,
+        fps=None,
+        source_size_cache=None,
+    ):
         self._recording = recording
         self._proxy_pair = proxy_pair
         self.layout = layout
         fallback_fps = getattr(recording, "fps", 10.0)
         self.fps = float(fps or fallback_fps or 10.0)
         self.block_count = int(getattr(layout, "block_count", 0) or 0)
+        self._source_size_cache = (
+            source_size_cache if source_size_cache is not None else {}
+        )
 
     @property
     def cache_key(self):
@@ -316,6 +327,56 @@ class StripRecordingAdapter:
         if image1 is None or image2 is None:
             return None
         return (image1, image2)
+
+    def source_size_for(self, snapshot):
+        """Envelope source pixel size of the frame (``max(w) x max(h)``).
+
+        Content-space overlay strokes (the divider) are authored in source /
+        canvas px per the live canvas contract; a thumbnail is a downscaled
+        render of those pixels. The proxy pair is already at pyramid/thumbnail
+        resolution, so it cannot recover that scale; the original image header
+        does. Header-only reads are cached per path and never raise - a missing
+        path (synthetic snapshot, deleted file) returns ``None`` and callers
+        keep the unscaled fixture default.
+        """
+        paths = (
+            getattr(snapshot, "image1_path", None),
+            getattr(snapshot, "image2_path", None),
+        )
+        sizes: list[tuple[int, int]] = []
+        cache = self._source_size_cache
+        for path in paths:
+            if not path:
+                continue
+            key = str(path)
+            if key in cache:
+                dims = cache[key]
+            else:
+                try:
+                    from shared.image_processing.progressive_loader import (
+                        get_image_dimensions,
+                    )
+
+                    dims = get_image_dimensions(key)
+                except Exception:
+                    dims = None
+                if len(cache) >= 256:
+                    cache.clear()
+                cache[key] = dims
+            if dims is None:
+                continue
+            try:
+                width, height = int(dims[0]), int(dims[1])
+            except Exception:
+                continue
+            if width > 0 and height > 0:
+                sizes.append((width, height))
+        if not sizes:
+            return None
+        return (
+            max(width for width, _height in sizes),
+            max(height for _width, height in sizes),
+        )
 
 
 def proxy_pair_for(exporter, *, auto_crop=False):

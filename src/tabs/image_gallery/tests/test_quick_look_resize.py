@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from PySide6.QtCore import QSize
-from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
+from PySide6.QtWidgets import QApplication, QScrollArea, QSizePolicy, QWidget
 
 from tabs.image_gallery.models import GalleryItem, Mode
 from tabs.image_gallery.ui.quick_look import QuickLookOverlay
@@ -462,7 +462,15 @@ def test_grow_shrink_roundtrip_restores_proportions(qtbot, tmp_path):
     assert scroll.viewport().width() >= scaled_px(296)
     assert scroll.horizontalScrollBar().maximum() == 0
     assert scroll.verticalScrollBar().maximum() == 0
-    assert sa_min_hint(scroll) <= scaled_px(296)
+    # The report host must never impose its own text-driven minimum width on
+    # the scroll area (Ignored => the viewport is the only width authority).
+    # Comparing raw minimumSizeHint().width() against 296 is font-dependent:
+    # offscreen Windows has no system font directory and synthesises ~2x wide
+    # advances, while the actual layout (viewport 319px, h-range 0) is fitted.
+    assert (
+        scroll.widget().sizePolicy().horizontalPolicy()
+        == QSizePolicy.Policy.Ignored
+    ), "the report host must stay horizontally Ignored"
     ov.hide()
 
 
@@ -684,9 +692,11 @@ def test_strip_uses_overlay_area_with_autohiding_h_bar(qtbot):
     assert hbar.isVisible()
     # Column containment holds (the original 446-vs-329 overflow fix).
     assert ov._report_host.minimumSizeHint().width() <= scroll.viewport().width()
-    # Idle auto-hide + scroll re-show.
+    # Idle auto-hide fades the bar to alpha 0 without unmapping it (so the
+    # gutter stays hoverable), and scroll activity brings it back to alpha 1.
     hbar.set_auto_hide(0.15)
-    qtbot.waitUntil(lambda: not hbar.isVisible(), timeout=2000)
+    qtbot.waitUntil(lambda: hbar._anim_alpha == 0.0, timeout=2000)
     scroll.horizontalScrollBar().setValue(50)
+    assert hbar._anim_alpha == 1.0
     assert hbar.isVisible()
     ov.hide()

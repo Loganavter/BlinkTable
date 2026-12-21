@@ -118,11 +118,15 @@ def test_tab_host_chrome_insets_are_budgeted(qapp):
     fit (measured offscreen before the fix).
     """
     host = VideoEditorTopTabHost()
+    # Labels are sized so required_width sits between the 350 px minimum and
+    # the 650 px maximum panel budget on every host font: the font-less
+    # offscreen platform paints every glyph ~12 px wide, which pushes the
+    # full production labels past the cap and hides the chrome-budget rule.
     for label in (
-        "Standard Export",
-        "Manual CLI arguments",
-        "Output settings",
-        "Export Log Viewer",
+        "Standard",
+        "Manual CLI",
+        "Output set",
+        "Log View",
     ):
         host.addTab(QLabel("x"), label)
     outer = QWidget()

@@ -213,6 +213,13 @@ class MultiCompareCanvasWidget(QRhiWidget):
         so a display.update() there loops forever (see
         ``GlassPanelRegistry.update_displays``).
         """
+        try:
+            import shiboken6
+
+            if not shiboken6.isValid(self):
+                return
+        except Exception:
+            pass
         registry = getattr(self, "glass_panels", None)
         update_displays = getattr(registry, "update_displays", None)
         if callable(update_displays):

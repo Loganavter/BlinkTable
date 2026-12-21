@@ -63,8 +63,34 @@ def opaque_clear_color(color=None):
     return out
 
 
+def clear_strip_target(target, command_buffer, *, rhi, clear_color=None) -> bool:
+    """Record one opaque clear-only pass into a band target.
+
+    A ``QRhiWidget`` with nothing to draw must still record a pass: the
+    strip host had no window yet while the editor's snapshots/timeline were
+    still initialising (the singleShot(0) bootstrap), so its render callback
+    returned without ``beginPass`` and the target was left unpainted. Under
+    the translucent CSD shell that is a see-through desktop hole, exactly
+    the failure the placeholder tiles and opaque clear fixed once a window
+    existed. This covers the no-window / cancelled / failed-window paths.
+    """
+    if rhi is None or target is None or command_buffer is None:
+        return False
+    from PySide6.QtGui import QRhiDepthStencilClearValue
+
+    updates = rhi.nextResourceUpdateBatch()
+    command_buffer.beginPass(
+        target,
+        opaque_clear_color(clear_color),
+        QRhiDepthStencilClearValue(1.0, 0),
+        updates,
+    )
+    command_buffer.endPass()
+    return True
+
+
 def _load_ic_shader(name: str):
-    """The tab's own compiled shader (base_array.vert/.frag) — no copy."""
+    """The tab's own compiled shader (base_array.vert/.frag) - no copy."""
     from PySide6.QtGui import QShader
 
     shader = QShader.fromSerialized((_SHADER_DIR / name).read_bytes())
@@ -803,6 +829,7 @@ def render_strip_window(
 __all__ = [
     "StripPassResources",
     "UploadedSides",
+    "clear_strip_target",
     "forget_uploads",
     "framebuffer_rects",
     "opaque_clear_color",

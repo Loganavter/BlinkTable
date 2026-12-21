@@ -106,3 +106,59 @@ def test_native_editors_and_a_disabled_combobox(handler, qtbot):
     combo.addItems(["a"])
     combo.setEnabled(False)
     assert widget_accepts_text_keys(combo) is False
+
+
+def test_space_and_trim_keys_are_not_stolen_from_a_focused_timeline(handler, qtbot):
+    """Timeline Space/Delete/Backspace are the widget's own keys (live bug:
+    global canvas handler swallowed Space before TimelineWidget.keyPressEvent)."""
+    from sli_ui_toolkit.widgets import TimelineWidget
+
+    timeline = TimelineWidget()
+    qtbot.addWidget(timeline)
+    space = QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier, " "
+    )
+    delete = QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier
+    )
+    assert timeline.consumes_global_key_event(space) is True
+    assert timeline.consumes_global_key_event(delete) is True
+    assert _route(handler, timeline, Qt.Key.Key_Space) is False
+    assert _route(handler, timeline, Qt.Key.Key_Delete) is False
+
+
+def test_canvas_keys_are_not_routed_from_a_separate_dialog_window(qtbot):
+    """A focused widget in a top-level dialog (video editor) is not the main
+    canvas: Space/WASD must reach that dialog's own shortcut/widget path."""
+    main_window = QWidget()
+    dialog = QWidget(main_window, Qt.WindowType.Window)
+    child = QWidget(dialog)
+    qtbot.addWidget(main_window)
+    qtbot.addWidget(dialog)
+    presenter = SimpleNamespace(main_window_app=main_window)
+    store = SimpleNamespace(
+        viewport=SimpleNamespace(
+            interaction_state=SimpleNamespace(space_bar_pressed=False)
+        )
+    )
+    h = GlobalKeyboardHandler(
+        store=store,
+        presenter_provider=lambda: presenter,
+        movement_controller=SimpleNamespace(start=lambda: None, stop=lambda: None),
+        keyboard_state=SimpleNamespace(),
+    )
+    tab = SimpleNamespace(owns_widget=lambda _w: False)
+    registry = SimpleNamespace(get_active_tab=lambda: tab)
+    with patch.object(keyboard_module, "get_shared_tab_registry", lambda: registry), patch.object(
+        keyboard_module, "focused_widget", lambda: child
+    ):
+        assert h.should_route_globally(_key(Qt.Key.Key_Space), SimpleNamespace()) is False
+        assert h.should_route_globally(_key(Qt.Key.Key_D), SimpleNamespace()) is False
+
+    # Control: focus inside the main window still uses the global route table.
+    main_child = QWidget(main_window)
+    qtbot.addWidget(main_child)
+    with patch.object(keyboard_module, "get_shared_tab_registry", lambda: registry), patch.object(
+        keyboard_module, "focused_widget", lambda: main_child
+    ):
+        assert h.should_route_globally(_key(Qt.Key.Key_D), SimpleNamespace()) is True

@@ -1,12 +1,10 @@
-"""Export dialog: the IC-only "crop to images" option.
+"""Export dialog: Image Compare's content crop is automatic (one Save view checkbox).
 
-Contract:
-- the option is offered only when the tab declares a content rect
-  (``crop_to_image_available``), so Multi Compare never sees it;
-- the accepted options carry the flag only when it is really available;
-- toggling keeps the user's scale and re-derives the size pair from the new
-  base, so the resolution fields always describe the file that will be written;
-- the preview pane is cropped with the same rect the save uses.
+Measured 2026-12-19: Image Compare showed two competing checkboxes,
+"Crop to images" and "Save view", while Multi Compare's design has only
+"Save view". Image Compare now exports the images' cropped content by default
+(no checkbox); tabs without a content rect (Multi Compare) keep the full
+composition. Save view still overrides the crop and swaps the resolution base.
 """
 
 from __future__ import annotations
@@ -38,6 +36,8 @@ def _state(
     native: tuple[int, int] | None = (1600, 1200),
     crop_size: tuple[int, int] | None = None,
     preview_image=None,
+    view_available: bool = False,
+    view_rect: tuple[int, int, int, int] | None = None,
 ) -> ExportDialogState:
     return ExportDialogState(
         current_language="en",
@@ -56,6 +56,9 @@ def _state(
         crop_to_image_available=available,
         crop_native_size=crop_size,
         crop_preview_image=preview_image,
+        save_view_available=view_available,
+        view_rect=view_rect,
+        view_native_size=(view_rect[2], view_rect[3]) if view_rect else None,
     )
 
 
@@ -72,49 +75,29 @@ def _dialog(state, native=(1600, 1200), preview=None) -> ExportDialog:
     return dialog
 
 
-def test_option_is_hidden_when_the_tab_has_no_content_rect(qapp):
+def test_no_separate_crop_to_images_checkbox_exists(qapp):
+    dialog = _dialog(_state(crop=True, crop_size=(1200, 400)))
+    assert not hasattr(dialog, "checkbox_crop_to_image")
+    assert dialog.checkbox_save_view.isVisible() is True
+
+
+def test_a_tab_without_a_content_rect_is_not_cropped(qapp):
     dialog = _dialog(_state(available=False, crop=True))
-    assert dialog.checkbox_crop_to_image.isVisible() is False
-    # A stale preference must not leak into the written options.
     assert dialog.get_export_options()["crop_to_image"] is False
+    assert (dialog.edit_width.text(), dialog.edit_height.text()) == ("1600", "1200")
 
 
-def test_option_reports_the_remembered_choice(qapp):
-    dialog = _dialog(
-        _state(crop=True, crop_size=(1200, 400)),
-        native=(1600, 1200),
-    )
-    assert dialog.checkbox_crop_to_image.isVisible() is True
-    assert dialog.checkbox_crop_to_image.isChecked() is True
-    assert dialog.get_export_options()["crop_to_image"] is True
-    # Fields follow the cropped base at the remembered scale (1.0 here).
-    assert dialog.edit_width.text() == "1200"
-    assert dialog.edit_height.text() == "400"
-
-
-def test_toggling_keeps_the_scale_and_swaps_the_base(qapp):
+def test_crop_is_automatic_even_when_the_stale_preference_was_off(qapp):
     dialog = _dialog(
         _state(crop=False, crop_size=(1200, 400)),
         native=(1600, 1200),
     )
-    assert dialog.edit_width.text() == "1600"
-    dialog.edit_width.setText("800")
-    dialog._on_width_edited()
-    assert (dialog.edit_width.text(), dialog.edit_height.text()) == ("800", "600")
-
-    dialog.checkbox_crop_to_image.setChecked(True)
-    QApplication.processEvents()
-    # Same 0.5 scale, now against the image area.
-    assert (dialog.edit_width.text(), dialog.edit_height.text()) == ("600", "200")
     assert dialog.get_export_options()["crop_to_image"] is True
-
-    dialog.checkbox_crop_to_image.setChecked(False)
-    QApplication.processEvents()
-    assert (dialog.edit_width.text(), dialog.edit_height.text()) == ("800", "600")
-    assert dialog.get_export_options()["crop_to_image"] is False
+    # Fields follow the cropped base (initial scale 1.0 here).
+    assert (dialog.edit_width.text(), dialog.edit_height.text()) == ("1200", "400")
 
 
-def test_preview_switches_to_the_cropped_variant(qapp):
+def test_preview_uses_the_cropped_variant_by_default(qapp):
     source = QPixmap(100, 60)
     source.fill()
     cropped_source = QPixmap(60, 30)
@@ -124,8 +107,35 @@ def test_preview_switches_to_the_cropped_variant(qapp):
         native=(100, 60),
         preview=source,
     )
-    assert dialog._effective_preview_source().size() == source.size()
-    dialog.checkbox_crop_to_image.setChecked(True)
-    QApplication.processEvents()
     shown = dialog._effective_preview_source()
     assert (shown.width(), shown.height()) == (60, 30)
+
+
+def test_save_view_overrides_the_automatic_crop_and_keeps_the_scale(qapp):
+    dialog = _dialog(
+        _state(
+            crop_size=(1200, 400),
+            view_available=True,
+            view_rect=(400, 300, 800, 600),
+        ),
+        native=(1600, 1200),
+    )
+    assert (dialog.edit_width.text(), dialog.edit_height.text()) == ("1200", "400")
+    # Half scale against the image area.
+    dialog.edit_width.setText("600")
+    dialog._on_width_edited()
+    assert (dialog.edit_width.text(), dialog.edit_height.text()) == ("600", "200")
+
+    dialog.checkbox_save_view.setChecked(True)
+    QApplication.processEvents()
+    # Same 0.5 scale, now against the visible view (800x600 canvas px).
+    assert (dialog.edit_width.text(), dialog.edit_height.text()) == ("400", "300")
+    options = dialog.get_export_options()
+    assert options["save_view"] is True
+    assert options["view_rect"] == (400, 300, 800, 600)
+
+    dialog.checkbox_save_view.setChecked(False)
+    QApplication.processEvents()
+    assert (dialog.edit_width.text(), dialog.edit_height.text()) == ("600", "200")
+    assert dialog.get_export_options()["save_view"] is False
+    assert dialog.get_export_options()["view_rect"] is None

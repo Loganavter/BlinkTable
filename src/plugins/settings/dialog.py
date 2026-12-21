@@ -136,7 +136,7 @@ class SettingsDialog(ThemedDialog):
         setup_dialog_shell(self)
         from shared_toolkit.ui.decorate_dialog import decorate_dialog, install_dialog_help_menu
         decorate_dialog(self, title=self._tr("misc.settings", self.current_language))
-        install_dialog_help_menu(self, page="settings")
+        install_dialog_help_menu(self, page="platform.settings")
         # Shell navigation sections, in visual order: title bar → search →
         # (the sidebar and each page register themselves while the sections
         # below build) → action bar. See plugins/settings/shell_navigation.py.

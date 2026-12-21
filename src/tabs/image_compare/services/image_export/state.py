@@ -202,9 +202,10 @@ class ExportStateCoordinator:
                 "export_fill_background",
                 False,
             ),
-            "crop_to_image": bool(
-                getattr(self.store.settings, "export_crop_to_image", True)
-            ),
+            # Image Compare content crop is automatic (single Save view
+            # checkbox, Multi Compare design); _apply_save_view_option turns
+            # it off when a visible-view snapshot applies.
+            "crop_to_image": True,
             "background_color": bg_color_tuple,
             "png_compress_level": getattr(
                 self.store.settings,

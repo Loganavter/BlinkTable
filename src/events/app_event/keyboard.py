@@ -232,6 +232,35 @@ class GlobalKeyboardHandler:
             return False
         if widget_accepts_text_keys(focus):
             return False
+        if focus is not None:
+            # A focused control may consume this key itself (e.g. the video
+            # editor timeline's Space / Delete / Backspace). The global canvas
+            # handler must not steal a key the focused widget handles.
+            owns_key = getattr(focus, "consumes_global_key_event", None)
+            if callable(owns_key):
+                try:
+                    if owns_key(event):
+                        return False
+                except Exception:
+                    pass
+            # Canvas shortcuts belong to the main window; a focused widget in a
+            # separate top-level window (video editor, help, settings, ...) must
+            # receive its own keys instead of routing them to the canvas behind.
+            try:
+                presenter = self.presenter
+            except Exception:
+                presenter = None
+            main_window = (
+                getattr(presenter, "main_window_app", None)
+                if presenter is not None
+                else None
+            )
+            if main_window is not None:
+                try:
+                    if focus.window() is not main_window:
+                        return False
+                except Exception:
+                    pass
 
         key = event.key()
         if key in self.OVERLAY_MOVEMENT_KEYS:

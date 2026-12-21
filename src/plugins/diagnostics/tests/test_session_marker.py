@@ -193,11 +193,28 @@ def test_the_startup_path_claims_a_session_and_clears_it_on_exit():
     main_def = next(
         node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main"
     )
-    first = main_def.body[0]
-    assert isinstance(first, ast.Expr) and isinstance(first.value, ast.Call), (
-        "main() must claim the session before anything else can fail"
+    marker_calls = [
+        stmt
+        for stmt in main_def.body
+        if isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Call)
+        and getattr(stmt.value.func, "id", "") == "_begin_session_marker"
+    ]
+    assert len(marker_calls) == 1, "main() must claim the session marker exactly once"
+    lines = source.splitlines()
+    marker_line = marker_calls[0].lineno
+    guard_line = next(
+        i for i, line in enumerate(lines, 1) if "instance_lock = single_instance.acquire()" in line
     )
-    assert getattr(first.value.func, "id", "") == "_begin_session_marker"
+    window_line = next(
+        i for i, line in enumerate(lines, 1) if "window = MainWindow(" in line
+    )
+    assert marker_line > guard_line, (
+        "main() must claim the session only after the single-instance guard admits this launch"
+    )
+    assert marker_line < window_line, (
+        "main() must claim the session before any window/tab setup"
+    )
 
     assert "session_marker.read_previous()" in source
     assert "session_marker.begin_session(" in source

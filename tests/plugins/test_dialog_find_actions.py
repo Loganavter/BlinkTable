@@ -137,9 +137,9 @@ def test_install_dialog_help_menu(qtbot, monkeypatch):
     bar = decorate_dialog(dialog, title="Export")
     if bar is None:
         return
-    strip = install_dialog_help_menu(dialog, page="export")
+    strip = install_dialog_help_menu(dialog, page="workspace.export")
     assert strip is not None
-    assert install_dialog_help_menu(dialog, page="export") is strip
+    assert install_dialog_help_menu(dialog, page="workspace.export") is strip
     buttons = getattr(strip, "buttons", lambda: [])()
     assert len(buttons) >= 1
     # Trigger the Help menu actions through the same handler path as a click.
@@ -149,5 +149,5 @@ def test_install_dialog_help_menu(qtbot, monkeypatch):
     assert on_triggered is not None
     on_triggered("help.show", None)
     on_triggered("help.find_action", None)
-    assert opened == [("export", None)]
+    assert opened == [("workspace.export", None)]
     assert palette_parents == [dialog]

@@ -362,7 +362,7 @@ def test_remove_action_calls_remove_from_grid(monkeypatch) -> None:
     )
     trig = captured["on_triggered"]
     trig("gallery.remove", None)
-    assert removed == ["/a.png"]
+    assert removed == [path_key("/a.png")]
 def test_remove_action_has_icon(monkeypatch) -> None:
     """Remove-from-view renders the list-mode trash icon, NOT danger styling.
 

@@ -351,8 +351,13 @@ def apply_root_design_metrics(owner) -> None:
     """
     from sli_ui_toolkit.managers import scaled_px
 
-    layout = owner.layout()
+    layout = getattr(owner, "_root_layout", None)
     if layout is None:
+        layout = owner.layout()
+    # PySide6 6.11 on Windows can hand back a bare QObject wrapper from
+    # owner.layout() after toolkit's i18n event filter was installed before the
+    # layout; the widget keeps the direct QVBoxLayout reference for that case.
+    if layout is None or not hasattr(layout, "setContentsMargins"):
         return
     layout.setContentsMargins(*(scaled_px(v) if v else 0 for v in ROOT_MARGIN_PX))
     layout.setSpacing(scaled_px(ROOT_SPACING_PX))
