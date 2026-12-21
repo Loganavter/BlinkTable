@@ -9,7 +9,7 @@ Everything here builds the Windows bundle and the Inno Setup installer for
 |---|---|
 | PyInstaller bundle (onedir) | `dist/BlinkTable/` |
 | Executable | `dist/BlinkTable/BlinkTable.exe` |
-| Installer | `build/Windows-template/Output/BlinkTable_Setup_v11.0.0.exe` |
+| Installer | `build/Windows-template/Output/BlinkTable_Setup_v11.1.0.exe` |
 
 The installer installs into `{autopf}\BlinkTable` and registers the app as
 `BlinkTable` in Programs and Features.
@@ -33,7 +33,7 @@ build/Windows-template/product_name.py     ← derives every artifact name/path
 
 `inno_setup_6.iss` cannot import Python (Inno's preprocessor has no Python
 support), so it repeats the values as `#define` literals — including the fixed
-`AppId` and `MyAppVersion "11.0.1"`. That is the *only* other place the name is
+`AppId` and `MyAppVersion "11.1.0"`. That is the *only* other place the name is
 spelled, and
 `build/Windows-template/check_product_name.py` is the gate that keeps it in
 agreement with `APP_NAME`:

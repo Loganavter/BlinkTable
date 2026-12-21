@@ -57,6 +57,20 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="11.1.0" date="2026-12-21">
+      <url>https://github.com/Loganavter/BlinkTable/releases/tag/v11.1.0</url>
+      <description>
+        <p>11.1.0 adds a "Save view" export that matches the screen, a "Crop to images" export option, magnifier stroke settings and a faster video-editor filmstrip. Workspace tabs and image drag-and-drop, the comparison canvas, settings, theming and Windows support all receive fixes and refinements.</p>
+        <ul>
+          <li>Image Compare: previews are decoded at the canvas size, the crop and divider share one ruler, divider and magnifier strokes scale with zoom in content pixels, and fresh installs no longer auto-crop black borders.</li>
+          <li>Export: "Crop to images" trims the still export to the images' content and is on by default; "Save view" exports the visible viewport, zoom and pan included, at native resolution.</li>
+          <li>Multi Compare: Ctrl+wheel zooms the whole scene, single-tile textures no longer paint black, and zoom/HUD painting is faster.</li>
+          <li>Video editor: the filmstrip renders through one cached tile pass, keeps fixed cell widths while zoomed and fits its tabs and export button.</li>
+          <li>Workspace and settings: tab icons and first-click close, cross-tab row dragging, loupe outline and detection-ring thickness controls, and simpler Save/OK footers.</li>
+          <li>Upgrading: requires sli-ui-toolkit 2026.12.20; Windows AI-key storage uses per-user DPAPI and the control channel uses a named pipe.</li>
+        </ul>
+      </description>
+    </release>
     <release version="11.0.1" date="2026-10-29">
       <url>https://github.com/Loganavter/BlinkTable/releases/tag/v11.0.1</url>
       <description>

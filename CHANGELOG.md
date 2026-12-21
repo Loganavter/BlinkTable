@@ -1,5 +1,97 @@
 # Changelog
 
+## [11.1.0] — 2026-12-21
+
+### Added
+
+- **Export: "Crop to images" and "Save view".** Image Compare's still export can now
+  trim the empty margins: **Crop to images** applies the images' effective crop
+  windows and removes the comparison padding, and the preview, resolution fields and
+  Quick Save follow the selected variant. **Save view** (both tabs) exports exactly
+  the region the viewport shows, zoom and pan included, at native resolution (one
+  output pixel per canvas pixel); it appears only while the view can report what it
+  is showing. **Crop to images** and **Save view** replace each other because both
+  decide what the saved picture is a crop of. Fresh installs default **Crop to
+  images** on so the file matches the canvas; a remembered off still wins.
+- **Magnifier stroke settings.** Image Compare settings now expose loupe outline
+  and detection-area ring thickness (0-12 px rows), persisted through the feature's
+  own profile funnel; an untouched ring keeps the canvas style width.
+- **Multi Compare whole-scene camera.** Ctrl+wheel zooms the whole grid scene
+  together with its margins, while a plain wheel still zooms the slot under the
+  cursor.
+- **Workspace tab chrome and cross-tab dragging.** Painted workspace tabs show icons
+  (including the session picker) and close on the first click. Image list rows can
+  be dragged across tabs with a live drop overlay, and the context-menu Move plus
+  every drag and carry ghost share one centered preview.
+
+### Changed
+
+- **Live zoom is nearest everywhere.** The zoom-interpolation setting is gone: live
+  canvas zoom always samples nearest so blocks show source pixels, while export
+  keeps LANCZOS. Multi Compare magnification is nearest too, and the hidden
+  movement-only magnifier interpolation plumbing was removed so the main
+  interpolation method is the only filter.
+- **Fresh-install defaults.** Auto-crop of black borders is off by default, so a
+  fresh install shows the full pair instead of silently cropping it; an existing
+  stored choice still wins. The HUD resolution chip names an active crop
+  ("512x512 → 312x512").
+- **Settings window footer and labels.** A hairline above Save/OK matches the
+  section divider and spans the column; the primary button is "Save" (applies and
+  keeps the window open), the secondary is plain "OK", and the video editor's
+  Export Video button spans the settings form.
+- **Video editor filmstrip.** Timeline thumbnails now render through one strip
+  window pass with per-tile plans, exact tiles, cached cover thumbnails and fixed
+  cell widths at every zoom level; scrolling uploads only newly entering tiles,
+  zooming swaps plans instead of re-planning, the band stays opaque under
+  translucent shells, the tabs and Export Video button fit without a horizontal
+  scrollbar, and the timeline owns its single horizontal scrollbar.
+- **Canvas previews follow the canvas.** Preview tiers are chosen from the live
+  canvas size (1024/2048 buckets) and decoded at that size instead of
+  full-frame-then-downscale. Load paths keep source envelope dimensions, promote
+  visible tiles atomically on replacement, keep plan-owned overlays through store
+  flushes and preserve pair residency across swaps.
+- **Theme palette completion.** `themes.json` names the toolkit's control-family,
+  overlay and surface tokens (including pending input and disabled pairs), so
+  toolkit widgets no longer fall back to neutral grey and light surface buttons are
+  visible on white pages; palette and Help icons follow the 2026-10-29 reference.
+- **Faster startup and workspace switching.** Canvas-feature settings preload and
+  the settings plugin defer until after the first frame; tab switching keeps the
+  last synced comparison session and skips duplicate session-mode sync, unchanged
+  tab icons and redundant chrome refreshes.
+- **Control and MCP transport per platform.** The live control channel uses a Unix
+  socket on POSIX and a named pipe on Windows with platform-appropriate identity
+  checks; MCP stdio pins its streams to UTF-8. `point:<x,y>` targets route pointer
+  verbs to the widget under any screen point, including paint-only regions.
+- **Toolkit requirement.** Requires `sli-ui-toolkit==2026.12.20` (AUR floor
+  `>=2026.12.20`, Flatpak pin `sli_ui_toolkit-2026.12.20.tar.gz`); help surfaces
+  use the toolkit's rich text mode.
+
+### Fixed
+
+- **Crop and divider geometry.** The crop box, divider and split mapping share one
+  ruler, so the divider no longer drifts from the seam on a cropped pair; a cropped
+  pair refits on aspect change; a discrete zoom change schedules the deferred LOD
+  settle repaint; and divider and magnifier strokes scale with the zoomed image in
+  content pixels with sub-pixel coverage.
+- **Canvas and Multi Compare.** Single-tile slots no longer paint black from a
+  mipmap-incomplete texture; shared-spill loads show a fresh preview before full
+  resolution; the zoom HUD stops re-raising and re-setting identical geometry; the
+  glass HUD no longer spins a repaint loop at full CPU while visible; opaque canvas
+  painting and label-raster reuse cut zoom frame cost; failed pyramid kicks settle
+  their toast; closed pixel stores read as closed; `ViewState.clone` deep-copies
+  every canvas widget state value; and the magnifier overlap highlight stays
+  visible while dragging.
+- **Export and codecs.** JXL encodes through the imagecodecs 2026 dedicated API and
+  capability gates ask the same question; `export_crop_to_image` dispatches through
+  the settings reducer; guide flyout values refresh when rewritten.
+- **Project close safety.** Closing the window while a project save or open worker
+  is still running is refused with a message instead of tearing down the worker
+  mid-write.
+- **Windows.** AI-key storage uses a user-scoped DPAPI store; the gallery digest
+  cache keys on content (first and last 4 KiB) instead of NTFS creation time; the
+  launcher writes forward-slash paths to requirements, and gallery nav sections
+  follow the toolkit's instance `_focusable` hook.
+
 ## [11.0.1] — 2026-10-29
 
 - Export no longer warns that a still image above 16384 px is "untested": the warning, its persisted setting, its i18n strings and the module behind it are gone. Export was and stays tiled at any size.
