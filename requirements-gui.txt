@@ -6,9 +6,10 @@ numpy>=1.24,<2.4
 # Charts, 3D, ...) is ~200-400 MB of nothing this app uses.
 PySide6-Essentials==6.11.1
 shiboken6==6.11.1
-# Toolkit pinned from PyPI; it declares PySide6-Essentials>=6.6,!=6.12.0,<6.13
+# Toolkit installed editable from the local sibling checkout so toolkit edits
+# take effect immediately; it declares PySide6-Essentials>=6.6,!=6.12.0,<6.13
 # (compatible with the 6.11.1 pin above) and markdown>=3.4.
-sli-ui-toolkit==2026.12.20
+-e ../sli-ui-toolkit
 scikit-image==0.26.0
 imagecodecs>=2024.1.1
 pyvips[binary]>=3.1
