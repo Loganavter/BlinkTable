@@ -40,20 +40,24 @@
   <launchable type="desktop-id">io.github.Loganavter.Improve-ImgSLI.desktop</launchable>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/Loganavter/media_archive/2.2.0/Improve_ImgSLI/screenshots/release/image-compare.png</image>
-      <caption>Compare a source image with its 4K upscale using a movable split, zoom and a magnifying loupe</caption>
+      <image>https://raw.githubusercontent.com/Loganavter/media_archive/2.2.1/Improve_ImgSLI/screenshots/release/image-compare.png</image>
+      <caption>Compare a 1080p source against its 4K upscale using a split, zoom and synchronized magnifiers</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/Loganavter/media_archive/2.2.0/Improve_ImgSLI/screenshots/release/image-gallery.png</image>
+      <image>https://raw.githubusercontent.com/Loganavter/media_archive/2.2.1/Improve_ImgSLI/screenshots/release/image-gallery.png</image>
       <caption>Open a folder, group shots into series and rank each image by measured quality</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/Loganavter/media_archive/2.2.0/Improve_ImgSLI/screenshots/release/multi-compare.png</image>
-      <caption>Compare images side by side in a synchronized grid with shared zoom and pan</caption>
+      <image>https://raw.githubusercontent.com/Loganavter/media_archive/2.2.1/Improve_ImgSLI/screenshots/release/multi-compare.png</image>
+      <caption>Compare several images together in a synchronized grid with shared zoom and pan</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/Loganavter/media_archive/2.2.0/Improve_ImgSLI/screenshots/release/difference-mode.png</image>
-      <caption>Inspect source-to-upscale differences with Highlight, Grayscale, Edges and SSIM modes</caption>
+      <image>https://raw.githubusercontent.com/Loganavter/media_archive/2.2.1/Improve_ImgSLI/screenshots/release/difference-mode.png</image>
+      <caption>Spot where an upscale departs from its source with Highlight difference mode</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/Loganavter/media_archive/2.2.1/Improve_ImgSLI/screenshots/release/ssim-map.png</image>
+      <caption>Measure similarity between a source and its upscale with an SSIM map and live score</caption>
     </screenshot>
   </screenshots>
   <developer id="io.github.loganavter">
