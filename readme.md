@@ -16,7 +16,7 @@
 <p align="center">Read this in other languages: <a href="README.ru.md">Русский</a></p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.1/Improve_ImgSLI/screenshots/release/image-compare.png" alt="Image Compare with two synchronized magnifiers comparing a 1080p source with its 4K upscale">
+  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.2/Improve_ImgSLI/screenshots/release/image-compare.png" alt="Image Compare with combined and split magnifiers comparing a 1080p source with its 4K upscale">
 </p>
 
 ## What it is
@@ -39,11 +39,15 @@ A comparison can be saved as a full-resolution image, or recorded in the app and
 trimmed in the built-in mini video editor.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.1/Improve_ImgSLI/screenshots/release/difference-mode.png" alt="Image Compare in Highlight difference mode showing where an upscale departs from its source">
+  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.2/Improve_ImgSLI/screenshots/release/video-editor.png" alt="Video Editor with a recorded comparison preview, timeline thumbnails, keyframe tracks and export settings">
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.1/Improve_ImgSLI/screenshots/release/ssim-map.png" alt="Image Compare SSIM difference map with the live score for a source and its upscale">
+  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.2/Improve_ImgSLI/screenshots/release/difference-mode.png" alt="Image Compare in Highlight difference mode showing where an upscale departs from its source">
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.2/Improve_ImgSLI/screenshots/release/ssim-map.png" alt="Image Compare SSIM difference map with the live score for a source and its upscale">
 </p>
 
 **AI Gallery** does a lot of the work of comparing large series for you,
@@ -51,7 +55,7 @@ quickly: local algorithms or an AI model over OpenRouter judge the shots, and th
 interface lets you move through the gallery without waiting.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.1/Improve_ImgSLI/screenshots/release/image-gallery.png" alt="Image Gallery with six shots grouped into series and ranked by measured quality">
+  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.2/Improve_ImgSLI/screenshots/release/image-gallery.png" alt="Image Gallery with thirteen shots grouped into five series and ranked by measured quality">
 </p>
 
 **Multi Compare** is a convenient grid for comparing more than two images at
@@ -59,7 +63,7 @@ once, dozens and up to hundreds, with one shared zoom and pan for the whole grid
 and slots you can drag.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.1/Improve_ImgSLI/screenshots/release/multi-compare.png" alt="Multi Compare with four images arranged in a synchronized 2x2 grid">
+  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.2/Improve_ImgSLI/screenshots/release/multi-compare.png" alt="Multi Compare with four images arranged in a synchronized 2x2 grid">
 </p>
 
 ## Agent control
