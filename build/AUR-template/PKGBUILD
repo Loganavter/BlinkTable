@@ -5,7 +5,7 @@
 # name is the product name in lower case, and the source archive is the GitHub
 # tag archive of the repository (BlinkTable since the 2026-10-29 rename).
 pkgname=blinktable
-pkgver=11.0.1
+pkgver=11.1.0
 pkgrel=1
 _piqver=0.8.0
 pkgdesc="Image comparison tool with magnifying glass feature"

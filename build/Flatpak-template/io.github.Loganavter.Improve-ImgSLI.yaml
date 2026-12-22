@@ -71,5 +71,5 @@ modules:
       - install -Dm644 build/linux/icons/mimetypes/application-vnd.blinktable.project+zip-256.png ${FLATPAK_DEST}/share/icons/hicolor/256x256/mimetypes/application-vnd.blinktable.project+zip.png
     sources:
       - type: archive
-        path: Improve-ImgSLI-11.0.1.tar.gz
+        path: Improve-ImgSLI-11.1.0.tar.gz
         sha256: SKIP
