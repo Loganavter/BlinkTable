@@ -1236,3 +1236,63 @@ def test_compose_rhi_frames_skips_a_canvas_off_the_grab() -> None:
 
     assert capture.compose_rhi_frames(_FakeTarget([canvas]), pixmap) == 0
     assert pixmap.toImage().pixelColor(10, 10).red() < 50
+
+
+def test_compose_rhi_frames_restores_overlay_painted_above_canvas() -> None:
+    """A raster overlay above the canvas survives the RHI frame paint.
+
+    The zoom chip lives over the canvas; the grabbed window already held it,
+    and painting the canvas frame used to cover it up. Its own grab is
+    composited after the canvas frame at the same anchor.
+    """
+    _qapp()
+    pixmap = QPixmap(100, 80)
+    pixmap.fill(QColor(0, 0, 0))
+    canvas = _FakeCanvas(
+        size=(60, 40),
+        anchor=(10, 10),
+        image=_solid((6, 4), QColor(255, 0, 0)),
+    )
+
+    class _Parent:
+        def __init__(self, children):
+            self._children = list(children)
+
+        def children(self):
+            return list(self._children)
+
+        def parentWidget(self):  # noqa: N802 - Qt name
+            return None
+
+    class _Overlay:
+        def __init__(self, anchor, size, color):
+            self._anchor = anchor
+            self._size = size
+            self._color = color
+
+        def width(self):
+            return self._size[0]
+
+        def height(self):
+            return self._size[1]
+
+        def isVisible(self):  # noqa: N802 - Qt name
+            return True
+
+        def mapToGlobal(self, _point):  # noqa: N802 - Qt name
+            return QPoint(*self._anchor)
+
+        def grab(self):
+            out = QPixmap(self._size[0], self._size[1])
+            out.fill(self._color)
+            return out
+
+    overlay = _Overlay((20, 18), (14, 8), QColor(0, 255, 0))
+    parent = _Parent([canvas, overlay])
+    canvas.parentWidget = lambda: parent
+
+    assert capture.compose_rhi_frames(_FakeTarget([canvas]), pixmap) == 1
+    image = pixmap.toImage()
+    assert image.pixelColor(12, 12).red() > 200, "canvas frame painted"
+    assert image.pixelColor(22, 20).green() > 200, "overlap restored above it"
+    assert image.pixelColor(22, 20).red() < 50, "canvas did not paint over overlay"

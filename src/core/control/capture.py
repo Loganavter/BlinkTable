@@ -78,6 +78,14 @@ def compose_rhi_frames(target: Any, pixmap: Any) -> int:
     (``QRhiWidget.grabFramebuffer``), so the honest capture is the window
     raster plus each visible canvas painted at its own geometry.
 
+    Raster widgets stacked above a canvas (the zoom chip, in-window overlays)
+    were already painted into the window grab; painting the canvas frame over
+    them erased them. They are re-composited from their own ``grab()`` after
+    the canvas frames, in sibling z-order, so a capture matches the screen.
+    An overlay that itself owns a ``QRhiWidget`` is skipped here (its own
+    canvas frame is already painted by the loop above and a whole-overlay
+    raster grab would cover that frame).
+
     Returns how many canvases were painted (0 = nothing to add). Canvases
     are looked up from *target*'s top-level window, not from *target*
     itself: the Quick Look canvas lives in an in-window overlay parented to
@@ -121,6 +129,9 @@ def compose_rhi_frames(target: Any, pixmap: Any) -> int:
     on_grab = QRectF(0.0, 0.0, grab_width_logical, grab_height_logical)
     painter = None
     painted = 0
+    covered: list[tuple[Any, QRectF]] = []
+    overlays: list[tuple[Any, QRectF]] = []
+    seen_overlays: set[int] = set()
     try:
         for widget in widgets:
             try:
@@ -151,8 +162,41 @@ def compose_rhi_frames(target: Any, pixmap: Any) -> int:
                 # into this logical rect, so the frame is handed over as is.
                 painter.drawImage(rect_logical, frame)
                 painted += 1
+                covered.append((widget, rect_logical))
             except Exception:
                 continue
+        # Restore raster widgets painted above a canvas (zoom chip etc.).
+        for canvas, canvas_rect in covered:
+            for overlay in _overlays_above(
+                canvas, root, target, canvas_rect, on_grab, widgets
+            ):
+                key = id(overlay)
+                if key in seen_overlays:
+                    continue
+                seen_overlays.add(key)
+                try:
+                    pix = overlay.grab()
+                except Exception:
+                    continue
+                if pix is None or pix.isNull():
+                    continue
+                rect = _widget_rect(target, overlay)
+                if rect is None or not rect.intersects(on_grab):
+                    continue
+                overlays.append((pix, rect))
+        if overlays and painter is None:
+            painter = QPainter(pixmap)
+        for pix, rect in overlays:
+            try:
+                painter.save()
+                painter.setClipRect(on_grab)
+                painter.drawPixmap(rect, pix, QRectF(pix.rect()))
+                painter.restore()
+            except Exception:
+                try:
+                    painter.restore()
+                except Exception:
+                    pass
     finally:
         if painter is not None:
             try:
@@ -160,6 +204,105 @@ def compose_rhi_frames(target: Any, pixmap: Any) -> int:
             except Exception:
                 pass
     return painted
+
+
+def _widget_rect(target: Any, widget: Any) -> Any:
+    """*widget*'s logical rect in *target* coordinates, or ``None``."""
+    try:
+        from PySide6.QtCore import QPoint, QRectF
+
+        width = float(widget.width())
+        height = float(widget.height())
+        if width <= 0.0 or height <= 0.0:
+            return None
+        anchor = target.mapFromGlobal(widget.mapToGlobal(QPoint(0, 0)))
+        return QRectF(float(anchor.x()), float(anchor.y()), width, height)
+    except Exception:
+        return None
+
+
+def _has_rhi_child(widget: Any, rhi_cls: Any) -> bool:
+    """True when *widget* itself owns a ``QRhiWidget`` (its frame is painted)."""
+    try:
+        finder = getattr(widget, "findChildren", None)
+        if callable(finder) and finder(rhi_cls):
+            return True
+    except Exception:
+        pass
+    try:
+        from PySide6.QtWidgets import QRhiWidget
+
+        return isinstance(widget, QRhiWidget)
+    except Exception:
+        return False
+
+
+def _overlays_above(
+    canvas: Any,
+    root: Any,
+    target: Any,
+    canvas_rect: Any,
+    on_grab: Any,
+    canvases: list[Any],
+) -> list[Any]:
+    """Visible sibling widgets painted above *canvas* and overlapping it.
+
+    Qt paints siblings in parent ``children()`` order; ``raise_()`` moves a
+    widget to the end, so siblings after the canvas or its ancestor are the
+    ones painted on top. Walk up to *root* and keep every widget whose rect
+    intersects the canvas rect (within the grab), excluding the canvases
+    themselves and any overlay that owns its own RHI canvas (see module
+    docstring).
+    """
+    try:
+        from PySide6.QtWidgets import QRhiWidget
+    except Exception:
+        QRhiWidget = None
+    result: list[Any] = []
+    seen: set[int] = set()
+    canvas_ids = {id(item) for item in canvases}
+    child = canvas
+    steps = 0
+    while child is not None and child is not root and steps < 64:
+        steps += 1
+        try:
+            parent = child.parentWidget()
+        except Exception:
+            break
+        if parent is None:
+            break
+        try:
+            siblings = list(parent.children())
+        except Exception:
+            siblings = []
+        index = next(
+            (i for i, item in enumerate(siblings) if item is child),
+            None,
+        )
+        if index is not None:
+            for sibling in siblings[index + 1 :]:
+                if id(sibling) in seen or id(sibling) in canvas_ids:
+                    continue
+                if not callable(getattr(sibling, "grab", None)):
+                    continue
+                try:
+                    if not sibling.isVisible():
+                        continue
+                except Exception:
+                    continue
+                if QRhiWidget is not None and _has_rhi_child(sibling, QRhiWidget):
+                    continue
+                rect = _widget_rect(target, sibling)
+                if (
+                    rect is None
+                    or not rect.intersects(canvas_rect)
+                    or not rect.intersects(on_grab)
+                ):
+                    continue
+                seen.add(id(sibling))
+                result.append(sibling)
+        child = parent
+    return result
 
 
 def _target_screen(app: Any, target: Any) -> Any:
