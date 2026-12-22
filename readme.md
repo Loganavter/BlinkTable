@@ -16,7 +16,7 @@
 <p align="center">Read this in other languages: <a href="README.ru.md">Русский</a></p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.1.0/Improve_ImgSLI/screenshots/readme/image-compare.png" alt="Image Compare with the magnifier: a sharp source against the upscaled blocks">
+  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.0/Improve_ImgSLI/screenshots/release/image-compare.png" alt="Image Compare with a magnifier comparing a 1080p source with its 4K upscale">
 </p>
 
 ## What it is
@@ -25,10 +25,6 @@ BlinkTable opens on a session picker and gives you independent workspace tabs:
 a two-image Image Compare, a synchronized N-image Multi Compare, and an AI
 Gallery for triaging, measuring and AI-scoring whole folders. Several workspaces
 stay open at once, and each tab keeps its own images, zoom and help.
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.1.0/Improve_ImgSLI/screenshots/readme/session-picker.jpg" alt="Session picker with the three session types">
-</p>
 
 ## Overview
 
@@ -42,17 +38,25 @@ are separate objects: several at once, each with its own area, zoom and colours.
 A comparison can be saved as a full-resolution image, or recorded in the app and
 trimmed in the built-in mini video editor.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.0/Improve_ImgSLI/screenshots/release/difference-mode.png" alt="Image Compare in Difference Mode with Highlight over a 1080p source and its 4K upscale">
+</p>
+
 **AI Gallery** does a lot of the work of comparing large series for you,
 quickly: local algorithms or an AI model over OpenRouter judge the shots, and the
 interface lets you move through the gallery without waiting.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.1.0/Improve_ImgSLI/screenshots/readme/ai-gallery.jpg" alt="AI Gallery with a folder of shots ranked in a grid">
+  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.0/Improve_ImgSLI/screenshots/release/image-gallery.png" alt="Image Gallery with series of shots ranked by measured quality">
 </p>
 
 **Multi Compare** is a convenient grid for comparing more than two images at
 once, dozens and up to hundreds, with one shared zoom and pan for the whole grid
 and slots you can drag.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Loganavter/media_archive/2.2.0/Improve_ImgSLI/screenshots/release/multi-compare.png" alt="Multi Compare with two synchronized image slots side by side">
+</p>
 
 ## Agent control
 
