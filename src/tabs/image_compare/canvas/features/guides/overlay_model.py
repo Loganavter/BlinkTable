@@ -45,6 +45,17 @@ class GuideSpan:
     alpha: float
 
 
+def _point_xy(point) -> tuple[float, float]:
+    """Read (x, y) from a domain ``Point`` (float attrs) or Qt ``QPointF`` (methods)."""
+    x = point.x
+    y = point.y
+    if callable(x):
+        x = x()
+    if callable(y):
+        y = y()
+    return float(x), float(y)
+
+
 def _guide_set_thickness(guide_set, fallback: int) -> int:
     """Thickness slot of one guide set (legacy 5-tuples use ``fallback``).
 
@@ -116,9 +127,10 @@ def resolve_guide_spans(ctx, widget) -> tuple[GuideSpan, ...]:
         )
         if capture_center is None:
             continue
+        capture_x, capture_y = _point_xy(capture_center)
         end_x, end_y = project_px_to_screen(
-            capture_center.x(),
-            capture_center.y(),
+            capture_x,
+            capture_y,
             canvas_w,
             canvas_h,
             zoom,
@@ -139,9 +151,10 @@ def resolve_guide_spans(ctx, widget) -> tuple[GuideSpan, ...]:
                 if index < len(radii)
                 else (radii[-1] if radii else 0.0)
             )
+            target_x, target_y = _point_xy(target_center)
             start_x, start_y = project_px_to_screen(
-                target_center.x(),
-                target_center.y(),
+                target_x,
+                target_y,
                 canvas_w,
                 canvas_h,
                 zoom,
