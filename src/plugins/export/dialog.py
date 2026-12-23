@@ -730,7 +730,7 @@ class ExportDialog(ThemedDialog):
         return self._preview_view_pixmap
 
     def _fill_background_allowed(self) -> bool:
-        """Fill only when pads exist (virtual canvas past 0..1) and format has alpha."""
+        """Fill only when the composition has transparent areas and the format has alpha."""
         fmt = (
             self.combo_format.currentText().upper()
             if hasattr(self, "combo_format")
@@ -819,7 +819,7 @@ class ExportDialog(ThemedDialog):
         self.checkbox_fill_bg.setVisible(has_transparency)
         self.checkbox_fill_bg.setEnabled(fill_allowed)
         if has_transparency and not fill_allowed:
-            # Unit canvas (0..1): no pads to paint — keep fill off.
+            # No transparent area to paint — keep fill off.
             self.checkbox_fill_bg.blockSignals(True)
             self.checkbox_fill_bg.setChecked(False)
             self.checkbox_fill_bg.blockSignals(False)
@@ -915,7 +915,7 @@ class ExportDialog(ThemedDialog):
     def _preview_fill_color(self) -> QColor | None:
         """Background painted under the preview, or ``None`` (transparent frame).
 
-        Filled only when the export frame has pads (a virtual canvas past 0..1)
+        Filled only when the export frame has transparent areas to paint
         and the format keeps alpha — or when the format forces an opaque frame.
         The label's theme chrome around the KeepAspectRatio letterbox stays the
         theme preview surface.
