@@ -17,8 +17,9 @@ class ExportDialogState:
     comment_text: str
     comment_keep_default: bool
     resolution_scale: float = 1.0
-    # Image Compare: only when magnifier/uncrop grew the canvas past 0..1.
-    # Multi Compare keeps True so transparent formats can still fill empty slots.
+    # True only when the composition has non-opaque areas to fill: Image
+    # Compare checks whether its virtual canvas grows past 0..1, Multi Compare
+    # checks the alpha channel of the transparent export preview.
     virtual_canvas_active: bool = True
     # Image Compare only: trim the exported file to the area the images occupy
     # (virtual-canvas pads / letterbox background dropped). ``available`` is the

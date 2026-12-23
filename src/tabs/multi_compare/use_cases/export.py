@@ -449,7 +449,44 @@ def render_export_preview(
     )
 
 
-def export_dialog_state_kwargs(controller) -> dict:
+def preview_has_transparency(preview: object) -> bool:
+    """True when a rendered preview contains any non-opaque pixel.
+
+    Multi Compare's fill-background option is meaningful only when the
+    composed frame has transparent/empty areas (letterbox bands, divider gaps,
+    or alpha in a source). The transparent preview (rendered with
+    ``fill_background=False``) answers that exactly; a missing or foreign
+    preview fails closed.
+    """
+    if isinstance(preview, QPixmap):
+        image = preview.toImage()
+    elif isinstance(preview, QImage):
+        image = preview
+    else:
+        return False
+    if image.isNull() or not image.hasAlphaChannel():
+        return False
+    rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    width = int(rgba.width())
+    height = int(rgba.height())
+    if width <= 0 or height <= 0:
+        return False
+    raw = bytes(rgba.constBits())
+    stride = int(rgba.bytesPerLine())
+    row_bytes = width * 4
+    if len(raw) < stride * height:
+        return False
+    opaque_alpha = b"\xff" * width
+    for y in range(height):
+        row = raw[y * stride : y * stride + row_bytes]
+        if row[3::4] != opaque_alpha:
+            return True
+    return False
+
+
+def export_dialog_state_kwargs(
+    controller, *, virtual_canvas_active: bool = False
+) -> dict:
     """Raw field values for the host's export dialog state.
 
     Kept as a plain dict (not a dataclass import) so this module never
@@ -480,7 +517,7 @@ def export_dialog_state_kwargs(controller) -> dict:
         resolution_scale=float(
             getattr(settings, "export_resolution_scale", 1.0) or 1.0
         ),
-        virtual_canvas_active=True,
+        virtual_canvas_active=bool(virtual_canvas_active),
     )
     # Save-view ("export what the canvas shows"): the scene camera decides both
     # whether the option is applicable and which rect it would crop. The
@@ -707,21 +744,22 @@ def on_save_requested(controller) -> None:
         logger.error("MultiCompareController: no export dialog service wired")
         return
 
+    # Always render the preview with transparent empty areas: the dialog
+    # composites the chosen fill colour under alpha itself (so toggling Fill
+    # background or its colour updates the preview without a re-render), and
+    # the alpha channel answers whether filling anything is possible at all.
     preview = render_export_preview(
         controller,
         *native_size,
         background_color_from_settings(getattr(controller.store, "settings", None)),  # type: ignore[call-arg]  # width/height are unpacked from native_size
-        bool(
-            getattr(
-                getattr(controller.store, "settings", None),
-                "export_fill_background",
-                False,
-            )
-        ),
+        False,
     )
 
     controller.open_export_dialog(
-        dialog_state=export_dialog_state_kwargs(controller),
+        dialog_state=export_dialog_state_kwargs(
+            controller,
+            virtual_canvas_active=preview_has_transparency(preview),
+        ),
         preview_image=preview,
         suggested_filename=build_suggested_export_filename(controller),
         native_size=native_size,
