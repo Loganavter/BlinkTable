@@ -214,6 +214,49 @@ def test_live_applicator_puts_thickness_into_the_guide_set():
     assert span.line_width == pytest.approx(7.0)
 
 
+def test_live_applicator_point_type_resolves_guides_span():
+    from domain.types import Color, Point
+    from tabs.image_compare.canvas.features.guides.feature import (
+        apply_guides_object,
+    )
+    from tabs.image_compare.canvas.features.guides.scene.objects import (
+        GuidesSceneObject,
+    )
+    from ui.canvas_infra.scene.context import CanvasSceneApplyContext
+    from ui.canvas_infra.scene.models import CanvasSceneGraph
+
+    guides_object = GuidesSceneObject(
+        id="mag:guides",
+        kind="guides",
+        visible=True,
+        z_index=10,
+        source_center=Point(10.0, 20.0),
+        target_centers=(Point(70.0, 80.0),),
+        source_radius=5.0,
+        target_radii=(4.0,),
+        color=Color(255, 0, 0, 255),
+        thickness=7,
+    )
+    canvas, _calls = _live_canvas()
+    apply_guides_object(
+        CanvasSceneGraph(objects=(guides_object,)),
+        CanvasSceneApplyContext(
+            canvas=canvas, geometry_state=None, use_quick_overlay=True
+        ),
+    )
+    widget = SimpleNamespace(
+        runtime_state=SimpleNamespace(
+            _guide_sets=list(canvas.runtime_state._guide_sets)
+        )
+    )
+    (span,) = _resolve(widget)
+    assert (span.start_x, span.start_y) == pytest.approx((70.0, 80.0))
+    assert (span.end_x, span.end_y) == pytest.approx((10.0, 20.0))
+    assert span.start_radius == pytest.approx(4.0)
+    assert span.end_radius == pytest.approx(5.0)
+    assert span.line_width == pytest.approx(7.0)
+
+
 def test_export_applicator_puts_plan_thickness_into_the_guide_set():
     from ui.canvas_presentation.plan import (
         GuideSet,
