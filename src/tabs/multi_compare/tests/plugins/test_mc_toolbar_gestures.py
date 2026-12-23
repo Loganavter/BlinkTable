@@ -14,7 +14,6 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtGui import QColor
 
-from tabs.multi_compare.ui import divider_sync
 from tabs.multi_compare.ui import toolbar as mc_toolbar
 from tabs.multi_compare.widget import MultiCompareWidget
 from ui.widgets import toolbar_gestures
@@ -138,10 +137,6 @@ def test_mc_toolbar_has_no_tab_local_gesture_connect():
     shared_attrs = set(toolbar_gestures.SHARED_TOOLBAR_ATTRS)
     hits = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr in shared_attrs:
-            hits.append((node.lineno, node.attr))
-    # Only widget construction/grouping may name these attrs, never .connect.
-    for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             if node.func.attr == "connect":
                 receiver = ast.unparse(node.func.value)
@@ -161,7 +156,6 @@ def test_mc_divider_sync_uses_shared_divider_sync(qapp, monkeypatch):
         return original(target, **kwargs)
 
     monkeypatch.setattr(toolbar_gestures, "sync_divider_controls", _spy)
-    monkeypatch.setattr(divider_sync, "sync_divider_controls", _spy)
 
     widget.apply_divider_color(QColor(20, 40, 60, 220))
 

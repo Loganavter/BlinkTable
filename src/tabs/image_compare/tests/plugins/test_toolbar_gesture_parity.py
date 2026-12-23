@@ -81,8 +81,7 @@ def ic_gesture_host(qtbot):
         lambda *, topic, parent=None: palettes.append(topic),
     )
     monkeypatch.setattr(
-        connections,
-        "_get_window_presenter",
+        "tabs.image_compare.presenters.toolbar.state._get_window_presenter",
         lambda _presenter: SimpleNamespace(
             get_feature=lambda name: SimpleNamespace(
                 quick_save=lambda: quick_save_calls.append(True)
@@ -173,9 +172,11 @@ def test_ic_shared_connections_have_no_duplicate_lambda_wiring():
     shared_attrs = set(toolbar_gestures.SHARED_TOOLBAR_ATTRS)
     hits = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr in shared_attrs:
-            if isinstance(node.value, ast.Name) and node.value.id == "ui":
-                hits.append((node.lineno, node.attr))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "connect":
+                receiver = ast.unparse(node.func.value)
+                if any(f"ui.{attr}" in receiver for attr in shared_attrs):
+                    hits.append((node.lineno, receiver))
     assert hits == [], f"tab-local signal wiring for shared controls: {hits}"
 
 

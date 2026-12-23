@@ -4,6 +4,7 @@ import logging
 
 from domain.qt_adapters import ensure_visible_qcolor, qcolor_to_color
 from ui.canvas_infra.scene.widget_contract import CanvasFeatureToolbarBinding
+from ui.widgets import toolbar_gestures
 
 from tabs.image_compare.canvas.features.divider.commands.registry import (
     command_toggle_divider_visibility,
@@ -137,13 +138,12 @@ def sync_toolbar_state(presenter) -> None:
             viewport.view_state.is_horizontal,
             emit_signal=False,
         )
-    if hasattr(ui, "btn_divider_visible"):
-        ui.btn_divider_visible.setChecked(not divider_state.visible, emit_signal=False)
-    if hasattr(ui, "btn_divider_width"):
-        if ui.btn_divider_width.get_value() != divider_thickness:
-            ui.btn_divider_width.set_value(divider_thickness, emit=False)
-    if hasattr(ui, "btn_divider_color"):
-        ui.btn_divider_color.setUnderlineColor(ensure_visible_qcolor(divider_state.color))
+    toolbar_gestures.sync_divider_controls(
+        ui,
+        visible=divider_state.visible,
+        thickness=divider_thickness,
+        color=ensure_visible_qcolor(divider_state.color),
+    )
     # btn_magnifier_divider_width is the *magnifier's* internal divider, not the
     # global split line — must show the active magnifier's divider_color
     # (per-instance, auto-palette aware) like src/tabs/image_compare/canvas/features/magnifier/toolbar/sync.py:26,
@@ -188,9 +188,9 @@ def build_divider_toolbar_bindings() -> tuple[CanvasFeatureToolbarBinding, ...]:
         ),
         CanvasFeatureToolbarBinding(
             control_id="divider.visible",
-            on_toggled=lambda presenter, checked: command_toggle_divider_visibility(
+            on_toggled=lambda presenter, visible: command_toggle_divider_visibility(
                 ToolbarViewportAdapter(presenter),
-                not checked,
+                visible,
             ),
             sync_state=sync_toolbar_state,
         ),
