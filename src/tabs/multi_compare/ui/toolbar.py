@@ -9,6 +9,7 @@ from sli_ui_toolkit.i18n import translatable_text, translatable_tooltip
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.widgets import DEFER_CLICK_AWAIT_RIPPLE, Button, ThemedWidget
 from ui.widgets.scroll_value_button import ScrollValueButton
+from ui.widgets.toolbar_gestures import bind_toolbar_gestures
 
 from sli_ui_toolkit.i18n import tr
 from sli_ui_toolkit.managers import scaled_px
@@ -69,10 +70,6 @@ class MultiCompareToolbar(ThemedWidget, QWidget):
             ),
             defer_when_hidden=True,
         )
-        self.btn_divider_visible.toggled.connect(
-            lambda checked: self.divider_visible_toggled.emit(not checked)
-        )
-
         self.btn_divider_color = Button(
             Icon.DIVIDER_COLOR,
             show_underline=True,
@@ -88,8 +85,6 @@ class MultiCompareToolbar(ThemedWidget, QWidget):
             tr_func=_tr_with_default("tooltip.divider_color", "Divider color"),
             defer_when_hidden=True,
         )
-        self.btn_divider_color.clicked.connect(self.divider_color_clicked)
-
         self.btn_divider_width = ScrollValueButton(
             icon=Icon.GRID,
             min_value=0,
@@ -107,13 +102,6 @@ class MultiCompareToolbar(ThemedWidget, QWidget):
             ),
             defer_when_hidden=True,
         )
-        if hasattr(self.btn_divider_width, "valueChanged"):
-            self.btn_divider_width.valueChanged.connect(self.divider_width_changed)
-        if hasattr(self.btn_divider_width, "rightClicked"):
-            self.btn_divider_width.rightClicked.connect(
-                self._on_divider_width_right_clicked
-            )
-
         self.btn_add = Button(
             Icon.PHOTO,
             text=text,
@@ -155,8 +143,6 @@ class MultiCompareToolbar(ThemedWidget, QWidget):
             ),
             defer_when_hidden=True,
         )
-        self.btn_text_settings.clicked.connect(self.text_settings_clicked)
-
         self.btn_quick_save = Button(
             Icon.QUICK_SAVE,
             variant="surface",
@@ -176,8 +162,6 @@ class MultiCompareToolbar(ThemedWidget, QWidget):
             ),
             defer_when_hidden=True,
         )
-        self.btn_quick_save.clicked.connect(self.quick_save_clicked)
-
         # Host title bar owns app Settings/Help — keep widgets for wiring compat but hide.
         self.btn_settings = Button(
             Icon.SETTINGS, variant="surface", background_color=accent, parent=self
@@ -204,6 +188,23 @@ class MultiCompareToolbar(ThemedWidget, QWidget):
         layout.addWidget(self.btn_add, 1)
         layout.addWidget(self.action_group_container)
         self.layout_manager = MultiCompareLayoutManager(self)
+        self._bind_gestures()
+
+    def _dispatch_gesture(self, action: str, *args) -> None:
+        {
+            "divider.visible": self.divider_visible_toggled.emit,
+            "divider.color": self.divider_color_clicked.emit,
+            "divider.width": self.divider_width_changed.emit,
+            "text_settings": self.text_settings_clicked.emit,
+            "quick_save": self.quick_save_clicked.emit,
+        }[action](*args)
+
+    def _bind_gestures(self) -> None:
+        bind_toolbar_gestures(
+            self,
+            self._dispatch_gesture,
+            get_ui_mode=lambda: self._ui_mode,
+        )
 
     def _button_group(self, buttons) -> QWidget:
         container = QWidget(self)
@@ -220,10 +221,6 @@ class MultiCompareToolbar(ThemedWidget, QWidget):
         )
         self.btn_divider_width.setShowUnderline(self._ui_mode == "expert")
         self.layout_manager.apply_mode(mode)
-
-    def _on_divider_width_right_clicked(self) -> None:
-        if self._ui_mode == "expert":
-            self.divider_color_clicked.emit()
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)

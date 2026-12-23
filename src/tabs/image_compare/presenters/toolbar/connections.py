@@ -1,7 +1,12 @@
 # Audit-Meta: pattern=state-machine reason="single toolbar connections wiring — action->presenter bindings"
 import logging
+from functools import partial
 
 from tabs.host_helpers import MessageKind
+from ui.widgets.toolbar_gestures import (
+    bind_toolbar_gestures,
+    bind_topic_palette_entry_points,
+)
 
 from tabs.image_compare.events import (
     AnalysisSetChannelViewModeEvent,
@@ -150,10 +155,9 @@ def connect_signals(presenter):
     _connect_orientation_controls(presenter)
     _connect_mode_specific_controls(presenter)
     _connect_ui_manager_controls(presenter)
-    _connect_topic_palette_entry_points(presenter)
+    _connect_shared_gestures(presenter)
     _connect_session_comboboxes(presenter)
     _connect_image_load_buttons(presenter)
-    _connect_text_settings_button(presenter)
     _connect_save_buttons(presenter)
     _connect_font_flyout(presenter)
     _connect_magnifier_color_controls(presenter)
@@ -395,32 +399,6 @@ def _connect_mode_specific_controls(presenter):
                 checked,
             )
         )
-    if hasattr(ui, "btn_divider_visible"):
-        _track(presenter, ui.btn_divider_visible.toggled,
-            lambda checked: _invoke_toolbar_binding(
-                "divider.visible",
-                "on_toggled",
-                presenter,
-                checked,
-            )
-        )
-    if hasattr(ui, "btn_divider_color"):
-        _track(presenter, ui.btn_divider_color.clicked,
-            lambda: _invoke_toolbar_binding(
-                "divider.color",
-                "on_right_clicked",
-                presenter,
-            )
-        )
-    if hasattr(ui, "btn_divider_width"):
-        _track(presenter, ui.btn_divider_width.valueChanged,
-            lambda value: _invoke_toolbar_binding(
-                "divider.width",
-                "on_value_changed",
-                presenter,
-                value,
-            )
-        )
     if hasattr(ui, "btn_magnifier_orientation_simple"):
         _track(presenter, ui.btn_magnifier_orientation_simple.toggled,
             lambda checked: _invoke_toolbar_binding(
@@ -499,25 +477,67 @@ def _open_topic_palette(presenter, topic: str) -> None:
     parent = getattr(presenter, "main_window_app", None)
     if parent is None:
         widget = getattr(presenter, "widget", None)
-        parent = widget.window() if widget is not None else None
+        parent = widget.window() if widget is not None and hasattr(widget, "window") else None
     show_command_palette(topic=topic, parent=parent)
 
 
-def _connect_topic_palette_entry_points(presenter):
-    """Middle-click toolbar chrome → Find Action filtered by topic."""
-    ui = presenter.widget
+_SHARED_DIVIDER_BINDING_HOOKS = {
+    "divider.visible": "on_toggled",
+    "divider.color": "on_right_clicked",
+    "divider.width": "on_value_changed",
+}
 
-    def _bind(button, topic: str) -> None:
-        if button is None or not hasattr(button, "middleClicked"):
-            return
-        _track(presenter, button.middleClicked, lambda t=topic: _open_topic_palette(presenter, t))
 
-    _bind(getattr(ui, "btn_freeze", None), "magnifier")
-    _bind(getattr(ui, "btn_save", None), "export")
-    _bind(getattr(ui, "btn_quick_save", None), "export")
-    _bind(getattr(ui, "btn_record", None), "video")
-    _bind(getattr(ui, "btn_divider_visible", None), "divider")
-    _bind(getattr(ui, "btn_file_names", None), "labels")
+def _quick_save(presenter):
+    from tabs.image_compare.presenters.toolbar.state import _get_window_presenter
+
+    window_presenter = _get_window_presenter(presenter)
+    if window_presenter is not None and hasattr(window_presenter, "get_feature"):
+        export_presenter = window_presenter.get_feature("export")
+        if export_presenter is not None:
+            export_presenter.quick_save()
+
+
+def _dispatch_shared_gesture(presenter, action: str, *args) -> None:
+    if action == "text_settings":
+        presenter.ui_manager.transient.toggle_font_settings_flyout(
+            anchor_widget=presenter.widget.btn_text_settings
+        )
+        return
+    if action == "quick_save":
+        _quick_save(presenter)
+        return
+    hook = _SHARED_DIVIDER_BINDING_HOOKS.get(action)
+    if hook is not None:
+        _invoke_toolbar_binding(action, hook, presenter, *args)
+
+
+def _connect_shared_gestures(presenter):
+    """Shared IC/MC gesture matrix + image_compare-only topic entry points."""
+    track = partial(_track, presenter)
+    open_palette = partial(_open_topic_palette, presenter)
+    bind_toolbar_gestures(
+        presenter.widget,
+        partial(_dispatch_shared_gesture, presenter),
+        track=track,
+        open_palette=open_palette,
+        get_ui_mode=lambda: getattr(
+            getattr(getattr(presenter, "store", None), "settings", None),
+            "ui_mode",
+            "beginner",
+        ),
+    )
+    bind_topic_palette_entry_points(
+        presenter.widget,
+        {
+            "btn_freeze": "magnifier",
+            "btn_save": "export",
+            "btn_record": "video",
+            "btn_file_names": "labels",
+        },
+        track=track,
+        open_palette=open_palette,
+    )
 
 
 def _connect_session_comboboxes(presenter):
@@ -643,34 +663,16 @@ def _connect_image_load_buttons(presenter):
     _track(presenter, presenter.widget.btn_image1.clicked, lambda: open_image_dialog(presenter, 1))
     _track(presenter, presenter.widget.btn_image2.clicked, lambda: open_image_dialog(presenter, 2))
 
-def _connect_text_settings_button(presenter):
-    _track(presenter, presenter.widget.btn_text_settings.clicked,
-        lambda: presenter.ui_manager.transient.toggle_font_settings_flyout(
-            anchor_widget=presenter.widget.btn_text_settings
-        )
-    )
-
 def _connect_save_buttons(presenter):
     from tabs.image_compare.presenters.toolbar.state import _get_window_presenter
 
-    def _export_presenter():
+    def _on_save():
         window_presenter = _get_window_presenter(presenter)
         if window_presenter is not None and hasattr(window_presenter, "get_feature"):
-            return window_presenter.get_feature("export")
-        return None
+            export_presenter = window_presenter.get_feature("export")
+            if export_presenter is not None:
+                export_presenter.save_result()
 
-    def _on_quick_save():
-        export_presenter = _export_presenter()
-        if export_presenter is None:
-            return
-        export_presenter.quick_save()
-
-    def _on_save():
-        export_presenter = _export_presenter()
-        if export_presenter is not None:
-            export_presenter.save_result()
-
-    _track(presenter, presenter.widget.btn_quick_save.clicked, _on_quick_save)
     _track(presenter, presenter.widget.btn_save.clicked, _on_save)
 
 def _connect_font_flyout(presenter):

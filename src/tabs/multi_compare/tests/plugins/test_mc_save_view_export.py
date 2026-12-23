@@ -147,8 +147,9 @@ def test_export_dialog_state_kwargs_merges_the_save_view_fields():
     assert kwargs["save_view_available"] is True
     assert kwargs["view_rect"] == visible_view_rect(*NATIVE, 2.0)
     assert kwargs["view_native_size"] == (NATIVE[0] // 2, NATIVE[1] // 2)
-    # The historical dialog fields are still there.
-    assert kwargs["virtual_canvas_active"] is True
+    # The historical dialog fields are still there; without a rendered preview
+    # the virtual-canvas/fill-background gate fails closed.
+    assert kwargs["virtual_canvas_active"] is False
 
 
 def test_save_view_fields_fail_open_without_a_known_native_size():
