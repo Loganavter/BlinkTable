@@ -14,6 +14,7 @@ from domain.qt_adapters import ensure_visible_qcolor
 from domain.types import Color
 from tabs.multi_compare.models import DEFAULT_DIVIDER_COLOR_RGBA, MultiCompareDividerSettings
 from tabs.multi_compare.scene import actions
+from ui.widgets import toolbar_gestures
 
 #: Pure camera actions never touch divider settings (their reducers only
 #: replace zoom/pan), so syncing the divider toolbar per zoom/pan tick is
@@ -84,24 +85,14 @@ def run_queued_divider_toolbar_sync(widget) -> None:
 
 def _sync_divider_toolbar(widget) -> None:
     ds = widget.store.state.divider_settings
-    btn = widget.toolbar.btn_divider_visible
-    btn.blockSignals(True)
-    btn.setChecked(not ds.visible)
-    btn.blockSignals(False)
-    width_btn = widget.toolbar.btn_divider_width
-    if hasattr(width_btn, "get_value") and hasattr(width_btn, "set_value"):
-        ui_value = ds.thickness if ds.visible else 0
-        if width_btn.get_value() != ui_value:
-            width_btn.blockSignals(True)
-            width_btn.set_value(ui_value)
-            width_btn.blockSignals(False)
-    color = ensure_visible_qcolor(
-        ds.color_rgba, fallback=Color(*DEFAULT_DIVIDER_COLOR_RGBA)
+    toolbar_gestures.sync_divider_controls(
+        widget.toolbar,
+        visible=ds.visible,
+        thickness=ds.thickness,
+        color=ensure_visible_qcolor(
+            ds.color_rgba, fallback=Color(*DEFAULT_DIVIDER_COLOR_RGBA)
+        ),
     )
-    if hasattr(widget.toolbar.btn_divider_color, "setUnderlineColor"):
-        widget.toolbar.btn_divider_color.setUnderlineColor(color)
-    if hasattr(width_btn, "setUnderlineColor"):
-        width_btn.setUnderlineColor(color)
 
 
 def on_divider_visible_toggled(widget, visible: bool) -> None:
