@@ -289,6 +289,38 @@ def _composed_export(monkeypatch, *, fill_background: bool, size=(16, 8)):
     return pil_image, widget, captured
 
 
+def _read_saved_rgba(output: str, fmt: str) -> Image.Image:
+    """Read a saved alpha format back as RGBA.
+
+    Pillow has no JXL plugin on the app venv, so JXL uses the same
+    ``imagecodecs`` readback as ``test_mc_jxl_export.py``; readback is skipped
+    only when neither decoder can open the file.
+    """
+    if fmt != "JXL":
+        with Image.open(output) as saved:
+            return saved.convert("RGBA")
+    with open(output, "rb") as handle:
+        assert handle.read(2) == b"\xff\x0a", "not a JXL codestream"
+    try:
+        import imagecodecs
+        import numpy as np
+    except ImportError:
+        try:
+            with Image.open(output) as saved:
+                return saved.convert("RGBA")
+        except Exception:
+            pytest.skip("no JXL decoder available for readback")
+    try:
+        array = np.asarray(imagecodecs.imread(output))
+    except Exception:
+        pytest.skip("no JXL decoder available for readback")
+    if array.ndim != 3 or array.shape[2] < 3:
+        pytest.fail(f"unexpected decoded JXL shape: {array.shape}")
+    if array.shape[2] == 3:
+        return Image.fromarray(array, mode="RGB").convert("RGBA")
+    return Image.fromarray(array[..., :4], mode="RGBA")
+
+
 @pytest.mark.parametrize(
     "fmt", sorted(set(formats_with_alpha()) & set(writable_formats()))
 )
@@ -308,13 +340,12 @@ def test_compose_and_save_keep_alpha_when_fill_is_off(monkeypatch, tmp_path, fmt
         "background_color": (12, 34, 56, 255),
     }
     output = save_composite(pil_image, options)
-    with Image.open(output) as saved:
-        rgba = saved.convert("RGBA")
-        assert rgba.getpixel(gap)[3] == 0
-        assert all(
-            abs(a - b) <= 8
-            for a, b in zip(rgba.getpixel((2, 4))[:3], (200, 40, 40))
-        )
+    rgba = _read_saved_rgba(output, fmt)
+    assert rgba.getpixel(gap)[3] == 0
+    assert all(
+        abs(a - b) <= 8
+        for a, b in zip(rgba.getpixel((2, 4))[:3], (200, 40, 40))
+    )
 
 
 @pytest.mark.parametrize(
@@ -336,7 +367,6 @@ def test_compose_and_save_fill_the_gap_with_the_chosen_color(monkeypatch, tmp_pa
         "background_color": (12, 34, 56, 255),
     }
     output = save_composite(pil_image, options)
-    with Image.open(output) as saved:
-        pixel = saved.convert("RGBA").getpixel(gap)
-        assert all(abs(a - b) <= 8 for a, b in zip(pixel[:3], (12, 34, 56)))
-        assert pixel[3] == 255
+    pixel = _read_saved_rgba(output, fmt).getpixel(gap)
+    assert all(abs(a - b) <= 8 for a, b in zip(pixel[:3], (12, 34, 56)))
+    assert pixel[3] == 255
