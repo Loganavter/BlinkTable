@@ -304,7 +304,7 @@ class ImageGalleryTab(TabContract):
         w = self._widget
         if w is None:
             return []
-        # CONTAINER rows, not bare controls: ToolbarRowsSection clusters each
+        # CONTAINER rows, not bare controls: the canonical row builder clusters each
         # row's StrongFocus descendants by y, so a bare control (a single
         # widget with no focusable children) is an INERT row — focus_first/
         # focus_last return False and Up/Down never leave the filter. The

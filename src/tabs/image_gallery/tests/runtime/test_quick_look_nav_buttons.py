@@ -50,13 +50,13 @@ from tabs.image_gallery.tests.test_quicklook_strip import (
 from tabs.image_gallery.ui.quick_look import nav_section as nav
 
 
-@pytest.fixture(autouse=True)
 def _owned(widget) -> bool:
     from core.nav_surfaces import widget_owner_node
 
     return widget_owner_node(widget) is not None
 
 
+@pytest.fixture(autouse=True)
 def _restore_nav_modality():
     """Undo the app-wide input-modality flip every injected key causes."""
     manager = NavigationManager.get_instance()

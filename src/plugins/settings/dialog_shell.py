@@ -111,7 +111,7 @@ def create_scrollable_page():
     )
     # QScrollArea defaults to StrongFocus, so clicking empty space between
     # controls parks real Qt focus on the bare scroll container itself
-    # instead of any actual row/control. A NavigationSection registered on
+    # instead of any actual row/control. A canonical region registered on
     # the page (see pages/keyboard.py) only recognizes its own row widgets
     # via owns() — it never claims the scroll area, so arrow keys pressed
     # right after such a click go nowhere (NavigationManager finds no owner

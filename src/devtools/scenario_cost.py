@@ -89,6 +89,7 @@ KIND_GALLERY_POOL = "gallery_pool"
 # (``nav_key`` reports ``section:QuickLookNavSection``) and appears in
 # ``ui_nav_state.overlays[]``.
 OVERLAY_SECTION_NAME = "QuickLookNavSection"
+OVERLAY_SIGNAL_LAYERS = "layers"
 OVERLAY_SIGNAL_OVERLAYS = "nav_state.overlays"
 OVERLAY_SIGNAL_SECTIONS = "nav_state.sections"
 DEFAULT_TIMEOUT_S = 5.0
@@ -461,6 +462,18 @@ class ScenarioRunner:
                 first = overlays[0]
                 return True, (f"signal={OVERLAY_SIGNAL_OVERLAYS} "
                               f"overlay={first.get('widget')}")
+            layers = [l for l in result.get("layers") or [] if isinstance(l, dict)]
+            if any(
+                str(l.get("owner") or "") == "QuickLookOverlay"
+                or any(
+                    str(r.get("id") or "") == "quick-look"
+                    for r in (l.get("regions") or [])
+                    if isinstance(r, dict)
+                )
+                for l in layers
+            ):
+                return True, (f"signal={OVERLAY_SIGNAL_LAYERS} "
+                              "layer=QuickLookOverlay")
             sections = [s for s in result.get("sections") or [] if isinstance(s, dict)]
             if any(str(s.get("section") or "") == OVERLAY_SECTION_NAME for s in sections):
                 return True, (f"signal={OVERLAY_SIGNAL_SECTIONS} "

@@ -16,8 +16,8 @@ onboarding ``b_expert``). This is a reasoned exception to the app-wide
 value-edit contract (plan-nav-coverage-2026-10-19): there is no Enter edit
 mode here, the keyboard value path is the wheel and the Up-pill's
 Left/Right, and ``is_editing()`` always reports ``False`` so
-``ToolbarRowsSection`` keeps handing every arrow to ring navigation instead
-of the control.
+the canonical navigation rows keep handing every arrow to ring navigation
+instead of the control.
 
 The value pill is a separate preview, entered with Up; inside it only
 Left/Right change the value, a second Up leaves it upward to the control above,
@@ -227,12 +227,11 @@ class _ScrollValueFlyout(BaseFlyout):
         The pill's only content is a bare ``QLabel`` (``NoFocus``), so the
         toolkit's ``BaseFlyout.focus_first_child`` — which looks for a
         ``StrongFocus`` *descendant* — reports ``False``, and
-        ``ToolbarRowsSection``'s Up-into-flyout hand-off
-        (``extension_below(...).focus_first_child()``) silently fell back to
-        row navigation. That is exactly why Up could not enter the preview.
+        the canonical Up-into-flyout hand-off silently fell back to row
+        navigation. That is exactly why Up could not enter the preview.
         Focusing the shell keeps the toolkit's own ring paint
         (``BaseFlyout.paintEvent`` → ``_keyboard_focus`` + ``hasFocus``) and
-        ``_FlyoutNavigationSection.owns`` (flyout or descendant) intact.
+        the flyout layer's ownership intact.
         """
         from sli_ui_toolkit.managers import NavigationManager
 
@@ -374,8 +373,7 @@ class _ScrollValueFlyout(BaseFlyout):
         if anchor is not None:
             # The pill is always a preview: it never steals focus, so the ring
             # stays on the button and Up moves the keyboard into the pill.
-            # Декларативный side/mode/exit заданы на классе _ScrollValueFlyout
-            # (_nav_side/_nav_mode/_nav_exit, guide §9).
+            # Side is declared by the canonical flyout binding.
             self.show_aligned(
                 anchor,
                 anchor_point="top-center",

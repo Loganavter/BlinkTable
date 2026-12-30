@@ -85,7 +85,7 @@ def _canonical_rows(dialog):
     return rows
 
 
-def register_navigation(dialog) -> None:
+def declare_editor_navigation(dialog) -> None:
     """Declare the dialog's canonical rows region (idempotent)."""
     try:
         from core.nav_surfaces import declare_rows_surface
@@ -109,7 +109,7 @@ def register_navigation(dialog) -> None:
         pass
 
 
-def unregister_navigation(dialog) -> None:
+def undeclare_editor_navigation(dialog) -> None:
     """Drop the dialog's navigation region (idempotent)."""
     try:
         from core.nav_surfaces import undeclare

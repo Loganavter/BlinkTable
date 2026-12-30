@@ -38,8 +38,8 @@ from tabs.image_compare.plugins.video_editor.layout_geometry import (
 )
 from tabs.image_compare.plugins.video_editor.dialog.export import VideoEditorDialogExport
 from tabs.image_compare.plugins.video_editor.dialog.nav import (
-    register_navigation,
-    unregister_navigation,
+    declare_editor_navigation,
+    undeclare_editor_navigation,
 )
 from tabs.image_compare.plugins.video_editor.dialog.persistence import VideoEditorDialogPersistence
 from tabs.image_compare.plugins.video_editor.dialog.runtime import VideoEditorDialogRuntime
@@ -614,7 +614,7 @@ class VideoEditorDialog(ThemedDialog):
         # Register before the first show's focus work — the manager's own
         # deferred bootstrap then sees focus already inside the section and
         # skips. Idempotent: re-shows (raise/unminimize) re-register cleanly.
-        register_navigation(self)
+        declare_editor_navigation(self)
         # Title bar AFTER the dialog's modal row section: sections registered
         # after a modal section sit above its ceiling, so the bar keeps the
         # keyboard instead of the modal reclaim pulling focus back into the
@@ -643,7 +643,7 @@ class VideoEditorDialog(ThemedDialog):
         # Drop the nav section first: no late key may reach a section whose
         # owner is mid-teardown. Idempotent (the manager's destroyed-hook is
         # the backstop for WA_DeleteOnClose).
-        unregister_navigation(self)
+        undeclare_editor_navigation(self)
         unregister_dialog_title_bar_navigation(self)
         self._withdraw_find_actions()
         self.persistence.persist_export_settings()

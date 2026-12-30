@@ -11,18 +11,13 @@ representations (see ``value_format``), RGB ``SpinBox`` fields, a
 before/after preview chip and a recent-colors chip row
 (``RecentColorsRow``). Return/Enter accepts.
 
-Keyboard navigation: ``declare_navigation_rows`` registers the dialog's
-four interaction rows *by container* (``ToolbarRowsSection``), visual
-top→bottom — the SV/hue/alpha picker row (``_picker_container``), the
-value-fields row (``_fields_container``: field + format button + R/G/B/A
-spin boxes), the recent-color chips row (``_recents_row``) and the action
-buttons (``_actions_container``). Declared rows (not the zero-config
-``AutoNavigationSection``) are deliberate: the auto section claims *any*
-descendant (``owns`` is an ancestor fallback) and derives its rows from
-on-screen pixel clustering rather than the layout containers — so "every
-control is owned" was vacuous, and the walk was not tied to the dialog's
-rows. A declared row is owned iff it is one of the four, and the walk
-follows container order, not pixel clustering. The chips
+Keyboard navigation: the dialog declares one canonical rows region over
+its four interaction groups in visual top→bottom order — the SV/hue/alpha
+picker row (``_picker_container``), the value-fields row
+(``_fields_container``: field + format button + R/G/B/A spin boxes), the
+recent-color chip grid (``_recents_row`` visual rows) and the action
+buttons (``_actions_container``). The SV square declares ``VALUE_EDIT``
+and Enter enters its edit mode; the toolkit manager owns the row walk. The chips
 themselves are ``StrongFocus`` + ``FocusLayer`` ring (so Left/Right steps
 within the row); the SV square is ``StrongFocus`` too, but it stays a
 navigation stop until ``Enter`` explicitly enters its value-edit mode.
@@ -778,7 +773,7 @@ class ColorPickerDialog(ThemedDialog):
 
         A non-modal dialog that owns the keyboard must be *entered* through
         ``NavigationManager``'s extension registry: the opener's section
-        (``ToolbarRowsSection`` / ``AutoNavigationSection``) looks up
+        (canonical picker region) looks up
         ``extension_for(focused, "below")`` on Down and calls
         ``focus_first_child()`` on the linked widget. The pairing is
         registered by the dialog itself because the dialog is the only side
@@ -971,8 +966,8 @@ class ColorPickerDialog(ThemedDialog):
         root.setSpacing(0)
 
         # Row containers (not bare layouts) so each interaction band is one
-        # widget: ``declare_navigation_rows`` in __init__ registers these four
-        # containers as the picker's navigation rows, in this order.
+        # widget: the canonical picker rows region declared in __init__ walks
+        # these four groups in this order.
         self._picker_container = QWidget(self)
         self._actions_container = QWidget(self)
 

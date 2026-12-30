@@ -13,8 +13,6 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QWidget
 
-from sli_ui_toolkit.managers import NavigationManager
-
 
 def register_title_bar_navigation(dialog) -> None:
     """Declare the CSD title bar region (idempotent)."""

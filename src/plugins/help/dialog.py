@@ -1101,7 +1101,7 @@ class HelpDialog(ThemedDialog):
         Заменяет 116-строчный императивный обход с ручным findChildren-сортировкой
         на 15-строчный вызов через NavigationManager (Phase 5 plan_navigation_simplification).
         Идея как в Settings: секции уже зарегистрированы (help-sidebar/help-content),
-        их AutoNavigationSection._auto_rows() уже сканирует StrongFocus + сортировку.
+        их canonical auto-region уже сканирует StrongFocus + сортировку.
         """
         if generation is not None and generation != self._content_scroll_generation:
             # The host moved the content (TOC row, in-page anchor, search hit)

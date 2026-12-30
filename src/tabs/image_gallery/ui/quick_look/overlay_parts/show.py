@@ -166,7 +166,7 @@ def show_for(self, item, owner=None) -> None:
     except Exception:
         pass
     # The overlay owns its keys through the app's navigation model while it is
-    # visible: a ToolbarRowsSection over [strip row, action bar] — ←/→ move the
+    # visible: its canonical layer declares [header, strip row, action bar] — ←/→ move the
     # focus ring along a row, ↓/↑ cross the rows, Enter activates the focused
     # button (quick_look/nav_section.py). Registered LAST, after show_overlay()
     # has taken its own focus grab: register() lands the ring on the item

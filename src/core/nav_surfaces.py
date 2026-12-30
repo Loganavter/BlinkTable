@@ -614,15 +614,14 @@ def _reassert_surfaces() -> None:
 
 
 _BRIDGE: QObject | None = None
+_BRIDGE_APP: object | None = None
 
 
 class _FocusBridge(QObject):
-    def __init__(self) -> None:
+    def __init__(self, app) -> None:
         super().__init__()
         try:
-            app = QApplication.instance()
-            if app is not None:
-                app.focusChanged.connect(self._on_focus_changed)
+            app.focusChanged.connect(self._on_focus_changed)
         except Exception:
             pass
 
@@ -665,12 +664,19 @@ class _FocusBridge(QObject):
 
 
 def _ensure_bridge() -> None:
-    global _BRIDGE
+    global _BRIDGE, _BRIDGE_APP
+    app = QApplication.instance()
+    if app is None:
+        return
+    if _BRIDGE is not None and _BRIDGE_APP is app:
+        return
     if _BRIDGE is not None:
-        return
-    if QApplication.instance() is None:
-        return
-    _BRIDGE = _FocusBridge()
+        try:
+            _BRIDGE_APP.focusChanged.disconnect(_BRIDGE._on_focus_changed)
+        except Exception:
+            pass
+    _BRIDGE = _FocusBridge(app)
+    _BRIDGE_APP = app
 
 
 # Hook manager creation by ensuring the bridge lazily on first declaration.

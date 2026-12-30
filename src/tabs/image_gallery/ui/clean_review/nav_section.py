@@ -1,52 +1,9 @@
-"""Clean Review (S3) keyboard navigation — three real rows, modal edge.
+"""Clean Review (S3) keyboard navigation — canonical row regions.
 
-The overlay is a navigation **section** while it is visible, and the section is
-a ``ToolbarRowsSection`` (``sli_ui_toolkit/ui/managers/navigation_sections.py``)
-over the three rows the overlay already has, in visual top-to-bottom order:
-
-============  =========================================================
-row           controls (``owns`` = the row container)
-============  =========================================================
-header        close button (objectName clean_review_close, the header's
-              only focusable control, so the row *is* that button —
-              title/subtitle carry no focus; no inert container)
-item strip    per-item Restore buttons (objectName clean_review_restore)
-              and the informational more tile (clean_review_filmstrip_more)
-action bar    Restore all, Cancel and Move (clean_review_restore_all,
-              clean_review_cancel, clean_review_move)
-============  =========================================================
-
-``↑``/``↓`` cross rows, ``←``/``→`` step inside the current row (the toolkit
-section's own row-local step), and Enter/Space are never claimed here — the
-focused toolkit ``Button`` activates itself
-(``widgets/buttons/events.py::_activate_via_keyboard`` → the same ``clicked``
-path a mouse click takes). At the first/last row the vertical edge **wraps
-inside the overlay** (``↑`` on the header hands the ring to the action bar,
-``↓`` on the action bar back to the header) instead of yielding: a modal must
-not walk the ring onto the gallery grid behind the veil. The toolkit
-``NavigationManager``'s modal-edge consume stays the safety net for anything
-the wrap does not claim.
-
-The strip is rebuilt by ``populate.py`` on every repopulate (per-item
-``↩ Restore``, a triage flip, a reopen), so :func:`rows` re-reads the current
-containers on every call — it never caches a widget list. A rebuild that drops
-the focused widget hands the ring back to the strip
-(:func:`restore_after_rebuild`).
-
-``extra_keys`` stays empty on purpose: ``←``/``→`` are not intercepted by the
-manager and are re-delivered to the section by the overlay's own
-``keyPressEvent``. That is the same row step — the section is still the single
-owner — and it keeps the legacy modal contract (the manager only sees arrows,
-Tab/Backtab and ``extra_keys`` for this section).
-
-Register/unregister ride the overlay's show/close lifecycle
-(``clean_review/__init__.py``: registration at the end of ``show_for`` after
-``show_overlay()``; unregistration first thing in every close path — ``hide``,
-``hideEvent``, ``closeEvent``). Both are idempotent and fail-open. The close
-path hands the ring back to the widget that opened S3
-(:func:`remember_opener` / :func:`restore_opener_focus`, the Quick Look
-``focus_restore`` idiom), so a keyboard reader does not land back at the
-window's first focusable widget.
+The overlay's canonical layer declares its three visual rows (header close
+button, restore strip, action bar); the toolkit manager owns the row walk,
+vertical edge wrap, Tab ring inside the overlay and Escape close/pop.  This
+module keeps the opener-return and rebuild-focus helpers.
 """
 
 from __future__ import annotations
@@ -54,7 +11,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QWidget
 
-from sli_ui_toolkit.managers import NavigationManager, ToolbarRowsSection
 from sli_ui_toolkit.ui.managers.nav_graph import focus_reason
 
 #: Overlay attribute holding the registered section (idempotent register).

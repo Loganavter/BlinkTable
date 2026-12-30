@@ -1,22 +1,9 @@
-"""Keyboard ownership for the Ask AI surface (flyout and sidebar hosts).
+"""Canonical keyboard ownership for the Ask AI surface (flyout and sidebar).
 
-The surface is not a single control column: the question row (field +
-include-images toggle) sits above a one-button-per-exchange history list. The
-section models exactly that shape with the toolkit's row primitives:
-
-* rows, visual top to bottom = the host's chrome rows (the sidebar's ✕), the
-  question row, then every live history row button;
-* ``←``/``→`` stay inside the question row (field ↔ toggle, with the toolkit's
-  caret-at-boundary yield so the caret is never stolen mid-text);
-* ``↓``/``↑`` step question row ↔ history entry ↔ history entry;
-* edges **wrap inside the ask surface** instead of yielding — the flyout is a
-  popup over the gallery grid, so yielding would hand the ring to a card behind
-  it while the flyout stays up.
-
-One section per visible host: ``AskAiFlyout`` registers itself on show and
-drops on hide; ``AskAiSidebar`` does the same. ``register`` is idempotent and
-takes ownership away from a previously visible host (the same surface cannot be
-claimed twice — see ``docs/dev/CONTRACTS.md`` "One owner per section").
+The surface's chrome rows, question row and history row buttons are declared
+as a canonical rows region with wrapping vertical edges; the toolkit manager
+owns key routing.  ``register``/``unregister`` follow the host's visibility
+lifecycle and keep the last visible host active.
 """
 
 from __future__ import annotations

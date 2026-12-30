@@ -21,8 +21,6 @@ logger = logging.getLogger(APP_LOGGER_NAME)
 
 def register_app_shell_navigation(window: "QWidget") -> None:
     """Declare title bar, tab strip, and session picker regions on *window*."""
-    from core.nav_surfaces import declare_toolbar_navigation
-
     # 1. CSD title bar (topmost region).
     title_bar = getattr(window, "_custom_title_bar", None)
     if title_bar is not None:

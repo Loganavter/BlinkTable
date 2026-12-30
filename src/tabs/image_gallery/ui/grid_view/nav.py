@@ -159,7 +159,7 @@ def ensure_card_visible(view, card) -> None:
 def focus_card(view, card, reason=None) -> bool:
     """Grant keyboard focus to *card* (or header Button) and reveal it.
 
-    *reason* (a ``NavigationSection.focus_first/focus_last`` grant) wins;
+    *reason* (a canonical focus grant) wins;
     otherwise the ring modality comes from
     ``NavigationManager.current_focus_reason()`` — never a literal
     ``OtherFocusReason``.

@@ -1,69 +1,11 @@
-"""Quick Look keyboard navigation — the toolkit's own rows, nothing bespoke.
-Audit-Meta: pattern=state-machine reason="one navigation section for one panel: row model, ownership (including the overlay container), header/strip crossing, focus restore across strip rebuilds and the modality rules share a single section state; splitting the crossing helpers out would fork how focus is placed"
+"""Quick Look keyboard navigation — canonical row regions.
 
-The panel is a navigation **section** while it is visible, and the section is a
-``ToolbarRowsSection`` (``sli_ui_toolkit/ui/managers/navigation_sections.py``)
-over the three rows the panel already has, in visual top-to-bottom order:
-
-============  =========================================================
-row           controls (``owns`` = the row container)
-============  =========================================================
-header        the ✕ close button (``quicklook_close``) — the header's
-              only focusable control, so the row *is* that button, the
-              same single-control-row idiom Clean Review's header uses
-              (``clean_review/nav_section.py``). It stays in the title
-              layout; declaring it as a row is what makes it owned.
-filmstrip     the per-item thumb ``Button`` (``overlay._strip_row``)
-action bar    Set as source / Reject / Delete (``overlay._action_bar``)
-============  =========================================================
-
-Audit ``inv-nav-coverage-audit-2026-10-19`` rank 4: the ✕ used to sit outside
-every declared row (arrow-unreachable), and the ``‹``/``›`` circles + SOURCE
-inset thumb were unowned overlay children (a duplicate cursor and an inert
-``StrongFocus`` stop). Circles and inset are now ``NoFocus`` by written decision
-(``overlay_build/build.py``); the ✕ is this third row.
-
-* ``←``/``→`` move the **focus ring** along the current row — the section's
-  own row-local step, so the cursor IS the app's single cursor vocabulary (the
-  toolkit ``FocusLayer``). The picture does not move; ``Enter`` shows the
-  focused item. Same cursor-vs-applied idiom the adaptive tab bar pins
-  (``tests/contracts/test_navigation_graph.py::test_tab_strip_left_right_requires_enter``).
-* The ``‹``/``›`` circles are **click-only prev/next**: a click walks the
-  series (``nav._walk_for_nav_button`` → ``overlay._walk``, the same seam the
-  ring/plate fall-through press uses) and re-pins the ring to the picture now
-  shown. They are not a mouse duplicate of ``←``/``→``: a mouse has no
-  ``Enter`` step, and the ql-nav-rows wave's ring-step wiring (#381) made the
-  circles a dead control that also dropped the ring (live 2026-10-22).
-* ``↓``/``↑`` cross between the three rows, so the action row's three buttons
-  (**Set as source** / **Reject** / **Delete**) are reached with ``↓`` then
-  ``←``/``→``, and the ✕ with ``↑`` from the strip.
-* ``Enter`` and the space bar are never claimed here: the focused toolkit
-  ``Button`` activates itself (``widgets/buttons/events.py::_activate_via_keyboard``
-  → the same ``clicked`` → ``_switch`` path a mouse click takes).
-* Arrows cannot reach the gallery grid behind the veil: the panel declares
-  :attr:`QuickLookNavSection.modal` (``True``), so the toolkit
-  ``NavigationManager`` treats it as a modal ceiling while it is visible —
-  every arrow, the section's ``extra_keys`` and Tab/Backtab are routed into the
-  panel, and a foreign focus steal is pulled back (``_reclaim_modal_focus``).
-  Inside the panel the row edges **wrap** (``↑`` at the header hands the ring to
-  the action bar, ``↓`` there hands it back to the header) instead of yielding
-  to a neighbouring section; the manager's modal-edge consume stays as the
-  safety net for whatever the wrap does not claim.
-
-The strip is rebuilt whenever its fingerprint changes — ranks re-stamped by the
-analysis pass, a triage flip, a theme/scale change (``strip/helpers.py::
-_strip_fingerprint``; a plain step takes the selection-only fast path and
-touches no widgets) — and that full rebuild replaces the thumb widgets. So the
-focused thumb is snapshotted by ``gallery_path``, the identity
-``strip/rebuild.py`` stamps on every thumb and the identity
-``grid_view/nav.py::_focus_snapshot`` uses for cards, before the churn, and
-restored at the strip's per-populate sync point
-(``strip/rebuild.py::ensure_strip_scroll``).
-
-Register/unregister ride the panel's show/close lifecycle
-(``overlay_parts/show.py``, ``overlay_parts/lifecycle.py``); both are idempotent
-and fail-open, and the close path still hands focus back to the opener card
-(``quick_look/focus_restore.py``).
+The panel is a ``TopLevelInWindowOverlay`` whose canonical layer declares
+three visual rows (header close button, filmstrip row, action bar).  The
+toolkit manager routes arrows within/between rows, wraps the vertical edges,
+and pops the layer on Escape; horizontal Left/Right on the close button enters
+the strip through a declared caret callback.  The remaining module helpers
+keep the focus snapshot/restore and thumb lookup used across strip rebuilds.
 """
 
 from __future__ import annotations
