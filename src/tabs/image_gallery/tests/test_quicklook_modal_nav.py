@@ -1,25 +1,24 @@
-"""Quick Look declares a **modal** nav section — the keyboard cannot leave the veil.
+"""Quick Look declares a **modal** canonical layer — keyboard cannot leave the veil.
 
 The panel owns the gallery window's keyboard while it is visible: the toolkit
-``NavigationManager`` reads ``QuickLookNavSection.modal`` (``True``) and then
+``NavigationManager`` sees the overlay's canonical layer (kind ``popup``/``modal``
+from ``TopLevelInWindowOverlay``) and then
 
-* routes every arrow key, the section's ``extra_keys`` and Tab/Backtab into the
-  panel (``navigation_manager.py`` ``eventFilter`` modal-ceiling block);
-* consumes an arrow at the panel's edge instead of yielding to a section behind
-  the veil (the old panel-local Up/Down edge-consume is gone — it lived in
-  ``QuickLookNavSection.navigate`` lines 341-345 and was the workaround this
-  test file replaces);
-* pulls focus back inside the panel when a foreign widget steals it
-  (``_reclaim_modal_focus``).
+* routes every arrow key and Tab/Backtab into the panel (the manager's layer
+  policy);
+* keeps an arrow at the panel's edge inside the veil (the ``quick-look`` region
+  declares wrap edges instead of yielding to a region behind the veil);
+* pulls focus back inside the panel when a foreign widget steals it (the
+  toolkit's layer focus reclaim).
 
 The grid behind the veil is represented by a plain stand-in focusable widget in
-the same window plus a ``_NeighbourSection`` registered *before* the panel: the
-window focus chain then really contains a widget outside the overlay, so Tab and
-a programmatic ``setFocus`` are honest leaks on an un-modal panel.
+the same window plus a stand-in legacy page section registered *before* the
+panel: the window focus chain then really contains a widget outside the overlay,
+so Tab and a programmatic ``setFocus`` are honest leaks on an un-modal panel.
 
 Runs offscreen (no Xvfb): the real ``QuickLookOverlay`` + the real
 ``NavigationManager``, keys delivered through ``QApplication.sendEvent`` to the
-focused widget, so the whole manager → section → widget path is exercised.
+focused widget, so the whole manager → layer/region → widget path is exercised.
 """
 
 from __future__ import annotations
@@ -55,7 +54,7 @@ def _series(tmp_path, n: int = 4) -> list[GalleryItem]:
 
 
 class _NeighbourSection:
-    """A stand-in page section registered before the panel (the grid behind)."""
+    """A stand-in legacy page section registered before the panel (the grid)."""
 
     def __init__(self, widget) -> None:
         self._widget = widget
@@ -80,9 +79,9 @@ def _open_with_page(qtbot, tmp_path, n: int = 4, current: int = 2):
 
     The stand-in is a real, focusable widget in the SAME window as the overlay —
     the window focus chain therefore contains a target outside the veil, which
-    is what makes a Tab/``setFocus`` leak observable offscreen. A stand-in
-    section is registered before the panel so a yielded arrow has a neighbour
-    to walk onto (the grid-behind-the-veil shape).
+    is what makes a Tab/``setFocus`` leak observable offscreen. A legacy
+    stand-in section is registered before the panel so a yielded arrow has a
+    neighbour to walk onto (the grid-behind-the-veil shape).
     """
     items = _series(tmp_path, n)
     overlay = _make_overlay(qtbot)
@@ -132,9 +131,10 @@ def _inside(overlay, widget) -> bool:
 
 
 def test_the_panel_declares_modal(qtbot, tmp_path) -> None:
-    """The section reads ``modal is True`` — the toolkit is told about the veil.
+    """The overlay pushes a modal/popup canonical layer — the veil owns keys.
 
-    Falsified by: dropping the ``modal`` property from ``QuickLookNavSection``.
+    Falsified by: dropping the overlay's canonical layer (the manager then has
+    no top layer owning the veil).
     """
     overlay, _items, _page = _open_with_page(qtbot, tmp_path)
     section = nav.section_of(overlay)
@@ -166,10 +166,10 @@ def test_tab_never_leaves_the_overlay(qtbot, tmp_path) -> None:
 def test_a_foreign_focus_grab_is_pulled_back(qtbot, tmp_path) -> None:
     """A programmatic steal to a widget behind the veil is reclaimed.
 
-    ``OtherFocusReason`` is exactly the programmatic steal the manager's
-    ``_reclaim_modal_focus`` is written for (a ``Mouse``/``Popup`` reason is the
-    panel's own grab). Falsified by: no ``modal`` declaration — nothing pulls
-    focus back and it stays on the page widget.
+    ``OtherFocusReason`` is exactly the programmatic steal the toolkit layer
+    focus reclaim is written for (a ``Mouse``/``Popup`` reason is the panel's
+    own grab). Falsified by: no modal layer — nothing pulls focus back and it
+    stays on the page widget.
     """
     overlay, _items, page = _open_with_page(qtbot, tmp_path)
     page.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -220,7 +220,7 @@ def test_arrows_at_the_panel_edge_never_hand_off_to_the_page(qtbot, tmp_path) ->
 
 
 def test_escape_with_focus_inside_closes_the_panel(qtbot, tmp_path) -> None:
-    """Esc is not an arrow and not in ``extra_keys`` — native close still works.
+    """Esc is not an arrow and the layer does not claim it — native close works.
 
     Regression shield for the modal declaration: if the manager swallowed Esc
     the panel would become unclosable from the keyboard.

@@ -269,9 +269,8 @@ def _reset_theme_manager():
 def _reset_navigation_manager():
     """``NavigationManager`` is a process-wide toolkit singleton; isolate tests.
 
-    ``tests/test_navigation_manager.py`` installs a test instance as
-    ``NavigationManager._instance`` and never restores it. The leaked manager
-    keeps an active section that intercepts arrow keys, so a later tab test's
+    A leaked manager instance (for example from a failed test setup) keeps an
+    app-wide event filter that intercepts arrow keys, so a later tab test's
     ``Key_Down`` never reaches the widget's own handler (session-picker header →
     recent-items handoff), which fails only in combined runs. Reset the singleton
     around every test.

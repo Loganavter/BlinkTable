@@ -1,17 +1,14 @@
-"""Multi-compare navigation registration + lifecycle (keyboard-nav plan D1).
+"""Multi-compare navigation declaration + lifecycle (keyboard-nav plan D1).
 
 Pins the host contract the keyboard-navigation guide documents for
-multi_compare (§6D) but no test covered: ``on_activated`` registers ONE
-``ToolbarRowsSection`` over the rows ``[toolbar, footer]`` (tag
-``multi-compare``) with the shell widget as owner, and both
-``on_deactivated`` and ``dispose`` unregister it.
+multi_compare (§6D) but no test covered: ``on_activated`` declares ONE
+canonical ``multi-compare`` region over the rows ``[toolbar, footer]`` with the
+shell widget as owner, and both ``on_deactivated`` and ``dispose`` undeclare it.
 
-Introspection is public wherever the toolkit offers it —
-``nav_graph.snapshot()`` for graph membership, ``NavigationManager``
-``should_intercept`` for row ownership — plus one isolated private access
-for the tag/rows identity (the public snapshot carries neither). The rows
-ORDER (toolbar above footer) is proven behaviorally: a real Down-traversal
-from a toolbar button must land in the footer.
+Introspection uses canonical helpers — ``widget_region_id`` /
+``widget_owner_node`` for ownership and ``iter_node_controls`` for the declared
+controls. The rows ORDER (toolbar above footer) is proven behaviorally: a real
+Down-traversal from a toolbar button must land in the footer.
 """
 
 from __future__ import annotations
@@ -84,8 +81,8 @@ def test_activation_registers_toolbar_and_footer_section(qapp, monkeypatch):
     tab = MultiCompareTab()
     page = tab.create_page(None, _context(core))
     tab.on_activated(_context(core))
-    # The host shows the page when the tab becomes current; ownership lookups
-    # (ToolbarRowsSection.owns) filter on row visibility, so mirror that.
+    # The host shows the page when the tab becomes current; canonical row
+    # controls filter on row visibility, so mirror that.
     page.show()
     QTest.qWait(50)
     try:

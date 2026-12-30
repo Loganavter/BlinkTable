@@ -1,11 +1,12 @@
 """Key delivery through the app's own keyboard navigation (write side).
 
 A key the *user* presses reaches the window that holds OS focus and then travels
-through the app's own filters, where ``NavigationManager``'s sections and each
-surface's ``keyPressEvent`` decide what it means. ``press_keys`` does none of
-that: it aims one event at one widget (right for a canvas, whose shortcuts are
-not in the focus chain), so "the key reached the control" and "the key went
-nowhere" look identical to a client.
+through the app's own filters, where the toolkit ``NavigationManager`` routes
+canonical layers/regions/controls and each surface's ``keyPressEvent`` decides
+what it means. ``press_keys`` does none of that: it aims one event at one
+widget (right for a canvas, whose shortcuts are not in the focus chain), so
+"the key reached the control" and "the key went nowhere" look identical to a
+client.
 
 This module is the write half: it delivers keys the way the running app receives
 a real press and reports what happened, per key. It also owns the direct
@@ -17,16 +18,17 @@ both paths need.
   or the element named by ``anchor`` (focused first, with the app's own
   focus-reason policy, so the keyboard ring behaves as it would for a human);
 * the **window** is the anchor's own top-level window, not always the main one:
-  a dialog (Settings, Help) registers its own sections and keeps its own focus
-  chain, so measuring its routing requires driving *its* window (``window_source``
-  in the result says which one was driven);
+  a dialog (Settings, Help) declares its own base surface and keeps its own
+  focus chain, so measuring its routing requires driving *its* window
+  (``window_source`` in the result says which one was driven);
 * the window is made OS-active first (``activated`` in the result): an inactive
   window receives no keys from a real keyboard at all, and the manager's filter
   is inert without that;
-* every step reports the layer that took the key — ``section:<name>`` (a
-  navigation section acted), ``focus`` (Qt moved focus, no section), ``surface``
-  (the widget/surface's own handler took it without moving focus), ``unhandled``
-  (the key was lost) — plus Qt's own ``accepted`` bit and the focus/owner change.
+* every step reports the layer that took the key — ``section:<region-id>`` (the
+  historical wire label for the canonical region/layer that acted), ``focus``
+  (Qt moved focus, no declared region), ``surface`` (the widget/surface's own
+  handler took it without moving focus), ``unhandled`` (the key was lost) — plus
+  Qt's own ``accepted`` bit and the focus/owner change.
 
 The model being measured is described in :mod:`core.control.nav_state`.
 Live-only, GUI-thread only.
@@ -172,12 +174,13 @@ def press_keys_into(
 def _anchor_window(element: Element | None, fallback: Any) -> tuple[Any, str]:
     """The window a key aimed at *element* must be measured in.
 
-    A dialog is its own top-level window: its navigation sections are registered
-    against it and its focus chain is its own. Delivering to the injected main
-    window instead made a dialog-anchored key report the *main* window's section
-    (live 2026-10-20: a Down anchored at the Settings dialog's keyboard-page
-    filter was handled by ``section:SessionPickerSection``, so the routing half
-    of ``spec.nav.coverage`` could not be measured on a dialog).
+    A dialog is its own top-level window: its base surface and regions are
+    declared against it and its focus chain is its own. Delivering to the
+    injected main window instead made a dialog-anchored key report the *main*
+    window's region (live 2026-10-20: a Down anchored at the Settings dialog's
+    keyboard-page filter was handled by the main window's session-picker
+    region, so the routing half of ``spec.nav.coverage`` could not be measured
+    on a dialog).
 
     Returns ``(window, source)`` where ``source`` is ``"anchor"`` (the anchor's
     own top-level), ``"main"`` (no anchor — the historical delivery target) or
@@ -255,13 +258,14 @@ def _snapshot(
 def _verdict(before: dict[str, Any], after: dict[str, Any]) -> str:
     """Which layer took the key — derived, never guessed.
 
-    ``section:<name>`` — a navigation section acted (the owner changed, or the
-    keyboard-granted widget moved through a section's own ``navigate()``);
-    ``focus`` — Qt moved focus without a section (Qt's own traversal);
+    ``section:<region-id>`` — a canonical declared region acted (the owning
+    region id changed, or the keyboard-granted widget moved through the
+    manager's row walk; the prefix is the wire label kept for compatibility);
+    ``focus`` — Qt moved focus without a declared region (Qt's own traversal);
     ``surface`` — the receiving widget/surface accepted the key without a focus
-    change (its own ``keyPressEvent`` ran: an overlay walking its series, a
-    button activating on Enter); ``unhandled`` — the key was ignored and nothing
-    changed, i.e. a real key here would be lost.
+    change (its own ``keyPressEvent`` ran: a button activating on Enter);
+    ``unhandled`` — the key was ignored and nothing changed, i.e. a real key
+    here would be lost.
     """
     if after["owner"] != before["owner"]:
         return f"section:{after['owner'] or before['owner'] or 'none'}"
@@ -288,12 +292,13 @@ def deliver_nav_keys(
     The event goes to the widget that holds what a user's key would reach — the
     window's focus widget (or the element named by ``element_id``, which is
     focused first) — and travels through the app's own event filters, so
-    ``NavigationManager``'s sections and each surface's ``keyPressEvent`` take
-    part in the decision exactly as they do for a human. Nothing is aimed at a
-    single widget behind the routing (that is ``press_keys target=``).
+    ``NavigationManager``'s canonical layers/regions and each surface's
+    ``keyPressEvent`` take part in the decision exactly as they do for a human.
+    Nothing is aimed at a single widget behind the routing (that is
+    ``press_keys target=``).
 
     An anchored key is delivered to the anchor's **own** top-level window (a
-    dialog has its own sections and focus chain); ``window_source`` in the
+    dialog has its own base surface and focus chain); ``window_source`` in the
     result says which window was driven — ``"anchor"``, ``"main"`` (no anchor:
     the historical target) or ``"main-fallback"`` (the anchor's window vanished).
     """

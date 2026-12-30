@@ -3,14 +3,14 @@
 - ``Enter`` on a colour-carrying control opens the picker (``ColorSwatch`` —
   the in-scope widget that owns a ``QColor``; no ``ScrollValueButton``
   consumer carries one, see DONE.md);
-- the picker registers a row section (``declare_navigation_rows``) over its
-  four interactive rows — picker (SV/hue/alpha), value fields, recent-colour
-  chips and action buttons, in visual top→bottom order;
+- the picker declares a canonical ``color-picker`` region over its four
+  interactive rows — picker (SV/hue/alpha), value fields, recent-colour chips
+  and action buttons, in visual top→bottom order;
 - ``Enter``/``Space`` activate a chip, ``Enter`` activates the action button;
 - ``Esc`` closes the picker and returns focus to the opener.
 
-Falsification (recorded in DONE.md): without the ``declare_navigation_rows``
-call the picker has no section — ``focus_section_for_owner`` returns False and
+Falsification (recorded in DONE.md): without the canonical region declaration
+the picker owns no controls — ``widget_region_id`` returns ``None`` and
 ``test_picker_arrows_traverse_rows_in_visual_order`` is red.
 """
 
@@ -238,7 +238,6 @@ def test_picker_arrows_traverse_rows_in_visual_order(qapp, store, host):
             "Up returns to the chips row"
         )
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
 
 
@@ -251,7 +250,6 @@ def test_picker_action_button_activates_on_enter(qapp, store, host):
         qapp.processEvents()
         assert dialog.result() == dialog.DialogCode.Accepted
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
 
 
@@ -290,7 +288,6 @@ def test_picker_declares_four_rows_and_owns_only_them(qapp, store, host):
         )
         assert all(spec.owns(chip) for chip in dialog._recents_row.live_chips())
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
 
 
@@ -320,7 +317,6 @@ def test_picker_every_control_is_owned_through_a_declared_row(qapp, store, host)
             f"interactive controls outside the four declared rows: {outside_rows}"
         )
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
 
 
@@ -380,7 +376,6 @@ def test_picker_down_walk_visits_rows_in_visual_y_order(qapp, store, host):
         ys = [_global_center(widget).y() for _row, widget in visited]
         assert ys == sorted(ys), f"Down walked against y order: {ys}"
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
 
 
@@ -417,7 +412,6 @@ def test_picker_up_walk_returns_up_the_rows(qapp, store, host):
             dialog._picker_container.isAncestorOf(w) for w in visited
         ), "Up from the actions row must reach the picker row"
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
 
 
@@ -448,7 +442,6 @@ def test_picker_recents_row_moves_left_right_within_one_visual_row(qapp, store, 
             "Left must step back to the previous chip in the same row"
         )
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
 
 
@@ -537,7 +530,6 @@ def test_sv_square_is_owned_and_reachable_from_the_picker_row(qapp, store, host)
             "Left must step back onto the square"
         )
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
 
 
@@ -562,7 +554,6 @@ def test_arrows_while_navigating_never_change_the_colour(qapp, store, host):
                 f"{Qt.Key(key).name} changed the picker colour while navigating"
             )
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
 
 
@@ -620,7 +611,6 @@ def test_enter_starts_edit_mode_where_wasd_and_arrows_move_the_crosshair(
         # The picker colour tracks the crosshair live, before commit.
         assert _color_sv(dialog) == pytest.approx(_sv_state(sv), abs=1e-4)
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
 
 
@@ -657,7 +647,6 @@ def test_enter_commits_the_edited_value_and_leaves_edit_mode(qapp, store, host):
             "after commit Right must step the row, not edit the square"
         )
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
 
 
@@ -695,7 +684,6 @@ def test_escape_reverts_to_the_value_captured_on_entering_edit_mode(
             "second Esc, from navigation mode)"
         )
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
 
 
@@ -772,5 +760,4 @@ def test_keyboard_focus_paints_the_shared_ring_and_mouse_focus_does_not(
             "the square's own 8 px corner radius must be passed to the ring"
         )
     finally:
-        NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()

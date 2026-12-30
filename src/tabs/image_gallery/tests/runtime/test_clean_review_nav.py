@@ -1,16 +1,15 @@
-"""Clean Review (S3) keyboard navigation — real rows over the real overlay.
+"""Clean Review (S3) keyboard navigation — canonical rows over the real overlay.
 
-The overlay is a modal ``ToolbarRowsSection`` (``ui/clean_review/nav_section.py``)
-over the three rows it already has, top to bottom: header (✕), item strip
-(per-item ``↩ Restore`` buttons + the informational ``+N more`` tile) and the
-action bar (Restore all / Cancel / Move). ``↓``/``↑`` cross rows, ``←``/``→``
-step inside a row, Enter/Space activate the focused toolkit ``Button``, the
-vertical edges wrap inside the veil, and closing returns the ring to the
-opener.
+The overlay's canonical layer declares three rows (``ui/clean_review/nav_section.py``),
+top to bottom: header (✕), item strip (per-item ``↩ Restore`` buttons + the
+informational ``+N more`` tile) and the action bar (Restore all / Cancel / Move).
+``↓``/``↑`` cross rows, ``←``/``→`` step inside a row, Enter/Space activate the
+focused toolkit ``Button``, the vertical edges wrap inside the veil, and closing
+returns the ring to the opener.
 
 Every test runs over the real ``CleanReviewOverlay`` and the real
 ``NavigationManager``, offscreen; keys go through ``QApplication.sendEvent`` to
-the focused widget so the whole manager → section → widget path is exercised.
+the focused widget so the whole manager → layer/region → widget path is exercised.
 Each test carries a ``Falsified by:`` note naming the code whose removal turns
 it red — these are regression pins, not implementation restatements.
 """
@@ -24,7 +23,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
-from sli_ui_toolkit.managers import NavigationManager, ToolbarRowsSection
+from sli_ui_toolkit.managers import NavigationManager
 from sli_ui_toolkit.widgets import Button
 
 from tabs.image_gallery.tests.test_clean_review_parity import (
@@ -165,9 +164,8 @@ def test_down_walks_header_then_strip_then_actions_and_wraps(qtbot, tmp_path):
 def test_left_right_walk_the_strip_row(qtbot, tmp_path):
     """Left/Right step between the per-item Restore buttons of the strip.
 
-    Falsified by: not re-delivering horizontal arrows to the section
-    (``CleanReviewOverlay.keyPressEvent``) or an extra_keys-only design that
-    never reaches ``ToolbarRowsSection.navigate``.
+    Falsified by: dropping horizontal row routing from the canonical region or
+    an activation-only control shape that never reaches the manager's row walk.
     """
     overlay, _owner = _open(qtbot, tmp_path, n=4)
     restores = _restore_buttons(overlay)
@@ -188,9 +186,9 @@ def test_left_right_walk_the_strip_row(qtbot, tmp_path):
 def test_enter_on_close_activates_it_and_returns_focus_to_the_opener(qtbot, tmp_path):
     """Enter on ✕ closes S3 and the ring goes back to the opener widget.
 
-    Falsified by: a section that claims Return (the Button never activates), a
-    close path that does not unregister, or ``unregister`` forgetting
-    ``restore_opener_focus``.
+    Falsified by: a region/control that claims Return activation (the Button
+    never activates), a close path that does not unregister, or ``unregister``
+    forgetting ``restore_opener_focus``.
     """
     overlay, owner = _open(qtbot, tmp_path)
     parent = overlay.parentWidget()
@@ -209,7 +207,7 @@ def test_enter_on_close_activates_it_and_returns_focus_to_the_opener(qtbot, tmp_
 
     _press(Qt.Key.Key_Return)
     assert not overlay.isVisible(), "Enter on ✕ must close S3"
-    assert nav.section_of(overlay) is None, "the close path must unregister the section"
+    assert nav.section_of(overlay) is None, "the close path must drop the canonical layer"
     assert QApplication.focusWidget() is opener, (
         f"focus must return to the opener, got {_name(QApplication.focusWidget())}"
     )
@@ -253,7 +251,7 @@ def test_a_new_item_set_replaces_the_row_model(qtbot, tmp_path):
     """Populate with a new item set re-derives rows instead of caching them.
 
     Falsified by: storing the strip row once in ``__init__``/``register`` — the
-    section would keep navigating the deleted strip after the rebuild.
+    canonical region would keep navigating the deleted strip after the rebuild.
     """
     overlay, owner = _open(qtbot, tmp_path, n=2)
     old_strip = overlay._strip_row
@@ -282,8 +280,8 @@ def test_a_new_item_set_replaces_the_row_model(qtbot, tmp_path):
 def test_boundary_down_never_reaches_a_host_section_behind_the_veil(qtbot, tmp_path):
     """A host section on the page behind S3 receives no arrow while it is up.
 
-    Falsified by: dropping ``modal`` (the manager then hands the edge arrow to
-    the page section) or a boundary that returns/forwards to a neighbour.
+    Falsified by: dropping S3's modal layer (the manager then hands the edge
+    arrow to the page section) or a boundary that returns/forwards to a neighbour.
     """
     overlay, _owner = _open(qtbot, tmp_path)
     parent = overlay.parentWidget()

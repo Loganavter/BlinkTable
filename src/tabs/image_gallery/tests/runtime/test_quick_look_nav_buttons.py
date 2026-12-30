@@ -18,7 +18,7 @@ whole manager → section → widget path runs):
 * ``↓``/``↑`` walk those rows and wrap inside the veil, so the ✕ is reachable
   from the strip and ``Enter``/``Space`` dismiss the panel (the toolkit
   ``Button`` activates itself — the section never claims Return/Space);
-* closing restores the opener's focus and unregisters the section;
+* closing restores the opener's focus and pops the panel's canonical layer;
 * ``‹``/``›`` and the SOURCE inset are explicitly **NoFocus** click-only
   affordances: Left/Right already walk the preview cursor ring, so a second
   focus stop for the same movement would be inert duplication, and the inset is
@@ -39,7 +39,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from sli_ui_toolkit.managers import NavigationManager, ToolbarRowsSection
+from sli_ui_toolkit.managers import NavigationManager
 
 from tabs.image_gallery.models import GalleryItem, Mode
 from tabs.image_gallery.tests.test_quicklook_strip import (
@@ -209,12 +209,12 @@ def test_no_strong_focus_widget_lives_outside_the_declared_rows(qtbot, tmp_path)
 def test_down_up_walk_header_strip_actions_and_wrap_inside_the_veil(qtbot, tmp_path) -> None:
     """↓/↑ visit close → strip → action bar and wrap without leaving the veil.
 
-    A stand-in page widget + section are registered *before* the panel, so a
-    boundary that yielded to a neighbour would really move focus out of the
-    veil (the shape ``test_quicklook_modal_nav.py`` uses).
+    A stand-in page widget + legacy page section are registered *before* the
+    panel, so a boundary that yielded to a neighbour would really move focus out
+    of the veil (the shape ``test_quicklook_modal_nav.py`` uses).
 
-    Falsified by: dropping the third (header) row, or removing the wrap from
-    ``QuickLookNavSection.navigate`` — Up on the strip then stops at the strip
+    Falsified by: dropping the third (header) row, or turning the region's
+    vertical edge wrap into a yield — Up on the strip then stops at the strip
     (or yields to the page) and the ✕ is unreachable from the keyboard.
     """
     overlay, _items = _open(qtbot, tmp_path)
@@ -264,9 +264,10 @@ def test_enter_on_the_close_button_dismisses_and_restores_the_opener(qtbot) -> N
     Uses the real ``ImageGalleryWidget`` so the close path is the production one:
     ``dismiss`` → ``hide`` → ``unregister`` → focus back to the opening card.
 
-    Falsified by: a section that claims Return/Space (the toolkit Button never
-    activates), a ✕ that is not a row (arrows cannot reach it), or a close path
-    that leaves the section registered / the ring on the floor.
+    Falsified by: a region/control that claims Return/Space (the toolkit
+    Button never activates), a ✕ that is not a row (arrows cannot reach it), or
+    a close path that leaves the panel's canonical layer registered / the ring
+    on the floor.
     """
     from tabs.image_gallery.widget import ImageGalleryWidget
 
@@ -308,7 +309,7 @@ def test_enter_on_the_close_button_dismisses_and_restores_the_opener(qtbot) -> N
     _press(Qt.Key.Key_Return)
     QTest.qWait(20)
     assert not overlay.isVisible(), "Enter on ✕ must dismiss Quick Look"
-    assert nav.section_of(overlay) is None, "the close path must unregister"
+    assert nav.section_of(overlay) is None, "the close path must pop the layer"
     assert not any(
         node.owner is overlay for node in NavigationManager.get_instance().layers
     )
@@ -318,10 +319,11 @@ def test_enter_on_the_close_button_dismisses_and_restores_the_opener(qtbot) -> N
 
 
 def test_space_also_activates_the_close_button(qtbot, tmp_path) -> None:
-    """Space is the Button's second activation key — the section never claims it.
+    """Space is the Button's second activation key — the layer never claims it.
 
-    Falsified by: adding ``Return``/``Enter``/``Space`` to ``extra_keys`` (the
-    manager would then route activation to the section instead of the Button).
+    Falsified by: giving the panel's layer an activation capability for
+    ``Return``/``Enter``/``Space`` (the manager would then route activation to
+    the layer instead of the toolkit Button).
     """
     overlay, _items = _open(qtbot, tmp_path)
     section = nav.section_of(overlay)
@@ -387,12 +389,12 @@ def test_tab_never_lands_on_the_source_inset_or_a_circle(qtbot, tmp_path) -> Non
 
 
 def test_overlay_container_is_claimed_so_a_click_does_not_kill_the_arrows(qtbot, tmp_path):
-    """Clicking the panel focuses the overlay; the section must own that.
+    """Clicking the panel focuses the overlay; the canonical layer must own that.
 
     Live 2026-10-20: click inside Quick Look -> focus on ``QuickLookOverlay``
-    (``owned_by_section: null``) -> the first arrow re-entered at the ✕ and the
-    next one was eaten by the ✕'s own surface ("arrows do not work after a
-    click"). Falsified by: removing ``QuickLookNavSection.owns``.
+    (unowned) -> the first arrow re-entered at the ✕ and the next one was eaten
+    by the ✕'s own surface ("arrows do not work after a click"). Falsified by:
+    dropping the canonical overlay layer's ownership of the panel container.
     """
     overlay, _items = _open(qtbot, tmp_path)
     section = getattr(overlay, nav.SECTION_ATTR)
@@ -412,9 +414,8 @@ def test_overlay_container_is_claimed_so_a_click_does_not_kill_the_arrows(qtbot,
 def test_arrow_from_the_close_button_enters_the_strip(qtbot, tmp_path):
     """The ✕ is a single-control header row; left/right must not dead-end on it.
 
-    Falsified by: removing the header-row branch in
-    ``QuickLookNavSection.navigate`` (Right then reports ``surface`` and the
-    focus never moves).
+    Falsified by: removing the close button's declared caret callback (Right
+    then leaves focus on the ✕ or reports unhandled and the focus never moves).
     """
     overlay, _items = _open(qtbot, tmp_path)
     close_btn = getattr(overlay, "_close_btn")

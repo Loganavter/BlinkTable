@@ -28,17 +28,23 @@ from _platform_capabilities import requires_af_unix
 
 CARD = {"id": "gallery#0/grid.t0@workspace.image_gallery", "role": "card",
         "visible": True, "enabled": True}
-#: The Quick Look overlay's *navigation* signal — the section it registers while
-#: visible (``nav_key`` reports it as ``section:QuickLookNavSection``). The
+#: The Quick Look overlay's *navigation* signal — the canonical layer it pushes
+#: while visible (``owner=QuickLookOverlay``, region id ``quick-look``). The
 #: overlay frame itself carries no role, and its preview canvas is not always a
 #: visible+enabled ``canvas`` row, so neither is a reliable open signal.
 OVERLAY_NAV_STATE = {
-    "sections": [{"section": "QuickLookNavSection", "owner": "QuickLookOverlay"}],
+    "layers": [
+        {
+            "owner": "QuickLookOverlay",
+            "kind": "popup",
+            "regions": [{"id": "quick-look"}],
+        }
+    ],
     "overlays": [{"widget": "QuickLookOverlay", "element_id": None}],
 }
-#: What a *closed* overlay looks like: the section is unregistered on close and
-#: no overlay widget is visible.
-NO_OVERLAY_NAV_STATE = {"sections": [], "overlays": []}
+#: What a *closed* overlay looks like: its canonical layer is popped on close
+#: and no overlay widget is visible.
+NO_OVERLAY_NAV_STATE = {"layers": [], "overlays": []}
 
 
 class _Recorder:
@@ -105,7 +111,7 @@ def _overlay_script() -> dict[str, list[object]]:
         "ui_click": [{"clicked": True, "id": CARD["id"]}],
         "ui_nav_state": [NO_OVERLAY_NAV_STATE, OVERLAY_NAV_STATE],
         "nav_key": [{"activated": True,
-                     "steps": [{"handled": "section:QuickLookNavSection"}]}],
+                     "steps": [{"handled": "section:quick-look"}]}],
         "capture_live": [{"path": "/artifacts/live.png", "method": "screen_grab",
                           "rhi_layers": 1, "size": [800, 600]}],
     }
@@ -380,7 +386,7 @@ def test_wait_polls_back_off_and_are_clamped_to_the_deadline(tmp_path):
 
 def test_overlay_opens_on_a_nav_state_overlay_signal(tmp_path):
     script = _overlay_script()
-    script["ui_nav_state"] = [{"sections": [],
+    script["ui_nav_state"] = [{"layers": [],
                                "overlays": [{"widget": "QuickLookOverlay"}]}]
     client, report = _run(script, tmp_path)
     step = next(s for s in report.steps if s.name == "wait_for:overlay")
@@ -390,15 +396,17 @@ def test_overlay_opens_on_a_nav_state_overlay_signal(tmp_path):
     assert client.methods.count("ui_elements") == 1, "the card read, not a canvas"
 
 
-def test_overlay_opens_on_the_quicklook_navigation_section(tmp_path):
+def test_overlay_opens_on_the_quicklook_navigation_layer(tmp_path):
     script = _overlay_script()
-    script["ui_nav_state"] = [{"sections": [{"section": "QuickLookNavSection"}],
-                               "overlays": []}]
+    script["ui_nav_state"] = [{
+        "layers": [{"owner": "QuickLookOverlay", "regions": [{"id": "quick-look"}]}],
+        "overlays": [],
+    }]
     _client, report = _run(script, tmp_path)
     step = next(s for s in report.steps if s.name == "wait_for:overlay")
     assert step.status == "ok"
-    assert "signal=nav_state.sections" in step.detail
-    assert "QuickLookNavSection" in step.detail
+    assert "signal=layers" in step.detail
+    assert "QuickLookOverlay" in step.detail
 
 
 def test_overlay_is_blocked_only_when_neither_nav_signal_exists(tmp_path):

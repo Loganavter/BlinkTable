@@ -1,24 +1,24 @@
-"""Clean Review (S3) declares a **trap-only modal** nav section.
+"""Clean Review (S3) declares a **modal** canonical layer.
 
-S3 has no bespoke keyboard navigation yet (a later wave). What it must do now is
-declare modality: while the overlay is visible, no arrow, Tab or Backtab may
-reach the gallery behind the veil, and a stolen focus is pulled back. That is the
-toolkit ``NavigationManager``'s modal ceiling, and this file pins the wiring:
+While the overlay is visible, no arrow, Tab or Backtab may reach the gallery
+behind the veil, and a stolen focus is pulled back. That is the toolkit
+``NavigationManager``'s layer policy, and this file pins the wiring:
 
-* ``ui/clean_review/nav_section.py`` provides ``CleanReviewNavSection``
-  (``modal``/``owns``/``navigate``/``focus_first``/``focus_last``/``extra_keys``)
-  with idempotent ``register``/``unregister``;
+* ``ui/clean_review/nav_section.py`` supplies ``layer_regions`` (header close,
+  restore strip, action bar) on the overlay's canonical layer, with idempotent
+  ``register``/``unregister``;
 * ``CleanReviewOverlay.show_for`` registers it AFTER ``show_overlay()`` (the
   overlay's own focus grab lands first);
 * ``hide``/``hideEvent``/``closeEvent`` unregister it (idempotent, fail-open), so
   every close path — Esc, ✕, Cancel, move-end, card-click-to-QL and the tab
-  dismiss — leaves the navigation graph;
-* Esc stays native (not an arrow, not in ``extra_keys``), so it keeps closing S3.
+  dismiss — leaves the canonical navigation graph;
+* Esc stays native (not an arrow and not claimed by the layer), so it keeps
+  closing S3.
 
 The gallery behind the veil is represented by a plain focusable widget in the
 same window: the window focus chain then really contains a target outside the
 overlay, so a Tab or a programmatic ``setFocus`` is an honest leak without the
-section.
+layer.
 
 Runs headless (``QT_QPA_PLATFORM=offscreen``).
 """
@@ -153,7 +153,7 @@ def test_arrows_and_a_foreign_grab_stay_inside(qtbot, tmp_path) -> None:
 
 
 def test_escape_closes_from_the_overlay_and_from_inside_it(qtbot, tmp_path) -> None:
-    """Esc is native (not an arrow, not in ``extra_keys``) from any focus state."""
+    """Esc is native (not an arrow and not claimed by the layer) from any focus state."""
     overlay, owner, _page = _open(qtbot, tmp_path)
     assert _inside(overlay, QApplication.focusWidget())
     _send_key(QApplication.focusWidget(), Qt.Key.Key_Escape)
@@ -177,7 +177,7 @@ def test_close_unregisters_and_reopen_registers_exactly_once(qtbot, tmp_path) ->
 
     overlay.hide()
     QApplication.processEvents()
-    assert nav.section_of(overlay) is None, "the close path must unregister S3"
+    assert nav.section_of(overlay) is None, "the close path must drop S3's layer"
     assert not any(node.owner is overlay for node in manager.layers)
 
     overlay.show_for(owner)

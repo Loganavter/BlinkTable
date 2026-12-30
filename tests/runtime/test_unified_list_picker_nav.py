@@ -123,7 +123,6 @@ def _make_picker(
 
 
 def _teardown(qapp, host, picker, host_section=None) -> None:
-    manager = NavigationManager.get_instance()
     try:
         picker.hide()
     except RuntimeError:
@@ -134,7 +133,6 @@ def _teardown(qapp, host, picker, host_section=None) -> None:
 
     undeclare(picker.panel_left)
     undeclare(picker.panel_right)
-    manager.unregister(picker)
     picker.deleteLater()
     host.close()
     host.deleteLater()

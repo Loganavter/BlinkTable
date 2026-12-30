@@ -96,14 +96,13 @@ def unregister_dialog_title_bar_navigation(dialog: QDialog) -> None:
 
 
 def register_dialog_auto_navigation(dialog: QWidget, rows, *, tag: str = "dialog-rows"):
-    """Own a dialog's controls as one keyboard-navigation section (idempotent).
+    """Declare a dialog's controls as one canonical region (idempotent).
 
     Rows are the dialog's controls in visual order: Down/Up walk them,
     Left/Right move inside a row, Return/Enter activate the focused control.
-    Call after :func:`decorate_dialog` and AFTER
-    :func:`register_dialog_title_bar_navigation` so the title bar stays the
-    topmost section (Down from the bar enters the first row, Up from the first
-    row yields back to the bar).
+    The title-bar region uses priority -100 and this body region priority 0 on
+    the same dialog base surface, so Down from the bar enters the first row and
+    Up from the first row returns to the bar.
 
     Implementation lives in ``shared_toolkit.ui.dialog_rows_navigation``
     (CSD decoration and row navigation are separate concerns — file-size

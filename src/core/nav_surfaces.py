@@ -175,8 +175,22 @@ def _root_state(
         root.installEventFilter(filt)
         state.filter = filt
         reg[key] = state
+        manager_ref = manager
+
+        def _forget_root(_obj=None, k=key, m=manager_ref, r=reg):
+            gone = r.pop(k, None)
+            if gone is not None:
+                gone.entries.clear()
+                gone.node = None
+            try:
+                # Force the toolkit's stale-layer prune now that the owner's
+                # C++ side is gone, so no dead base layer lingers until a read.
+                m.layers
+            except Exception:
+                pass
+
         try:
-            root.destroyed.connect(lambda _obj=None, k=key: reg.pop(k, None))
+            root.destroyed.connect(_forget_root)
         except Exception:
             pass
     elif surface_owner is not None and state is not None:
@@ -351,17 +365,6 @@ def _entry_edges(
     return edges
 
 
-def _unique_region_id(state: _RootState, entry: _Entry) -> str:
-    base = entry.region_id or entry.tag or type(entry.owner).__name__
-    ids = {other.region_id for other in state.entries.values() if other is not entry}
-    if base not in ids:
-        return base
-    suffix = 2
-    while f"{base}-{suffix}" in ids:
-        suffix += 1
-    return f"{base}-{suffix}"
-
-
 def refresh_surface(root: QWidget) -> None:
     if not _valid(root):
         return
@@ -425,6 +428,22 @@ def _ensure_entry_visible(owner: QWidget, root: QWidget) -> None:
         pass
 
 
+def _drop_entry(owner_key: int, root: QWidget) -> None:
+    """Forget one destroyed region owner and refresh its root surface."""
+    try:
+        manager = _manager()
+        reg = getattr(manager, "_host_nav_surface_registry", None)
+        if not isinstance(reg, dict):
+            return
+        state = reg.get(id(root))
+        if state is None or state.entries.pop(owner_key, None) is None:
+            return
+        if _valid(root):
+            refresh_surface(root)
+    except Exception:
+        pass
+
+
 def declare_rows_surface(
     owner: QWidget,
     rows: Sequence[Any] | Callable[[], Sequence[Any]],
@@ -474,6 +493,13 @@ def declare_rows_surface(
             priority=priority,
         )
         state.entries[key] = entry
+        if owner is not target_root:
+            try:
+                owner.destroyed.connect(
+                    lambda _obj=None, k=key, r=target_root: _drop_entry(k, r)
+                )
+            except Exception:
+                pass
     handle = NavigationSurfaceHandle(owner, tag, target_root)
     entry.handle = handle
     _ensure_entry_visible(owner, target_root)
@@ -543,12 +569,6 @@ def undeclare(owner: QWidget) -> None:
         entry = state.entries.pop(id(owner), None)
         if entry is not None:
             roots.append(state.root)
-            try:
-                node = state.node
-                if node is not None and node.owner is not None:
-                    pass
-            except Exception:
-                pass
     for root in roots:
         refresh_surface(root)
 
@@ -677,10 +697,6 @@ def _ensure_bridge() -> None:
             pass
     _BRIDGE = _FocusBridge(app)
     _BRIDGE_APP = app
-
-
-# Hook manager creation by ensuring the bridge lazily on first declaration.
-_orig_declare_rows_surface = declare_rows_surface
 
 
 def _init_bridge_on_import() -> None:

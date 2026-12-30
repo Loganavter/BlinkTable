@@ -611,15 +611,15 @@ class VideoEditorDialog(ThemedDialog):
     def showEvent(self, event):
         super().showEvent(event)
 
-        # Register before the first show's focus work — the manager's own
-        # deferred bootstrap then sees focus already inside the section and
-        # skips. Idempotent: re-shows (raise/unminimize) re-register cleanly.
+        # Declare before the first show's focus work — the manager's own
+        # deferred bootstrap then sees focus already inside the dialog region
+        # and skips. Idempotent: re-shows (raise/unminimize) redeclare cleanly.
         declare_editor_navigation(self)
-        # Title bar AFTER the dialog's modal row section: sections registered
-        # after a modal section sit above its ceiling, so the bar keeps the
-        # keyboard instead of the modal reclaim pulling focus back into the
-        # rows. Down from the bar enters the first row via the section's own
-        # Down fallback (see shared_toolkit.ui.decorate_dialog).
+        # The title bar region (priority -100) sits above the dialog body rows
+        # (priority 0) on the same base surface, so the bar keeps the keyboard
+        # instead of focus being reclaimed into the body. Down from the bar
+        # enters the first body row and Up from the first row returns to the
+        # bar through the declared cross-region edges (core.nav_surfaces).
         register_dialog_title_bar_navigation(self)
 
         # Children (the timeline) install their own window event filters during

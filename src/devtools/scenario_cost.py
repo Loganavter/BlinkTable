@@ -31,9 +31,9 @@ can only lower that number, never raise it.
 The Quick Look overlay is resolved through the navigation model, not a role: its
 frame is a plain widget and its preview canvas is not reliably a visible+enabled
 ``canvas`` row (live 2026-10-20: a ``role="canvas"`` wait polled 139 times and
-blocked). While visible the overlay registers ``QuickLookNavSection`` (``nav_key``
-reports ``section:QuickLookNavSection``) and shows up in ``ui_nav_state.overlays[]``;
-the step detail records which signal fired.
+blocked). While visible the overlay pushes its canonical layer owned by
+``QuickLookOverlay`` (with a ``quick-look`` region) and shows up in
+``ui_nav_state.overlays[]``; the step detail records which signal fired.
 
 Protocol choice: **one persistent connection**, one request id per call,
 newline-delimited JSON ``{"id","method","params"}`` ->
@@ -85,13 +85,11 @@ KIND_GALLERY_POOL = "gallery_pool"
 # ``role="canvas"`` element: the overlay frame is a plain widget with no role,
 # and its preview canvas is not reliably visible+enabled at open time (measured
 # live 2026-10-20: 139 polls, then blocked). What is observable is the
-# navigation model — the panel registers ``QuickLookNavSection`` while visible
-# (``nav_key`` reports ``section:QuickLookNavSection``) and appears in
+# canonical navigation model — the panel pushes its ``QuickLookOverlay`` layer
+# (region id ``quick-look``) while visible and appears in
 # ``ui_nav_state.overlays[]``.
-OVERLAY_SECTION_NAME = "QuickLookNavSection"
 OVERLAY_SIGNAL_LAYERS = "layers"
 OVERLAY_SIGNAL_OVERLAYS = "nav_state.overlays"
-OVERLAY_SIGNAL_SECTIONS = "nav_state.sections"
 DEFAULT_TIMEOUT_S = 5.0
 DEFAULT_WAIT_TIMEOUT_MS, DEFAULT_POLL_MS = 15_000, 100
 #: Poll growth: ``--poll-ms`` is the first interval, ×1.5 up to this cap.
@@ -452,9 +450,10 @@ class ScenarioRunner:
         """``wait_for {overlay open}``: poll ``ui_nav_state`` for the panel.
 
         Two signals are read from one reply, in order: an open row in
-        ``overlays[]``, else the ``QuickLookNavSection`` the panel registers
-        while visible. The step detail records which one fired, so a live run
-        says what the probe actually observed rather than assuming a role.
+        ``overlays[]``, else the canonical ``QuickLookOverlay`` layer (or its
+        ``quick-look`` region) while visible. The step detail records which one
+        fired, so a live run says what the probe actually observed rather than
+        assuming a role.
         """
         def observe(result: dict) -> tuple[bool, str]:
             overlays = [r for r in result.get("overlays") or [] if isinstance(r, dict)]
@@ -474,11 +473,7 @@ class ScenarioRunner:
             ):
                 return True, (f"signal={OVERLAY_SIGNAL_LAYERS} "
                               "layer=QuickLookOverlay")
-            sections = [s for s in result.get("sections") or [] if isinstance(s, dict)]
-            if any(str(s.get("section") or "") == OVERLAY_SECTION_NAME for s in sections):
-                return True, (f"signal={OVERLAY_SIGNAL_SECTIONS} "
-                              f"section={OVERLAY_SECTION_NAME}")
-            return False, (f"no overlay row and no {OVERLAY_SECTION_NAME} "
+            return False, ("no overlay row and no QuickLookOverlay layer "
                            "in ui_nav_state")
         self._poll("wait_for:overlay", {}, observe,
                    lambda detail: f"blocked:overlay timeout after "

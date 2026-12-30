@@ -111,15 +111,15 @@ def create_scrollable_page():
     )
     # QScrollArea defaults to StrongFocus, so clicking empty space between
     # controls parks real Qt focus on the bare scroll container itself
-    # instead of any actual row/control. A canonical region registered on
-    # the page (see pages/keyboard.py) only recognizes its own row widgets
-    # via owns() — it never claims the scroll area, so arrow keys pressed
-    # right after such a click go nowhere (NavigationManager finds no owner
-    # and yields to native QAbstractScrollArea scrolling instead of routing
-    # into the section). NavigationManager's own click-realign path already
-    # exists to land focus on the nearest real control after a click on
-    # non-focusable padding — but only fires when the scroll container
-    # itself can't out-compete it for focus first.
+    # instead of any actual row/control. A canonical region declared on the
+    # page (see pages/keyboard.py) only lists its declared row controls — it
+    # never claims the scroll area, so arrow keys pressed right after such a
+    # click go nowhere (NavigationManager finds no declared control/region and
+    # yields to native QAbstractScrollArea scrolling instead of routing into
+    # the region). NavigationManager's own click-realign path already exists to
+    # land focus on the nearest real control after a click on non-focusable
+    # padding — but only fires when the scroll container itself can't
+    # out-compete it for focus first.
     page.scroll_area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     return page, page.content_layout
 

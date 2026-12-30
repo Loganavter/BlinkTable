@@ -322,7 +322,7 @@ def test_history_rows_and_question_row_are_nav_owned(qtbot):
     from core.nav_surfaces import widget_region_id
 
     assert widget_region_id(sidebar._close_btn) == "gallery-ask"
-    assert widget_region_id(surface.question_row) in (None, "gallery-ask")
+    assert widget_region_id(surface.question_row) == "gallery-ask"
     assert widget_region_id(surface._edit) == "gallery-ask"
     buttons = surface.history_row_buttons()
     assert len(buttons) == 2
@@ -405,7 +405,7 @@ def test_toolbar_ai_toggle_is_owned_by_the_toolbar_section(qtbot):
         root=widget.window() or widget,
     )
     try:
-        assert widget_region_id(button) is None or widget_region_id(button) == "gallery-toolbar-test"
+        assert widget_region_id(button) == "gallery-toolbar-test"
         assert widget_region_id(widget.toolbar) == "gallery-toolbar-test"
     finally:
         handle.unregister()
