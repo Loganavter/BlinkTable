@@ -1,16 +1,15 @@
-"""Clean Review (S3) keyboard navigation — real rows over the real overlay.
+"""Clean Review (S3) keyboard navigation — canonical rows over the real overlay.
 
-The overlay is a modal ``ToolbarRowsSection`` (``ui/clean_review/nav_section.py``)
-over the three rows it already has, top to bottom: header (✕), item strip
-(per-item ``↩ Restore`` buttons + the informational ``+N more`` tile) and the
-action bar (Restore all / Cancel / Move). ``↓``/``↑`` cross rows, ``←``/``→``
-step inside a row, Enter/Space activate the focused toolkit ``Button``, the
-vertical edges wrap inside the veil, and closing returns the ring to the
-opener.
+The overlay's canonical layer declares three rows (``ui/clean_review/nav_section.py``),
+top to bottom: header (✕), item strip (per-item ``↩ Restore`` buttons + the
+informational ``+N more`` tile) and the action bar (Restore all / Cancel / Move).
+``↓``/``↑`` cross rows, ``←``/``→`` step inside a row, Enter/Space activate the
+focused toolkit ``Button``, the vertical edges wrap inside the veil, and closing
+returns the ring to the opener.
 
 Every test runs over the real ``CleanReviewOverlay`` and the real
 ``NavigationManager``, offscreen; keys go through ``QApplication.sendEvent`` to
-the focused widget so the whole manager → section → widget path is exercised.
+the focused widget so the whole manager → layer/region → widget path is exercised.
 Each test carries a ``Falsified by:`` note naming the code whose removal turns
 it red — these are regression pins, not implementation restatements.
 """
@@ -24,7 +23,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
-from sli_ui_toolkit.managers import NavigationManager, ToolbarRowsSection
+from sli_ui_toolkit.managers import NavigationManager
 from sli_ui_toolkit.widgets import Button
 
 from tabs.image_gallery.tests.test_clean_review_parity import (
@@ -32,6 +31,12 @@ from tabs.image_gallery.tests.test_clean_review_parity import (
     _make_overlay,
 )
 from tabs.image_gallery.ui.clean_review import nav_section as nav
+
+
+def _owned(widget) -> bool:
+    from core.nav_surfaces import widget_owner_node
+
+    return widget_owner_node(widget) is not None
 
 
 @pytest.fixture(autouse=True)
@@ -105,8 +110,7 @@ def test_section_is_the_toolkit_row_section_with_every_control_owned(qtbot, tmp_
     overlay, _owner = _open(qtbot, tmp_path, n=9)  # 9 > cap → +N tile exists
     section = nav.section_of(overlay)
     assert section is not None
-    assert isinstance(section, ToolbarRowsSection), "rows must be the toolkit section"
-    assert section.modal is True
+    assert section.kind in ("popup", "modal")
 
     registered = nav.rows(overlay)
     assert registered == [overlay._close_btn, overlay._strip_row, overlay._action_bar]
@@ -115,22 +119,22 @@ def test_section_is_the_toolkit_row_section_with_every_control_owned(qtbot, tmp_
     controls = overlay.findChildren(Button)
     assert controls, "the real overlay must expose its buttons"
     for control in controls:
-        assert section.owns(control), f"{_name(control)} is not owned by the section"
+        assert _owned(control), f"{_name(control)} is not owned by the section"
         assert any(_in_row(row, control) for row in registered), (
             f"{_name(control)} is not inside any navigable row"
         )
 
-    assert section.owns(overlay._close_btn)
+    assert _owned(overlay._close_btn)
     for key in ("_restore_all_btn", "_cancel_btn", "_move_btn"):
-        assert section.owns(getattr(overlay, key)), key
+        assert _owned(getattr(overlay, key)), key
     restores = _restore_buttons(overlay)
     assert len(restores) == 8  # FILMSTRIP_MAX_CELLS
     for button in restores:
-        assert section.owns(button)
+        assert _owned(button)
 
     more = overlay.findChild(QWidget, "clean_review_filmstrip_more")
     assert more is not None, "9 items must build the +N tile"
-    assert section.owns(more), "the more-tile must join the strip's row model"
+    assert _owned(more), "the more-tile must join the strip's row model"
     overlay.hide()
 
 
@@ -160,9 +164,8 @@ def test_down_walks_header_then_strip_then_actions_and_wraps(qtbot, tmp_path):
 def test_left_right_walk_the_strip_row(qtbot, tmp_path):
     """Left/Right step between the per-item Restore buttons of the strip.
 
-    Falsified by: not re-delivering horizontal arrows to the section
-    (``CleanReviewOverlay.keyPressEvent``) or an extra_keys-only design that
-    never reaches ``ToolbarRowsSection.navigate``.
+    Falsified by: dropping horizontal row routing from the canonical region or
+    an activation-only control shape that never reaches the manager's row walk.
     """
     overlay, _owner = _open(qtbot, tmp_path, n=4)
     restores = _restore_buttons(overlay)
@@ -183,9 +186,9 @@ def test_left_right_walk_the_strip_row(qtbot, tmp_path):
 def test_enter_on_close_activates_it_and_returns_focus_to_the_opener(qtbot, tmp_path):
     """Enter on ✕ closes S3 and the ring goes back to the opener widget.
 
-    Falsified by: a section that claims Return (the Button never activates), a
-    close path that does not unregister, or ``unregister`` forgetting
-    ``restore_opener_focus``.
+    Falsified by: a region/control that claims Return activation (the Button
+    never activates), a close path that does not unregister, or ``unregister``
+    forgetting ``restore_opener_focus``.
     """
     overlay, owner = _open(qtbot, tmp_path)
     parent = overlay.parentWidget()
@@ -204,7 +207,7 @@ def test_enter_on_close_activates_it_and_returns_focus_to_the_opener(qtbot, tmp_
 
     _press(Qt.Key.Key_Return)
     assert not overlay.isVisible(), "Enter on ✕ must close S3"
-    assert nav.section_of(overlay) is None, "the close path must unregister the section"
+    assert nav.section_of(overlay) is None, "the close path must drop the canonical layer"
     assert QApplication.focusWidget() is opener, (
         f"focus must return to the opener, got {_name(QApplication.focusWidget())}"
     )
@@ -236,9 +239,9 @@ def test_space_on_a_restore_button_restores_and_keeps_the_model_current(qtbot, t
     assert nav.rows(overlay)[1] is overlay._strip_row, "rows must be re-derived"
     section = nav.section_of(overlay)
     assert section is not None
-    assert section.owns(overlay._strip_row)
+    assert _owned(overlay._strip_row)
     for button in _restore_buttons(overlay):
-        assert section.owns(button), "the rebuilt Restore buttons must be owned"
+        assert _owned(button), "the rebuilt Restore buttons must be owned"
     focused = QApplication.focusWidget()
     assert _inside(overlay, focused), f"the ring left S3 after a rebuild: {_name(focused)}"
     overlay.hide()
@@ -248,7 +251,7 @@ def test_a_new_item_set_replaces_the_row_model(qtbot, tmp_path):
     """Populate with a new item set re-derives rows instead of caching them.
 
     Falsified by: storing the strip row once in ``__init__``/``register`` — the
-    section would keep navigating the deleted strip after the rebuild.
+    canonical region would keep navigating the deleted strip after the rebuild.
     """
     overlay, owner = _open(qtbot, tmp_path, n=2)
     old_strip = overlay._strip_row
@@ -270,15 +273,15 @@ def test_a_new_item_set_replaces_the_row_model(qtbot, tmp_path):
     assert nav.rows(overlay)[1] is overlay._strip_row
     assert len(_restore_buttons(overlay)) == 3
     for button in _restore_buttons(overlay):
-        assert section.owns(button)
+        assert _owned(button)
     overlay.hide()
 
 
 def test_boundary_down_never_reaches_a_host_section_behind_the_veil(qtbot, tmp_path):
     """A host section on the page behind S3 receives no arrow while it is up.
 
-    Falsified by: dropping ``modal`` (the manager then hands the edge arrow to
-    the page section) or a boundary that returns/forwards to a neighbour.
+    Falsified by: dropping S3's modal layer (the manager then hands the edge
+    arrow to the page section) or a boundary that returns/forwards to a neighbour.
     """
     overlay, _owner = _open(qtbot, tmp_path)
     parent = overlay.parentWidget()

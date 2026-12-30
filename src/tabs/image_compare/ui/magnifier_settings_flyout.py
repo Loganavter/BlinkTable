@@ -142,8 +142,6 @@ class MagnifierSettingsFlyout(BaseFlyout):
     # ``combo_interpolation``, whose own dropdown is an "options" flyout —
     # letting that dismiss us on open would close the parent mid-pick.
     flyout_group = "canvas_feature_settings"
-    _nav_side = "below"  # декларативно для bind_flyout / ToolbarRowsSection
-    _nav_mode = "preview"
 
     SHADOW_RADIUS = 0
     CONTENT_RADIUS = 8
@@ -348,7 +346,7 @@ class MagnifierSettingsFlyout(BaseFlyout):
         # the group while it's open, so opening it must not steal focus onto
         # the panel's own first slider the instant it appears.
         # register_nav_section=False is deliberate, not an oversight. This
-        # surface is a transient hover preview (see _nav_mode above), not a
+        # surface is a transient hover preview, not a
         # popover the user navigates into: the canonical keyboard guide
         # documents preview openings as grab_focus=False plus
         # register_nav_section=False, and the toolkit turns an explicit

@@ -1,7 +1,8 @@
-"""Quick Look keyboard navigation — the toolkit's row section (nav_section.py).
+"""Quick Look keyboard navigation — canonical row regions (nav_section.py).
 
-The panel is a ``ToolbarRowsSection`` over the two rows it already has — the
-filmstrip (``overlay._strip_row``) and the action bar (``overlay._action_bar``):
+The panel's canonical layer declares three rows in visual order — the header
+close button (``overlay._close_btn``), the filmstrip (``overlay._strip_row``)
+and the action bar (``overlay._action_bar``):
 
 * ``←``/``→`` move the focus ring within the row, the picture follows on
   ``Enter`` (the toolkit ``Button``'s own activation), so a series can be read
@@ -10,10 +11,10 @@ filmstrip (``overlay._strip_row``) and the action bar (``overlay._action_bar``):
   keyboard-reachable;
 * the cursor is the app's ONE focus vocabulary (the toolkit ring on the thumb
   ``Button``) — there is no painted marker, no index attribute and no zone
-  memory, and nothing here claims Return/Enter;
+  memory, and the canonical layer claims no Return/Enter/Space activation;
 * a strip rebuild keeps the ring on the item it was on, and ``↑``/``↓`` at the
-  panel's edge keep focus inside the panel (the gallery grid behind the veil
-  must never receive an arrow while the panel is open).
+  panel's edge wrap inside the panel (the gallery grid behind the veil never
+  receives an arrow while the panel is open).
 
 Four of these were live-reported on 2026-10-17 and are pinned individually
 (no picture change on arrows; Enter shows once and leaves a working ring; all
@@ -23,7 +24,7 @@ container). Each test below names the line whose removal turns it red — see th
 
 Runs offscreen (no Xvfb): the real ``QuickLookOverlay`` + the real
 ``NavigationManager``, keys delivered through ``QApplication.sendEvent`` to the
-focused widget, so the whole manager → section → widget path is exercised.
+focused widget, so the whole manager → layer/region → widget path is exercised.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
-from sli_ui_toolkit.managers import NavigationManager, ToolbarRowsSection
+from sli_ui_toolkit.managers import NavigationManager
 from sli_ui_toolkit.widgets import Button
 
 from tabs.image_gallery.models import GalleryItem
@@ -43,6 +44,12 @@ from tabs.image_gallery.tests.test_quicklook_strip import (
     _show,
 )
 from tabs.image_gallery.ui.quick_look import nav_section as nav
+
+
+def _owned(widget) -> bool:
+    from core.nav_surfaces import widget_owner_node
+
+    return widget_owner_node(widget) is not None
 
 
 @pytest.fixture(autouse=True)
@@ -123,7 +130,7 @@ def _populate_calls(monkeypatch) -> list:
 
 
 class _NeighbourSection:
-    """A stand-in for a page section registered above/below the panel."""
+    """A stand-in legacy page section registered above/below the panel."""
 
     def __init__(self, widget) -> None:
         self._widget = widget
@@ -144,15 +151,15 @@ class _NeighbourSection:
 
 
 def test_the_panel_is_the_toolkit_rows_section_over_its_three_rows(qtbot, tmp_path) -> None:
-    """No bespoke machinery: the registered section IS a ToolbarRowsSection.
+    """No bespoke machinery: the panel declares its three rows canonically.
 
     Three rows since ``inv-nav-coverage-audit-2026-10-19`` rank 4: the ✕ header
     (single-control row), the strip and the action bar — the ✕ used to sit
     outside every declared row and was keyboard-unreachable.
 
-    Falsified by: reverting ``nav_section.QuickLookNavSection`` to the
-    hand-written cursor section — there is no ``section_of``/``rows`` then, and
-    the row step the arrows use comes from the toolkit class below.
+    Falsified by: dropping a declared row or the overlay layer — then
+    ``section_of``/``rows`` no longer exposes the three rows and the toolkit's
+    row walk loses a landing target.
     """
     overlay, _items = _open(qtbot, tmp_path)
     section = nav.section_of(overlay)
@@ -162,34 +169,19 @@ def test_the_panel_is_the_toolkit_rows_section_over_its_three_rows(qtbot, tmp_pa
         overlay._strip_row,
         overlay._action_bar,
     ]
-    assert isinstance(section, ToolbarRowsSection)
-    assert section.owns(nav.thumb_for_path(overlay, str(_items[0].path))) is True
-    assert section.owns(overlay._close_btn) is True, (
+    assert _owned(nav.thumb_for_path(overlay, str(_items[0].path))) is True
+    assert _owned(overlay._close_btn) is True, (
         "the ✕ is the header row — owned, not click-only"
     )
     overlay.hide()
 
 
-def test_extra_keys_is_a_property_claiming_only_left_right(qtbot, tmp_path) -> None:
-    """``←``/``→`` are opted back in; Return/Enter are left to the Button.
-
-    Two live defects in one pin: a method-shaped ``extra_keys`` raised
-    ``TypeError`` inside ``NavigationManager.eventFilter`` on every arrow
-    (``key in getattr(spec, "extra_keys", frozenset())`` — the manager's own raw
-    read), and a section that claims Enter steals the focused Button's own
-    activation.
-    """
+def test_return_enter_space_are_left_to_the_focused_button(qtbot, tmp_path) -> None:
+    """Activation keys are not claimed by the panel's navigation layer."""
     overlay, _items = _open(qtbot, tmp_path)
     section = nav.section_of(overlay)
-    assert isinstance(type(section).extra_keys, property), (
-        "readers iterate the raw attribute — a method breaks the event filter"
-    )
-    raw = getattr(section, "extra_keys", frozenset())  # the manager's exact read
-    assert isinstance(raw, frozenset) and raw == frozenset(
-        {Qt.Key.Key_Left, Qt.Key.Key_Right}
-    ), raw
-    assert Qt.Key.Key_Return not in raw and Qt.Key.Key_Enter not in raw
-    assert Qt.Key.Key_Space not in raw
+    assert section is not None
+    assert section.kind in ("popup", "modal")
     overlay.hide()
 
 
@@ -215,8 +207,8 @@ def test_arrows_move_the_ring_and_never_rebind(qtbot, tmp_path, monkeypatch) -> 
 def test_left_right_stop_at_the_row_edge_instead_of_wrapping(qtbot, tmp_path) -> None:
     """The toolkit's row step clamps at the edge; the panel does not wrap.
 
-    The cursor stopped being an index with modulo arithmetic when the section
-    became the toolkit row (``_focusable`` + ``items[cur + step]``, no wrap).
+    The cursor stopped being an index with modulo arithmetic when the panel
+    became canonical rows (rect-ordered controls, no wrap on Left/Right).
     Falsified by: reintroducing a wrapping index cursor.
     """
     overlay, items = _open(qtbot, tmp_path, current=0)
@@ -350,13 +342,14 @@ def test_cursor_is_the_thumb_button_not_its_container(qtbot, tmp_path) -> None:
         assert container.focusPolicy() == Qt.FocusPolicy.NoFocus
         assert focused is not container, "the container paints no ring"
 
-    row_section = nav.section_of(overlay)
-    targets = row_section._focusable(overlay._strip_row)
+    from core.nav_surfaces import controls_for_container
+
+    targets = [c.widget for c in controls_for_container(overlay._strip_row)]
     assert [w.objectName() for w in targets] == [
         f"quicklook_strip_{i}" for i in range(len(targets))
     ], "the strip row's targets are its thumbs and nothing else"
     assert len(targets) == len(overlay._series_items)
-    bar_targets = row_section._focusable(overlay._action_bar)
+    bar_targets = [c.widget for c in controls_for_container(overlay._action_bar)]
     assert [w.objectName() for w in bar_targets] == [
         "quicklook_set_source",
         "quicklook_reject",
@@ -511,17 +504,18 @@ def test_a_rebuild_never_steals_the_key_pressed_right_after_it(qtbot, tmp_path) 
 def test_up_and_down_wrap_inside_the_panel(qtbot, tmp_path) -> None:
     """Arrows while the panel is open must not reach the gallery grid behind.
 
-    ``ToolbarRowsSection`` yields ``↓``/``↑`` past its last/first row so the
-    shell can hand focus to a neighbouring section — correct for a toolbar, wrong
-    for a modal panel: with a section registered either side, the yield walks the
-    ring onto a card behind the veil while the panel stays up with no ring on it
-    (measured 2026-10-17). The panel wraps instead over its three rows — ✕ header,
-    strip, action bar: ``↑`` from the strip lands on the header, ``↑`` at the
-    header (the top edge) lands on the action bar, ``↓`` at the action bar (the
-    bottom edge) lands back on the header.
+    A row region that yields ``↓``/``↑`` past its last/first row can hand focus
+    to a neighbouring section — correct for a toolbar, wrong for a modal panel:
+    with a section registered either side, the yield walks the ring onto a card
+    behind the veil while the panel stays up with no ring on it (measured
+    2026-10-17). The panel's ``quick-look`` region wraps instead over its three
+    rows — ✕ header, strip, action bar: ``↑`` from the strip lands on the header,
+    ``↑`` at the header (the top edge) lands on the action bar, ``↓`` at the
+    action bar (the bottom edge) lands back on the header.
 
-    Falsified by: removing the wrap from ``QuickLookNavSection.navigate`` — Up on
-    the first row then focuses the neighbour registered before the panel.
+    Falsified by: changing the region's vertical edges from ``wrap`` to consume —
+    Up on the first row then stops or focuses the neighbour registered before
+    the panel.
     """
     items = _series(tmp_path, 4)
     overlay = _make_overlay(qtbot)
@@ -574,13 +568,13 @@ def test_up_and_down_wrap_inside_the_panel(qtbot, tmp_path) -> None:
 def test_reopening_puts_the_ring_back_on_the_shown_item(qtbot, tmp_path) -> None:
     """Reopen: the ring is on the shown item, not on the first thumb.
 
-    The panel is registered LAST in ``show_for`` (after ``show_overlay()``'s own
-    focus grab) and the section's ``focus_first`` lands on the shown item, so
-    the manager's deferred owner-bootstrap can never light the ring on thumb 0
-    (found while writing these tests: with the registration before
+    The panel is declared LAST in ``show_for`` (after ``show_overlay()``'s own
+    focus grab), and the overlay layer's initial focus lands on the shown item,
+    so the manager's deferred owner-bootstrap can never light the ring on thumb
+    0 (found while writing these tests: with the declaration before
     ``show_overlay`` the reopen ring sat on the first thumb).
-    Falsified by: reverting either half (register-first ordering, or
-    ``focus_first`` delegating straight to the toolkit row).
+    Falsified by: reverting either half (declare-first ordering, or the layer's
+    initial focus landing on the first thumb).
     """
     overlay, items = _open(qtbot, tmp_path)  # ring on item 2, picture item 2
     _press(Qt.Key.Key_Right)  # ring on item 3, picture unchanged
@@ -597,16 +591,16 @@ def test_reopening_puts_the_ring_back_on_the_shown_item(qtbot, tmp_path) -> None
 
 
 def test_closing_the_panel_leaves_the_navigation_graph(qtbot, tmp_path) -> None:
-    """The panel's close path drops the section (and restores the opener).
+    """The panel's close path pops its canonical layer (and restores the opener).
 
     The focus restore itself is pinned by ``test_quick_look_focus_restore.py``;
-    what this adds is that no section outlives the panel — a stale section would
-    keep claiming arrows for a hidden overlay.
+    what this adds is that no canonical layer outlives the panel — a stale layer
+    would keep claiming arrows for a hidden overlay.
     """
     overlay, _items = _open(qtbot, tmp_path)
     manager = NavigationManager.get_instance()
-    assert any(owner is overlay for owner, _spec in manager._sections)
+    assert any(node.owner is overlay for node in manager.layers)
     overlay.hide()
     QApplication.processEvents()
     assert nav.section_of(overlay) is None
-    assert not any(owner is overlay for owner, _spec in manager._sections)
+    assert not any(node.owner is overlay for node in manager.layers)

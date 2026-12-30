@@ -32,44 +32,7 @@ CUSTOM_DECORATION_RESIZE_MARGIN = 8
 #: section has nothing to land on.
 _WINDOW_CONTROL_ROLES = frozenset({"min", "max", "close"})
 
-_TITLE_BAR_NAV_SECTION_ATTR = "_title_bar_nav_section"
-_DIALOG_TITLE_BAR_SECTION_CLS = None
-
-
-def _dialog_title_bar_section_cls():
-    """Lazily build the dialog-title-bar section class.
-
-    Subclasses the settings/host ``TitleBarNavigationSection`` (same
-    Left/Right delegation to ``CustomTitleBar``, same Up consumption) and adds
-    only the Down fallback a *dialog* needs: when the dialog's own row section
-    is registered after the bar (the modal video editor registers the bar
-    above its ceiling — see ``register_dialog_title_bar_navigation``) registry
-    adjacency points the wrong way, so Down enters the dialog section by
-    identity instead of relying on the manager's neighbour hand-off.
-    """
-    global _DIALOG_TITLE_BAR_SECTION_CLS
-    if _DIALOG_TITLE_BAR_SECTION_CLS is not None:
-        return _DIALOG_TITLE_BAR_SECTION_CLS
-
-    from ui.main_window.title_bar_navigation import TitleBarNavigationSection
-
-    class _DialogTitleBarNavigationSection(TitleBarNavigationSection):
-        def __init__(self, title_bar: QWidget, dialog: QDialog) -> None:
-            super().__init__(title_bar)
-            self._dialog = dialog
-
-        def navigate(self, key: int, widget: QWidget) -> bool:
-            if key == Qt.Key.Key_Down:
-                from sli_ui_toolkit.managers import NavigationManager
-
-                if NavigationManager.get_instance().focus_section_for_owner(
-                    self._dialog
-                ):
-                    return True
-            return super().navigate(key, widget)
-
-    _DIALOG_TITLE_BAR_SECTION_CLS = _DialogTitleBarNavigationSection
-    return _DIALOG_TITLE_BAR_SECTION_CLS
+_TITLE_BAR_NAV_HANDLE_ATTR = "_title_bar_nav_handle"
 
 
 def _make_window_controls_focusable(title_bar: QWidget) -> None:
@@ -83,61 +46,63 @@ def _make_window_controls_focusable(title_bar: QWidget) -> None:
 
 
 def register_dialog_title_bar_navigation(dialog: QDialog):
-    """Own a CSD-decorated dialog's title bar (idempotent).
+    """Declare a CSD-decorated dialog's title bar as its top canonical region.
 
-    Call before the dialog's own row section is registered so the bar is the
-    topmost section and Down/Up hand off in visual order — or from a
-    ``showEvent`` (before or after the rows) for dialogs the app-wide
-    decorator builds at Polish time, where the earlier callback only adds the
-    Down fallback. No-op until ``_csd_title_bar`` exists; returns the
-    registered section, or ``None`` when the dialog has no CSD bar. The
-    signature follows the settings shell helper; the only addition is the
-    Down fallback for a dialog whose row section is registered after the bar
-    (see ``_dialog_title_bar_section_cls``).
+    Idempotent.  Returns the canonical surface handle (or ``None`` when the
+    dialog has no CSD bar).  The title bar region sits above the dialog's
+    body regions (priority -100): Down from the bar enters the first body row,
+    Up from the first row returns to the bar.
     """
     title_bar = getattr(dialog, "_csd_title_bar", None)
     if title_bar is None:
         return None
 
-    section = getattr(dialog, _TITLE_BAR_NAV_SECTION_ATTR, None)
-    if section is None:
-        _make_window_controls_focusable(title_bar)
-        section = _dialog_title_bar_section_cls()(title_bar, dialog)
-        dialog._title_bar_nav_section = section  # type: ignore[attr-defined]  # dynamic attr
-    try:
-        from sli_ui_toolkit.managers import NavigationManager
+    handle = getattr(dialog, _TITLE_BAR_NAV_HANDLE_ATTR, None)
+    if handle is not None:
+        return handle
+    _make_window_controls_focusable(title_bar)
+    from ui.main_window.title_bar_navigation import declare_title_bar_surface
 
-        NavigationManager.get_instance().register(title_bar, section)
-    except Exception:
-        return section
-    return section
+    on_escape = None
+    if isinstance(dialog, QDialog):
+        def _escape() -> bool:
+            try:
+                if dialog.isVisible():
+                    dialog.reject()
+                    return True
+            except RuntimeError:
+                return False
+            return False
+        on_escape = _escape
+    handle = declare_title_bar_surface(
+        title_bar, root=dialog, on_escape=on_escape
+    )
+    dialog._title_bar_nav_handle = handle  # type: ignore[attr-defined]
+    dialog._title_bar_nav_section = handle  # type: ignore[attr-defined]
+    return handle
 
 
 def unregister_dialog_title_bar_navigation(dialog: QDialog) -> None:
-    """Drop the dialog title-bar section (idempotent)."""
-    section = getattr(dialog, _TITLE_BAR_NAV_SECTION_ATTR, None)
-    if section is None:
+    """Drop the dialog title-bar region (idempotent)."""
+    handle = getattr(dialog, _TITLE_BAR_NAV_HANDLE_ATTR, None)
+    if handle is None:
         return
-    title_bar = getattr(dialog, "_csd_title_bar", None)
-    if title_bar is not None:
-        try:
-            from sli_ui_toolkit.managers import NavigationManager
-
-            NavigationManager.get_instance().unregister(title_bar)
-        except Exception:
-            pass
-    dialog._title_bar_nav_section = None  # type: ignore[attr-defined]  # dynamic attr
+    try:
+        handle.unregister()
+    except Exception:
+        pass
+    dialog._title_bar_nav_handle = None  # type: ignore[attr-defined]
+    dialog._title_bar_nav_section = None  # type: ignore[attr-defined]
 
 
 def register_dialog_auto_navigation(dialog: QWidget, rows, *, tag: str = "dialog-rows"):
-    """Own a dialog's controls as one keyboard-navigation section (idempotent).
+    """Declare a dialog's controls as one canonical region (idempotent).
 
     Rows are the dialog's controls in visual order: Down/Up walk them,
     Left/Right move inside a row, Return/Enter activate the focused control.
-    Call after :func:`decorate_dialog` and AFTER
-    :func:`register_dialog_title_bar_navigation` so the title bar stays the
-    topmost section (Down from the bar enters the first row, Up from the first
-    row yields back to the bar).
+    The title-bar region uses priority -100 and this body region priority 0 on
+    the same dialog base surface, so Down from the bar enters the first row and
+    Up from the first row returns to the bar.
 
     Implementation lives in ``shared_toolkit.ui.dialog_rows_navigation``
     (CSD decoration and row navigation are separate concerns — file-size

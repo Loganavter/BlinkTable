@@ -87,7 +87,7 @@ def _install_no_wheel_filter_recursive(root: QWidget, event_filter: QObject) -> 
 
 def _wrap_row_container(item: QWidget | QLayout, attr: str) -> QWidget:
     """Wrap *item* (a bare control or an unparented layout) in a zero-margin
-    container widget — the shape a nav row must have (``ToolbarRowsSection``
+    container widget — the shape a nav row must have (canonical row container
     rows are QWidgets: it tests ``row.isVisible()``/``row.isAncestorOf()`` and
     searches ``row.findChildren()``). The container adopts the layout as-is,
     so the visual result is identical to adding the layout directly.

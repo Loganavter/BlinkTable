@@ -50,9 +50,14 @@ def qapp():
 
 
 def _section_for(manager, owner):
-    for section_owner, section in manager._sections:
-        if section_owner is owner:
-            return section
+    """Canonical region handle for *owner* (or ``None``)."""
+    from core.nav_surfaces import _registry  # local test seam
+
+    reg = _registry(manager)
+    for state in reg.values():
+        entry = state.entries.get(id(owner))
+        if entry is not None:
+            return entry.handle
     return None
 
 
@@ -107,9 +112,14 @@ def _assert_title_bar_navigation(
     assert bar is not None, "the dialog must be CSD-decorated"
 
     section = _section_for(manager, bar)
-    assert section is not None, "no navigation section owns the title bar"
+    assert section is not None, "no navigation region owns the title bar"
+    from core.nav_surfaces import refresh_surface, widget_region_id
+
+    refresh_surface(dialog)
     close = _close_button(bar)
-    assert section.owns(close), "the title bar section must own its close button"
+    assert widget_region_id(close) == "title-bar", (
+        "the title bar region must own its close button"
+    )
 
     # The close button is reachable through the bar's own focus helpers, the
     # same entry point Up uses from the first dialog row.
@@ -163,19 +173,13 @@ def _assert_title_bar_navigation(
             while node is not None and len(chain) < 6:
                 chain.append(type(node).__name__)
                 node = node.parent()
-            sections: list[str] = []
-            for owner in getattr(manager, "_sections", {}) or {}:
-                try:
-                    sections.append(f"{type(owner).__name__}:{type(getattr(manager, 'section_for', lambda *_: None)(owner)).__name__}")
-                except Exception:
-                    sections.append(type(owner).__name__)
             raise AssertionError(
                 "Up from the first row must return to the title bar — "
                 f"got {type(after_up).__name__}, chain={chain}, "
                 f"in_bar={after_up is not None and bar.isAncestorOf(after_up)}, "
                 f"bar_visible={bar.isVisible()}, dialog={dialog.size().toTuple()}, "
                 f"active_window={QApplication.activeWindow() is dialog}, "
-                f"row={type(focused).__name__}, sections={sections}"
+                f"row={type(focused).__name__}"
             )
     else:
         assert after_up is focused, (

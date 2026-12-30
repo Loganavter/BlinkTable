@@ -40,7 +40,7 @@ def build_main_window_features(
     # became lazy, the one-time "construct, then connect" pairing that used
     # to happen together at eager-construction time silently lost its
     # second half, leaving every toolbar button's click/toggle wiring dead
-    # (`_connect_text_settings_button`, `_connect_session_actions`, etc. in
+    # (`_connect_session_actions`, `_connect_name_editing`, etc. in
     # `presenters/toolbar/connections.py` never ran).
     toolbar = LazyTabService(
         "toolbar_presenter",

@@ -255,9 +255,9 @@ class MultiCompareTab(TabContract):
 
     def on_deactivated(self, context: TabContext) -> None:
         if self._widget is not None:
-            from core.navigation import NavigationManager
+            from tabs.host_helpers import undeclare_navigation
 
-            NavigationManager.get_instance().unregister(self._widget)
+            undeclare_navigation(self._widget)
         # The slot already holds the session state (written on every dispatch).
         pass
 
@@ -468,8 +468,8 @@ class MultiCompareTab(TabContract):
 
     def dispose(self) -> None:
         if self._widget is not None:
-            from core.navigation import NavigationManager
+            from tabs.host_helpers import undeclare_navigation
 
-            NavigationManager.get_instance().unregister(self._widget)
+            undeclare_navigation(self._widget)
         self._controller = None
         self._widget = None

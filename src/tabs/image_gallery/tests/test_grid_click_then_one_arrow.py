@@ -65,12 +65,10 @@ def test_click_in_empty_zone_then_one_arrow_reaches_a_card(qtbot) -> None:
     w, gv, _items = _shown(qtbot, 2)
     assert gv._live_cards_in_order(), "no cards built"
 
-    # The tab registers this section in the app; register it here so the
-    # manager's app-wide filter sees the click and the arrow.
-    section = getattr(gv, "_nav_section", None)
-    assert section is not None, "grid view did not build its nav section"
+    from tabs.image_gallery.ui.grid_view.nav_section import declare_grid_navigation
+
+    handle = declare_grid_navigation(gv)
     mgr = NavigationManager.get_instance()
-    mgr.register(gv, section)
     try:
         _click_empty_zone_below_cards(w, gv)
 
@@ -96,4 +94,4 @@ def test_click_in_empty_zone_then_one_arrow_reaches_a_card(qtbot) -> None:
         )
         assert QApplication.focusWidget() is card
     finally:
-        mgr.unregister(gv)
+        handle.unregister()

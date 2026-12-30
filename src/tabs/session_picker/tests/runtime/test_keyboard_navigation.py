@@ -95,7 +95,8 @@ def _open_calls(widget):
 
 def test_create_card_arrows_move_focus_via_real_key_events(qapp, monkeypatch):
     from core.navigation import NavigationManager
-    from core.navigation_sections import SessionPickerSection
+    from core.nav_surfaces import undeclare
+    from core.navigation_sections import register_picker_page_surface
 
     widget = SessionPickerWidget(context=_Context())
     widget.show()
@@ -103,9 +104,8 @@ def test_create_card_arrows_move_focus_via_real_key_events(qapp, monkeypatch):
     entries = widget._card_entries()
     assert len(entries) >= 2
 
-    manager = NavigationManager.get_instance()
-    section = SessionPickerSection(widget)
-    manager.register(widget, section)
+    NavigationManager.get_instance()
+    register_picker_page_surface(widget, root=widget.window() or widget)
     try:
         entries[0][1].setFocus(Qt.FocusReason.OtherFocusReason)
         QTest.qWait(20)
@@ -117,7 +117,10 @@ def test_create_card_arrows_move_focus_via_real_key_events(qapp, monkeypatch):
         QTest.qWait(20)
         assert QApplication.focusWidget() is entries[0][1]
     finally:
-        manager.unregister(section)
+        undeclare(widget)
+        if widget._recent_panel is not None:
+            undeclare(widget._recent_panel._header)
+            undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
         widget.deleteLater()
 
@@ -203,7 +206,8 @@ def test_down_from_last_create_card_focuses_first_header_button(
 ):
     """Down from last create-card focuses the first header button on the shelf."""
     from core.navigation import NavigationManager
-    from core.navigation_sections import SessionPickerSection
+    from core.nav_surfaces import undeclare
+    from core.navigation_sections import register_picker_page_surface
 
     widget, records = _build_page_with_recent(qapp, tmp_path, monkeypatch)
     entries = widget._card_entries()
@@ -213,9 +217,8 @@ def test_down_from_last_create_card_focuses_first_header_button(
         if b.isVisible()
     )
 
-    manager = NavigationManager.get_instance()
-    section = SessionPickerSection(widget)
-    manager.register(widget, section)
+    NavigationManager.get_instance()
+    register_picker_page_surface(widget, root=widget.window() or widget)
     try:
         entries[-1][1].setFocus(Qt.FocusReason.OtherFocusReason)
         QTest.qWait(20)
@@ -223,7 +226,9 @@ def test_down_from_last_create_card_focuses_first_header_button(
         QTest.qWait(20)
         assert QApplication.focusWidget() is first_btn
     finally:
-        manager.unregister(section)
+        undeclare(widget)
+        undeclare(header)
+        undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
         widget.deleteLater()
 
@@ -232,16 +237,16 @@ def test_up_from_first_recent_item_returns_to_last_create_card(
     qapp, qtbot, tmp_path, monkeypatch
 ):
     from core.navigation import NavigationManager
-    from core.navigation_sections import SessionPickerSection
+    from core.nav_surfaces import undeclare
+    from core.navigation_sections import register_picker_page_surface
 
     widget, records = _build_page_with_recent(qapp, tmp_path, monkeypatch)
     entries = widget._card_entries()
     first_recent = widget._recent_panel._items._cards_by_path.get(records[0].path)
     assert first_recent is not None
 
-    manager = NavigationManager.get_instance()
-    section = SessionPickerSection(widget)
-    manager.register(widget, section)
+    NavigationManager.get_instance()
+    register_picker_page_surface(widget, root=widget.window() or widget)
     try:
         widget._recent_panel._items.navigate_focus(1)
         qtbot.waitUntil(
@@ -250,8 +255,6 @@ def test_up_from_first_recent_item_returns_to_last_create_card(
 
         QTest.keyClick(first_recent, Qt.Key.Key_Up)
         header = widget._recent_panel._header
-        # Up from first recent item hands off to header via
-        # focus_header_control_near(col) — col 0 → first visible button.
         first_visible_btn = next(
             b for b in (header.sort_button, header.sort_order_button, header.view_button)
             if b.isVisible()
@@ -260,7 +263,9 @@ def test_up_from_first_recent_item_returns_to_last_create_card(
             lambda: widget.focusWidget() is first_visible_btn, timeout=1000
         )
     finally:
-        manager.unregister(section)
+        undeclare(widget)
+        undeclare(header)
+        undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
         widget.deleteLater()
 

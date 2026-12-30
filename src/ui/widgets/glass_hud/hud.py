@@ -101,7 +101,7 @@ class GlassHUD(BaseFlyout):
         # Both current subclasses (InfoHUD, ZoomIndicator) are purely
         # informational corner chips -- read-only labels plus, at most, a
         # NoFocus reset button -- with nothing for keyboard navigation to
-        # reach. Skip BaseFlyout.show()'s focus grab and NavigationSection
+        # reach. Skip BaseFlyout.show()'s focus grab and navigation-surface
         # registration here, once, rather than requiring every subclass to
         # remember it: without this, a resync while already visible steals
         # keyboard focus from whatever the user was actually doing.

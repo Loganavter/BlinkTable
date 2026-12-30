@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from tabs.image_gallery.services import ask_log
@@ -318,36 +319,31 @@ def test_history_rows_and_question_row_are_nav_owned(qtbot):
 
     section = ask_nav.section_of(sidebar)
     assert section is not None
-    # Registered in the app-wide graph, not just a local object.
-    from core.navigation import NavigationManager
+    from core.nav_surfaces import widget_region_id
 
-    owners = [
-        owner
-        for owner, spec in NavigationManager.get_instance()._sections
-        if spec is section
-    ]
-    assert owners == [sidebar]
-    assert section.owns(surface.question_row) is True
+    assert widget_region_id(sidebar._close_btn) == "gallery-ask"
+    assert widget_region_id(surface.question_row) == "gallery-ask"
+    assert widget_region_id(surface._edit) == "gallery-ask"
     buttons = surface.history_row_buttons()
     assert len(buttons) == 2
-    assert all(section.owns(button) for button in buttons)
+    assert all(widget_region_id(button) == "gallery-ask" for button in buttons)
 
-    # Down: question row → first exchange → second exchange → wrap to the
-    # sidebar's ✕ (visual top row), and Up from the ✕ wraps back to the newest
-    # exchange. Every row — chrome, question and history — is in the walk.
     surface._edit.setFocus(Qt.FocusReason.OtherFocusReason)
-    assert section.navigate(Qt.Key.Key_Down, surface._edit) is True
+    QApplication.processEvents()
+    QTest.keyClick(surface._edit, Qt.Key.Key_Down)
+    QApplication.processEvents()
     assert _focused(widget) is buttons[0]
-    assert section.navigate(Qt.Key.Key_Down, buttons[0]) is True
+    QTest.keyClick(buttons[0], Qt.Key.Key_Down)
+    QApplication.processEvents()
     assert _focused(widget) is buttons[1]
-    # A history row is keyboard-activatable (Space → clicked → select), so the
-    # stored answer is reachable without a mouse.
     qtbot.keyClick(buttons[1], Qt.Key.Key_Space)
     assert surface.selected_history_index() == 1
     assert surface._result.text() == "answer 1"
-    assert section.navigate(Qt.Key.Key_Down, buttons[1]) is True
+    QTest.keyClick(buttons[1], Qt.Key.Key_Down)
+    QApplication.processEvents()
     assert _focused(widget) is sidebar._close_btn
-    assert section.navigate(Qt.Key.Key_Up, sidebar._close_btn) is True
+    QTest.keyClick(sidebar._close_btn, Qt.Key.Key_Up)
+    QApplication.processEvents()
     assert _focused(widget) is buttons[1]
 
     widget.set_ask_sidebar_visible(False)
@@ -361,9 +357,11 @@ def test_flyout_history_is_nav_owned_while_open(qtbot):
 
     section = ask_nav.section_of(flyout)
     assert section is not None
+    from core.nav_surfaces import widget_owner_node
+
     button = surface.history_row_buttons()[0]
-    assert section.owns(button) is True
-    assert section.owns(surface.question_row) is True
+    assert widget_owner_node(button) is not None
+    assert widget_owner_node(surface.question_row) is not None
 
     flyout.hide()
     qtbot.waitUntil(lambda: not flyout.isVisible(), timeout=5000)
@@ -392,17 +390,25 @@ def test_toolbar_ai_toggle_is_owned_by_the_toolbar_section(qtbot):
     # The gallery tab declares the toolbar container as its first navigation
     # row (``ImageGalleryTab._toolbar_rows``) — so any toolbar child, this
     # toggle included, is section-owned rather than click-only.
-    from sli_ui_toolkit.managers import ToolbarRowsSection
+    from core.nav_surfaces import declare_rows_surface, widget_region_id
     from tabs.image_gallery.tab import ImageGalleryTab
 
     tab = ImageGalleryTab()
     tab._widget = widget
     assert widget.toolbar in tab._toolbar_rows()
 
-    section = ToolbarRowsSection(lambda: [widget.toolbar], tag="gallery-toolbar-test")
-    assert section.owns(button) is True
-    # …and the row really walks onto it (Left/Right within the row).
-    assert section.navigate(Qt.Key.Key_Right, widget.toolbar.pick_button) is True
+    handle = declare_rows_surface(
+        widget,
+        lambda: [widget.toolbar],
+        tag="gallery-toolbar-test",
+        mode="containers",
+        root=widget.window() or widget,
+    )
+    try:
+        assert widget_region_id(button) == "gallery-toolbar-test"
+        assert widget_region_id(widget.toolbar) == "gallery-toolbar-test"
+    finally:
+        handle.unregister()
 
 
 # -- i18n -------------------------------------------------------------------

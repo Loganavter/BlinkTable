@@ -557,7 +557,7 @@ def build_overlay_ui(overlay) -> None:
     )
     # The strip scroller itself takes no keyboard focus: it is a StrongFocus
     # child of the strip row (QAbstractScrollArea's default), so the row's
-    # navigation section (quick_look/nav_section.py — ToolbarRowsSection over
+    # navigation layer (quick_look/nav_section.py — canonical rows over
     # [strip_row, action_bar]) would otherwise count it as a cursor target and
     # arrow steps would park the ring on the scroller — a frame that paints no
     # indication. Measured 2026-10-17 on the real overlay: the strip row

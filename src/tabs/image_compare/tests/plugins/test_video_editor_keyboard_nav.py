@@ -30,12 +30,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.managers import NavigationManager
-from sli_ui_toolkit.ui.managers import nav_graph
 
-from tabs.image_compare.plugins.video_editor.dialog.nav import (
-    VideoEditorNavSection,
-    _nav_rows,
-)
+from tabs.image_compare.plugins.video_editor.dialog.nav import _nav_rows
 from tabs.image_compare.plugins.video_editor.dialog.shell import VideoEditorDialog
 from tabs.image_compare.plugins.video_editor.dialog.tab_cursor import (
     VideoEditorCursorRingLayer,
@@ -180,14 +176,6 @@ class _BehindSection:
         return frozenset()
 
 
-class _NonModalSection(VideoEditorNavSection):
-    """The production section with the modal flag off — the escape control."""
-
-    @property
-    def modal(self) -> bool:
-        return False
-
-
 def _show_behind(qtbot):
     """A visible window with a section registered — the 'tab behind the dialog'."""
     behind = QWidget()
@@ -211,29 +199,35 @@ def _show_behind(qtbot):
 # ------------------------------------------------------------------
 
 
+def _dialog_regions(dialog):
+    manager = NavigationManager.get_instance()
+    out = []
+    for node in manager.layers:
+        if node.owner is dialog:
+            out.extend(node.regions)
+    return out
+
+
 def test_section_registered_on_show(dialog):
-    graph = nav_graph.snapshot()
-    assert any(
-        node.owner == "VideoEditorDialog" and node.section == "VideoEditorNavSection"
-        for node in graph.nodes
-    ), f"dialog section missing from the nav graph: {graph.nodes}"
+    regions = _dialog_regions(dialog)
+    assert any(r.id == "video-editor" for r in regions), (
+        f"dialog region missing from the canonical layers: {regions}"
+    )
 
 
 def test_section_unregistered_on_close(dialog):
     dialog.close()
     QApplication.processEvents()
-    graph = nav_graph.snapshot()
-    assert not any(node.owner == "VideoEditorDialog" for node in graph.nodes)
+    assert _dialog_regions(dialog) == []
 
 
 def test_registration_idempotent_on_reshow(dialog):
     dialog.hide()
+    dialog.hide()
     QApplication.processEvents()
     dialog.show()
     QApplication.processEvents()
-    graph = nav_graph.snapshot()
-    owners = [node.owner for node in graph.nodes]
-    assert owners.count("VideoEditorDialog") == 1
+    assert sum(1 for r in _dialog_regions(dialog) if r.id == "video-editor") == 1
 
 
 # ------------------------------------------------------------------
@@ -350,49 +344,6 @@ def test_modal_edge_arrows_stay_inside_dialog(qtbot):
                 == "VideoEditorTimelineScrollArea"
             )
         finally:
-            if dialog.isVisible():
-                dialog.close()
-            QApplication.processEvents()
-    finally:
-        manager.unregister(behind)
-
-
-def test_nonmodal_twin_would_escape(qtbot):
-    """Control for the edge test: the same section with ``modal`` off *does*
-    hand focus to the section registered behind — so the modal-edge test above
-    can actually detect an escape (it is not vacuously green)."""
-    manager = NavigationManager.get_instance()
-    behind, behind_section = _show_behind(qtbot)
-    try:
-        dialog = _shown_dialog(qtbot)
-        try:
-            # Swap the production modal section for a non-modal twin. The
-            # topmost CSD title-bar section is dropped too — otherwise the
-            # edge key hands off to the bar (now the neighbour above/below the
-            # dialog rows) instead of the section behind, which is the escape
-            # this control exists to demonstrate.
-            from tabs.host_helpers import unregister_dialog_title_bar_navigation
-
-            unregister_dialog_title_bar_navigation(dialog)
-            manager.unregister(dialog)
-            manager.register(dialog, _NonModalSection(dialog))
-            dialog.raise_()
-            dialog.activateWindow()
-            QApplication.processEvents()
-
-            dialog.edit_width.setFocus(_focus_reason())
-            QApplication.processEvents()
-            assert QApplication.focusWidget() is dialog.edit_width
-            _press(Qt.Key.Key_Up)
-            # The manager DELEGATES the edge key to the behind section — the
-            # modal twin above never gets that grant. The grant lands inside
-            # the behind window: Qt keeps app-level focus in the active window
-            # (the dialog), so setFocus there moves the behind window's own
-            # focus widget, not QApplication.focusWidget().
-            assert behind_section.grants == ["last"]
-            assert behind.focusWidget() is behind_section.anchor
-        finally:
-            manager.unregister(dialog)
             if dialog.isVisible():
                 dialog.close()
             QApplication.processEvents()

@@ -52,6 +52,15 @@ class AskAiFlyout(BaseFlyout):
     #: opens Quick Look for it.
     imageActivated = Signal(str)
 
+
+    def _navigation_layer_regions(self):
+        from tabs.image_gallery.ui import ask_nav
+
+        surface = self._surface
+        if surface is None:
+            return super()._navigation_layer_regions()
+        return ask_nav.layer_regions(self, surface)
+
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self._owner = parent

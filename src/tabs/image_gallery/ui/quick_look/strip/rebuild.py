@@ -562,7 +562,7 @@ def rebuild_strip(overlay) -> None:
                     # The pill is a redundant affordance for the same item its
                     # thumb already offers: NoFocus keeps it OUT of the strip
                     # row's cursor targets (quick_look/nav_section.py — a
-                    # ToolbarRowsSection focuses every StrongFocus child), so
+                    # the canonical layer focuses every StrongFocus child), so
                     # arrow steps land on the numbered thumb Button, never on
                     # the badge. Verified 2026-10-17: with this line reverted
                     # the row's target list carries ``quicklook_rank_N`` beside

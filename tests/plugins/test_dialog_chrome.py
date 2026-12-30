@@ -2,7 +2,7 @@
 
 - Export line edits are TabFocus-capable (keyboard traversal works).
 - Neither Settings nor Image-Properties dialog shadows ``QObject.tr``.
-- Help dialog unregisters its NavigationManager sections on destroy.
+- Help dialog drops its canonical navigation regions on close/destroy.
 - QWindow minimum is pinned after show; export re-pins after applies.
 - Export dialog is parented to the shell (via DialogManager).
 """
@@ -131,27 +131,40 @@ def test_no_tr_shadow_on_settings_and_properties_dialogs(qapp):
 def test_help_nav_unregistered_on_destroy(qapp):
     from sli_ui_toolkit.managers import NavigationManager
 
+    from core.nav_surfaces import refresh_surface, widget_region_id
+
     from plugins.help.dialog import HelpDialog
 
     dialog = HelpDialog(current_language="en", app_name="Test", parent=None)
-    mgr = NavigationManager.get_instance()
-    owners = [
-        dialog._back_bar,
-        getattr(dialog.shell, "sidebar_column", None) or dialog.nav_widget,
-        dialog._content_host,
-    ]
-    try:
-        registered = [o for o, _ in mgr._sections]
-        assert any(o is owner for owner in owners for o in registered), (
-            "help navigation sections were never registered"
-        )
-    finally:
-        dialog.deleteLater()
+    dialog.show()
     qapp.processEvents()
-    remaining = [o for o, _ in mgr._sections]
+    refresh_surface(dialog)
+    sidebar_owner = (
+        getattr(dialog.shell, "sidebar_column", None) or dialog.nav_widget
+    )
+    owners = [dialog._back_bar, sidebar_owner, dialog._content_host]
+    try:
+        assert widget_region_id(dialog._back_bar) == "help-backbar"
+        assert widget_region_id(sidebar_owner) == "help-sidebar"
+        assert widget_region_id(dialog._content_host) == "help-content"
+    finally:
+        # Closing must prune the hidden root's layer without an explicit
+        # undeclare; deleting the dialog must drop the registry/layer state.
+        dialog.close()
+        qapp.processEvents()
     for owner in owners:
-        assert all(o is not owner for o in remaining), (
-            "help navigation owner leaked after destroy"
+        assert widget_region_id(owner) is None, (
+            "hidden dialog still claims a navigation region"
+        )
+    dialog.deleteLater()
+    qapp.processEvents()
+    manager = NavigationManager.get_instance()
+    assert not any(node.owner is dialog for node in manager.layers), (
+        "destroyed dialog left a stale navigation layer"
+    )
+    for owner in owners:
+        assert widget_region_id(owner) is None, (
+            "destroyed dialog left a stale navigation region"
         )
 
 

@@ -158,7 +158,7 @@ class _RecentColorChip(QWidget):
     because the ``Button`` pipeline cannot checkerboard alpha < 255 colors.
 
     Keyboard-reachable: ``StrongFocus`` so the picker's row section
-    (``ToolbarRowsSection``) can land on it, Enter/Space activate the same
+    (canonical row region) can land on it, Enter/Space activate the same
     ``picked`` signal a click does, and the toolkit's own ``FocusLayer`` draws
     the ring (guide §12: a ``NoFocus`` child is invisible to navigation).
     """
