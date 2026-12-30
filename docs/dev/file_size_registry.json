@@ -43,6 +43,16 @@
       }
     },
     {
+      "path": "src/core/nav_surfaces.py",
+      "limit": 500,
+      "marker": "Audit-Meta:",
+      "raw": "pattern=nav-surface-registry reason=\"one canonical host region registry/rebuilder shared by shell, dialogs, settings, tabs and overlays; splitting it would fork row/edge semantics\"",
+      "parsed": {
+        "pattern": "nav-surface-registry",
+        "reason": "one canonical host region registry/rebuilder shared by shell, dialogs, settings, tabs and overlays; splitting it would fork row/edge semantics"
+      }
+    },
+    {
       "path": "src/core/plugin_system/discovery_scan.py",
       "limit": 500,
       "marker": "Audit-Meta:",
@@ -664,10 +674,10 @@
       "path": "src/tabs/image_compare/plugins/video_editor/dialog/nav.py",
       "limit": 500,
       "marker": "Audit-Meta:",
-      "raw": "pattern=qdialog-wiring reason=\"video editor dialog keyboard navigation — one modal section over the dialog rows\"",
+      "raw": "pattern=qdialog-wiring reason=\"video editor dialog canonical navigation declaration\"",
       "parsed": {
         "pattern": "qdialog-wiring",
-        "reason": "video editor dialog keyboard navigation — one modal section over the dialog rows"
+        "reason": "video editor dialog canonical navigation declaration"
       }
     },
     {
@@ -1695,16 +1705,6 @@
       }
     },
     {
-      "path": "src/ui/widgets/color/recents_nav.py",
-      "limit": 500,
-      "marker": "Audit-Meta:",
-      "raw": "pattern=nav-section reason=\"recents shelf is a 2D grid, not one navigation row\"",
-      "parsed": {
-        "pattern": "nav-section",
-        "reason": "recents shelf is a 2D grid, not one navigation row"
-      }
-    },
-    {
       "path": "src/ui/widgets/rating_item.py",
       "limit": 500,
       "marker": "Audit-Meta:",
@@ -1732,16 +1732,6 @@
       "parsed": {
         "pattern": "state-machine",
         "reason": "single slider hint painter — custom paint + animations"
-      }
-    },
-    {
-      "path": "src/ui/widgets/unified_list_picker/nav.py",
-      "limit": 500,
-      "marker": "Audit-Meta:",
-      "raw": "pattern=nav-section reason=\"two side-by-side list panels are a real 2D focus grid\"",
-      "parsed": {
-        "pattern": "nav-section",
-        "reason": "two side-by-side list panels are a real 2D focus grid"
       }
     }
   ]

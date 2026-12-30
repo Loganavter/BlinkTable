@@ -19,10 +19,7 @@ from sli_ui_toolkit.widgets import (
 
 
 class MagnifierColorOptionsFlyout(IconActionFlyout):
-    _nav_side = "above"
-    _nav_mode = "preview"
     _nearest_focus = True  # Up→ближайший к якорю, а не всегда capture слева
-    _nav_exit = "down"  # Down из любого места флайаута → к якорю (side=above)
 
     def __init__(self, parent=None, current_language: str = "en", store=None):
         self.current_language = current_language

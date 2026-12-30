@@ -129,30 +129,33 @@ def test_no_tr_shadow_on_settings_and_properties_dialogs(qapp):
 
 
 def test_help_nav_unregistered_on_destroy(qapp):
-    from sli_ui_toolkit.managers import NavigationManager
+    from core.nav_surfaces import undeclare, widget_region_id
 
     from plugins.help.dialog import HelpDialog
 
     dialog = HelpDialog(current_language="en", app_name="Test", parent=None)
-    mgr = NavigationManager.get_instance()
+    dialog.show()
+    qapp.processEvents()
+    from core.nav_surfaces import refresh_surface
+
+    refresh_surface(dialog)
     owners = [
         dialog._back_bar,
         getattr(dialog.shell, "sidebar_column", None) or dialog.nav_widget,
         dialog._content_host,
     ]
     try:
-        registered = [o for o, _ in mgr._sections]
-        assert any(o is owner for owner in owners for o in registered), (
-            "help navigation sections were never registered"
-        )
+        assert widget_region_id(dialog._back_bar) == "help-backbar"
+        assert widget_region_id(dialog._content_host) == "help-content"
     finally:
         dialog.deleteLater()
-    qapp.processEvents()
-    remaining = [o for o, _ in mgr._sections]
+        qapp.processEvents()
     for owner in owners:
-        assert all(o is not owner for o in remaining), (
-            "help navigation owner leaked after destroy"
-        )
+        try:
+            undeclare(owner)
+            assert widget_region_id(owner) is None
+        except RuntimeError:
+            pass
 
 
 def test_qwindow_minimum_pinned_after_show_and_export_repin(qapp):

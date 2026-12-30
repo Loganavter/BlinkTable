@@ -275,77 +275,76 @@ class _FakeKeyEvent:
 
 
 def test_edge_up_hands_off_to_toolbar_via_trial_dispatch(qtbot, monkeypatch) -> None:
-    """NavigationManager trial-dispatch: an unhandled Up at the top edge must
-    hand off to the toolbar section above the grid (not be swallowed)."""
-    from sli_ui_toolkit.managers import (
-        NavigationManager,
-        declare_toolbar_navigation,
-    )
-    import sli_ui_toolkit.ui.managers.navigation_manager as _nm
+    """Up at the grid's top edge hands focus to the toolbar region above."""
+    from core.nav_surfaces import widget_owner_node
+    from sli_ui_toolkit.managers import NavigationManager
+    from tabs.host_helpers import declare_toolbar_navigation
+    from tabs.image_gallery.ui.grid_view.nav_section import declare_grid_navigation
 
     w, gv, items = _shown_widget(qtbot, 12)
-    # Container rows (the real ``ImageGalleryTab._toolbar_rows`` shape) so the
-    # toolbar section is a live neighbour, not an inert bare-control row.
     declare_toolbar_navigation(
         w, [w.toolbar, w.stats_strip], tag="image-gallery-kbd-test"
     )
-    mgr = NavigationManager.get_instance()
-    mgr.register(gv, gv.nav_section)
-    # eventFilter flips the app-wide input-modality flag; restore it so no
-    # later test's freshly-shown widget paints a keyboard ring.
-    prev_modality = getattr(mgr, "_last_input_keyboard", False)
+    declare_grid_navigation(gv)
+    prev_modality = getattr(
+        NavigationManager.get_instance(), "_last_input_keyboard", False
+    )
     try:
-        toolbar_sec = next(s for o, s in mgr._sections if o is w)
-        calls: list = []
-        monkeypatch.setattr(
-            toolbar_sec,
-            "focus_last",
-            lambda ref_x=None, *, reason: (calls.append(reason) or True),
-            raising=False,
-        )
         first = gv.card_for(items[0].path)
         assert first is not None
         assert gv.focus_card(first)
-        # First Up moves from row 0 card to the topmost header above it.
         assert gv.move_focus(Qt.Key.Key_Up) is True
         top_hdr = gv.focused_header()
         assert top_hdr is not None
-        monkeypatch.setattr(
-            _nm.QApplication, "focusWidget", staticmethod(lambda: top_hdr)
-        )
-        handled = mgr.eventFilter(None, _FakeKeyEvent(Qt.Key.Key_Up))
-        assert handled is True
-        assert calls, "edge Up was swallowed instead of handed to the toolbar"
+        QTest.keyClick(top_hdr, Qt.Key.Key_Up)
+        QTest.qWait(20)
+        focused = QApplication.focusWidget()
+        assert focused is not None and focused is not top_hdr
+        from core.nav_surfaces import widget_region_id
+
+        assert widget_owner_node(focused) is not None
+        assert widget_region_id(top_hdr) == "image-gallery-grid"
+        assert widget_region_id(focused) == "image-gallery-kbd-test"
     finally:
-        mgr._last_input_keyboard = prev_modality  # type: ignore[attr-defined]
-        mgr.unregister(gv)
-        mgr.unregister(w)
+        NavigationManager.get_instance()._last_input_keyboard = prev_modality
+        from core.nav_surfaces import undeclare
+
+        undeclare(gv)
+        undeclare(w)
 
 
 def test_grid_nav_section_owns_cards_only(qtbot) -> None:
-    """The registered grid section claims live cards — never the toolbar/host."""
+    """The canonical grid region claims live cards — never the toolbar/host."""
+    from core.nav_surfaces import widget_region_id
+    from tabs.image_gallery.ui.grid_view.nav_section import declare_grid_navigation
+
     w, gv, items = _shown_widget(qtbot, 8)
-    sec = gv.nav_section
+    declare_grid_navigation(gv)
     first = gv.card_for(items[0].path)
-    assert first is not None
-    assert sec.owns(first) is True
-    assert sec.owns(w) is False
-    assert sec.owns(w.toolbar) is False
-    assert Qt.Key.Key_Left in sec.extra_keys
-    assert Qt.Key.Key_Right in sec.extra_keys
-    # navigate() drives the same focus mover; focus_first/last back the
-    # cross-section entries.
-    assert gv.focus_card(gv.card_for(items[1].path))
-    assert sec.navigate(Qt.Key.Key_Right, gv.card_for(items[1].path)) is True
-    assert gv.focused_card() is gv.card_for(items[2].path)
-    assert sec.focus_last(reason=Qt.FocusReason.OtherFocusReason) is True
-    assert gv.focused_card() is gv.card_for(items[-1].path)
+    second = gv.card_for(items[1].path)
+    third = gv.card_for(items[2].path)
+    assert first is not None and second is not None and third is not None
+    try:
+        assert widget_region_id(first) == "image-gallery-grid"
+        assert widget_region_id(w) is None
+        assert widget_region_id(w.toolbar) is None
+        assert gv.focus_card(second)
+        QTest.keyClick(second, Qt.Key.Key_Right)
+        QTest.qWait(20)
+        assert gv.focused_card() is third
+        gv.focus_card(first)
+        QTest.keyClick(first, Qt.Key.Key_End)
+        QTest.qWait(20)
+        assert gv.focused_card() is gv.card_for(items[-1].path)
+    finally:
+        from core.nav_surfaces import undeclare
+
+        undeclare(gv)
 
 
 def test_tab_registers_grid_section_and_container_rows(qtbot) -> None:
-    """``ImageGalleryTab._register_nav_section`` wires BOTH sections and the
-    toolbar rows are containers (a bare control is an inert row)."""
-    from sli_ui_toolkit.managers import NavigationManager
+    """``ImageGalleryTab._register_nav_section`` declares toolbar + grid regions."""
+    from core.nav_surfaces import widget_region_id
 
     from tabs.contract import TabContext
     from tabs.image_gallery.tab import ImageGalleryTab
@@ -355,6 +354,9 @@ def test_tab_registers_grid_section_and_container_rows(qtbot) -> None:
     qtbot.addWidget(parent)
     page = tab.create_page(parent, TabContext())
     qtbot.addWidget(page)
+    parent.show()
+    page.show()
+    QTest.qWait(30)
     w = tab._widget
     assert w is not None and w._grid_view is not None
 
@@ -363,15 +365,16 @@ def test_tab_registers_grid_section_and_container_rows(qtbot) -> None:
     assert w._filter_edit not in rows
     assert w._pick_button not in rows
 
-    mgr = NavigationManager.get_instance()
     tab._register_nav_section()
     try:
-        owners = [o for o, _s in mgr._sections]
-        assert w in owners
-        assert w._grid_view in owners
+        assert tab._nav_section is not None
+        assert tab._grid_nav_section is not None
+        assert widget_region_id(w.toolbar) == "image-gallery"
     finally:
-        mgr.unregister(w._grid_view)
-        mgr.unregister(w)
+        from core.nav_surfaces import undeclare
+
+        undeclare(w._grid_view)
+        undeclare(w)
 
 
 def test_host_keypress_bootstraps_first_card(qtbot) -> None:
@@ -418,16 +421,20 @@ def test_empty_grid_area_is_owned_and_a_key_reaches_a_card(qtbot) -> None:
     reachable. The grid section now owns the scroll subtree, so a key from
     there reaches a live card.
     """
-    from tabs.image_gallery.ui.grid_view import GalleryGridNavSection
+    from core.nav_surfaces import undeclare, widget_owner_node
+    from tabs.image_gallery.ui.grid_view.nav_section import declare_grid_navigation
 
     w, gv, items = _shown_widget(qtbot, 6)
-    section = GalleryGridNavSection(gv)
-    assert section.owns(gv.scroll_area) is True
-
-    gv.scroll_area.setFocus(Qt.FocusReason.MouseFocusReason)
-    QTest.qWait(10)
-    assert section.navigate(Qt.Key.Key_Down, gv.scroll_area) is True
-    assert gv.focused_card() is not None
+    declare_grid_navigation(gv)
+    try:
+        assert widget_owner_node(gv.scroll_area) is not None
+        gv.scroll_area.setFocus(Qt.FocusReason.MouseFocusReason)
+        QTest.qWait(10)
+        QTest.keyClick(gv.scroll_area, Qt.Key.Key_Down)
+        QTest.qWait(20)
+        assert gv.focused_card() is not None
+    finally:
+        undeclare(gv)
 
 
 def test_up_from_first_card_reaches_series_header_and_enter_collapses(qtbot) -> None:

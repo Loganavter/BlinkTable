@@ -380,71 +380,55 @@ class HelpDialog(ThemedDialog):
         self._render_current()
 
     def _setup_help_navigation(self) -> None:
-        """Wire keyboard navigation for Help: back bar → sidebar (search+list) ↔ content."""
+        """Declare Help regions: back bar -> sidebar (search+list) <-> content."""
         try:
-            from sli_ui_toolkit.managers import NavigationManager
-            from sli_ui_toolkit.ui.managers.navigation_sections import (
-                AutoNavigationSection,
-                ToolbarRowsSection,
+            from core.nav_surfaces import (
+                declare_auto_surface,
+                declare_rows_surface,
             )
 
             if getattr(self, "_help_navigation_installed", None):
                 return
             self._help_navigation_installed = True
 
-            # Back bar (top) — single row with back + crumbs
-            back_section = ToolbarRowsSection(
+            back_handle = declare_rows_surface(
+                self._back_bar,
                 lambda: [self._back_bar] if self._back_bar.isVisible() else [],
                 tag="help-backbar",
+                mode="containers",
+                root=self,
+                priority=-90,
             )
 
-            # Sidebar column (search field + nav list) — auto-discovers both.
             sidebar_column = getattr(self.shell, "sidebar_column", None)
             sidebar_owner = sidebar_column if sidebar_column is not None else self.nav_widget
-            sidebar_section = AutoNavigationSection(
-                sidebar_owner, tag="help-sidebar"
+            sidebar_handle = declare_auto_surface(
+                sidebar_owner,
+                tag="help-sidebar",
+                root=self,
+                edges={"right": "help-content", "up": "help-backbar", "down": "consume"},
+                priority=-80,
             )
 
-            def _focus_content() -> bool:
-                host = getattr(self, "_content_host", None)
-                if host is None:
-                    return False
-                return NavigationManager.get_instance().focus_section_for_owner(host)
-
-            def _focus_sidebar() -> bool:
-                # Сохраняем выбранный ряд, а не search (как в _restore)
-                try:
-                    btn = self.nav_widget.current_row_button()
-                    if btn is not None:
-                        from shiboken6 import isValid as _isValid
-
-                        if _isValid(btn) and btn.isVisible():
-                            btn.setFocus(Qt.FocusReason.OtherFocusReason)
-                            return True
-                except Exception:
-                    pass
-                return NavigationManager.get_instance().focus_section_for_owner(
-                    sidebar_owner
-                )
-
-            sidebar_section._on_exit_right = lambda reason=None: _focus_content()  # type: ignore[attr-defined]
             content_host = getattr(self, "_content_host", None)
-            content_section = None
+            content_handle = None
             if content_host is not None:
-                content_section = AutoNavigationSection(
-                    content_host, tag="help-content"
+                content_handle = declare_auto_surface(
+                    content_host,
+                    tag="help-content",
+                    root=self,
+                    edges={
+                        "left": "help-sidebar",
+                        "right": "consume",
+                        "up": "consume",
+                        "down": "consume",
+                    },
+                    priority=-70,
                 )
-                content_section._on_exit_left = lambda reason=None: _focus_sidebar()  # type: ignore[attr-defined]
 
-            mgr = NavigationManager.get_instance()
-            mgr.register(self._back_bar, back_section)
-            mgr.register(sidebar_owner, sidebar_section)
-            if content_host is not None and content_section is not None:
-                mgr.register(content_host, content_section)
-
-            self._help_back_section = back_section
-            self._help_sidebar_section = sidebar_section
-            self._help_content_section = content_section
+            self._help_back_section = back_handle
+            self._help_sidebar_section = sidebar_handle
+            self._help_content_section = content_handle
         except Exception:
             logger.exception("help navigation setup failed")
 
@@ -664,12 +648,8 @@ class HelpDialog(ThemedDialog):
         if not getattr(self, "_help_navigation_installed", None):
             return
         self._help_navigation_installed = False
-        try:
-            from sli_ui_toolkit.managers import NavigationManager
+        from core.nav_surfaces import undeclare
 
-            mgr = NavigationManager.get_instance()
-        except Exception:
-            return
         owners = [
             getattr(self, "_back_bar", None),
             getattr(getattr(self, "shell", None), "sidebar_column", None)
@@ -680,7 +660,7 @@ class HelpDialog(ThemedDialog):
             if owner is None:
                 continue
             try:
-                mgr.unregister(owner)
+                undeclare(owner)
             except Exception:
                 pass
 
@@ -1161,9 +1141,8 @@ class HelpDialog(ThemedDialog):
             # Декларативно: фокус в ту колонку где был до навигации, без ручного findChildren
             # Для левой колонки сохраняем точную позицию: search → search, список → текущий ряд
             try:
-                from sli_ui_toolkit.managers import NavigationManager as _NM
+                from core.nav_surfaces import focus_owner
 
-                mgr = _NM.get_instance()
                 sidebar_owner = getattr(self.shell, "sidebar_column", None) or self.nav_widget
                 if was_left:
                     if was_search and self._search_field.isVisible():
@@ -1180,14 +1159,14 @@ class HelpDialog(ThemedDialog):
                                 return
                     except Exception:
                         pass
-                    if mgr.focus_section_for_owner(sidebar_owner):
+                    if focus_owner(sidebar_owner, reason=_reason):
                         return
-                    if mgr.focus_section_for_owner(self._content_host):
+                    if focus_owner(self._content_host, reason=_reason):
                         return
                 else:
-                    if mgr.focus_section_for_owner(self._content_host):
+                    if focus_owner(self._content_host, reason=_reason):
                         return
-                    if mgr.focus_section_for_owner(sidebar_owner):
+                    if focus_owner(sidebar_owner, reason=_reason):
                         return
             except Exception:
                 pass

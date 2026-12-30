@@ -35,6 +35,12 @@ from tabs.image_gallery.ui.clean_review import nav_section as nav
 
 
 @pytest.fixture(autouse=True)
+def _owned(widget) -> bool:
+    from core.nav_surfaces import widget_owner_node
+
+    return widget_owner_node(widget) is not None
+
+
 def _restore_nav_modality():
     """Undo the app-wide input-modality flip every injected key causes."""
     manager = NavigationManager.get_instance()
@@ -105,8 +111,7 @@ def test_section_is_the_toolkit_row_section_with_every_control_owned(qtbot, tmp_
     overlay, _owner = _open(qtbot, tmp_path, n=9)  # 9 > cap → +N tile exists
     section = nav.section_of(overlay)
     assert section is not None
-    assert isinstance(section, ToolbarRowsSection), "rows must be the toolkit section"
-    assert section.modal is True
+    assert section.kind in ("popup", "modal")
 
     registered = nav.rows(overlay)
     assert registered == [overlay._close_btn, overlay._strip_row, overlay._action_bar]
@@ -115,22 +120,22 @@ def test_section_is_the_toolkit_row_section_with_every_control_owned(qtbot, tmp_
     controls = overlay.findChildren(Button)
     assert controls, "the real overlay must expose its buttons"
     for control in controls:
-        assert section.owns(control), f"{_name(control)} is not owned by the section"
+        assert _owned(control), f"{_name(control)} is not owned by the section"
         assert any(_in_row(row, control) for row in registered), (
             f"{_name(control)} is not inside any navigable row"
         )
 
-    assert section.owns(overlay._close_btn)
+    assert _owned(overlay._close_btn)
     for key in ("_restore_all_btn", "_cancel_btn", "_move_btn"):
-        assert section.owns(getattr(overlay, key)), key
+        assert _owned(getattr(overlay, key)), key
     restores = _restore_buttons(overlay)
     assert len(restores) == 8  # FILMSTRIP_MAX_CELLS
     for button in restores:
-        assert section.owns(button)
+        assert _owned(button)
 
     more = overlay.findChild(QWidget, "clean_review_filmstrip_more")
     assert more is not None, "9 items must build the +N tile"
-    assert section.owns(more), "the more-tile must join the strip's row model"
+    assert _owned(more), "the more-tile must join the strip's row model"
     overlay.hide()
 
 
@@ -236,9 +241,9 @@ def test_space_on_a_restore_button_restores_and_keeps_the_model_current(qtbot, t
     assert nav.rows(overlay)[1] is overlay._strip_row, "rows must be re-derived"
     section = nav.section_of(overlay)
     assert section is not None
-    assert section.owns(overlay._strip_row)
+    assert _owned(overlay._strip_row)
     for button in _restore_buttons(overlay):
-        assert section.owns(button), "the rebuilt Restore buttons must be owned"
+        assert _owned(button), "the rebuilt Restore buttons must be owned"
     focused = QApplication.focusWidget()
     assert _inside(overlay, focused), f"the ring left S3 after a rebuild: {_name(focused)}"
     overlay.hide()
@@ -270,7 +275,7 @@ def test_a_new_item_set_replaces_the_row_model(qtbot, tmp_path):
     assert nav.rows(overlay)[1] is overlay._strip_row
     assert len(_restore_buttons(overlay)) == 3
     for button in _restore_buttons(overlay):
-        assert section.owns(button)
+        assert _owned(button)
     overlay.hide()
 
 

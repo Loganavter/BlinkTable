@@ -1,35 +1,50 @@
-"""Keyboard navigation for the Export dialog.
+"""Canonical keyboard navigation for the Export dialog.
 
-The dialog had **no** navigation section: arrow keys on its form controls went
-nowhere and the shared ``NavigationManager`` had no owner for the window.  It
-is a vertical form of rows (output path, format, resolution, quality, PNG
-options, background, metadata, comment, action bar), some of which toggle
-visibility with the chosen format — so it registers the toolkit's zero-config
-``AutoNavigationSection`` over itself, whose rows are recomputed from the
-currently visible ``StrongFocus`` widgets (hidden rows drop out instead of
-stalling the walk).  Same shape as the Find Action palette dialog.
-
-Registered once on construction; the manager's own ``destroyed`` hook drops
-the section when the dialog is torn down.
+The dialog is a vertical form whose rows change visibility with the chosen
+format.  The whole dialog subtree is declared as one canonical auto-scan
+region on its base surface, so hidden rows drop out live.
 """
 
 from __future__ import annotations
 
-from sli_ui_toolkit.managers import AutoNavigationSection, NavigationManager
+from PySide6.QtWidgets import QDialog
 
 
 def register_export_navigation(dialog) -> None:
-    """Register the dialog's auto row section (idempotent)."""
-    if getattr(dialog, "_export_nav_section", None) is not None:
+    """Declare the dialog's auto-scan region (idempotent)."""
+    if getattr(dialog, "_export_nav_handle", None) is not None:
         return
-    section = AutoNavigationSection(dialog, tag="export")
-    dialog._export_nav_section = section
-    NavigationManager.get_instance().register(dialog, section)
+    from core.nav_surfaces import declare_auto_surface
+
+    on_escape = None
+    if isinstance(dialog, QDialog):
+        def _escape() -> bool:
+            try:
+                if dialog.isVisible():
+                    dialog.reject()
+                    return True
+            except RuntimeError:
+                return False
+            return False
+        on_escape = _escape
+    handle = declare_auto_surface(
+        dialog,
+        tag="export",
+        root=dialog,
+        on_escape=on_escape,
+    )
+    dialog._export_nav_handle = handle
+    dialog._export_nav_section = handle
 
 
 def unregister_export_navigation(dialog) -> None:
-    """Drop the dialog's section (idempotent)."""
-    if getattr(dialog, "_export_nav_section", None) is None:
+    """Drop the dialog's region (idempotent)."""
+    handle = getattr(dialog, "_export_nav_handle", None)
+    if handle is None:
         return
-    NavigationManager.get_instance().unregister(dialog)
+    try:
+        handle.unregister()
+    except Exception:
+        pass
+    dialog._export_nav_handle = None
     dialog._export_nav_section = None

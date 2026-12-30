@@ -71,7 +71,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QWidget
 
-from sli_ui_toolkit.managers import NavigationManager, ToolbarRowsSection
 from sli_ui_toolkit.ui.managers.nav_graph import focus_reason
 
 #: Overlay attribute holding the registered section (idempotent register).
@@ -312,203 +311,113 @@ def restore_strip_focus(overlay) -> bool:
         return False
 
 
-class QuickLookNavSection(ToolbarRowsSection):
-    """The panel's three rows as a toolkit row section, plus the modal wrap.
+def layer_regions(overlay):
+    """Canonical navigation regions for the overlay's three visual rows."""
+    from core.nav_surfaces import controls_for_container
 
-    Everything key-related is the toolkit section's: it focuses a row's
-    ``StrongFocus`` children (so the ring lands on the thumb ``Button``, never
-    on its NoFocus container), steps ``←``/``→`` within a row, crosses
-    ``↓``/``↑`` between rows, scrolls the focused thumb into view through the
-    strip's ``OverlayScrollArea`` ancestor (``_ensure_visible``), and resolves
-    the focus reason through the app's policy.
+    def _rows():
+        from sli_ui_toolkit.managers import ControlCapability, NavigationControl
 
-    Three overrides, all about the panel's shape:
+        result = []
+        close_btn = getattr(overlay, "_close_btn", None)
+        strip_row = getattr(overlay, "_strip_row", None)
+        action_bar = getattr(overlay, "_action_bar", None)
 
-    * the row edges **wrap inside the panel** (``↓`` from the action bar lands on
-      the header ✕, ``↑`` from the header ✕ lands on the action bar) instead of
-      yielding. ``ToolbarRowsSection`` yields at its boundaries so the shell can
-      hand focus to the section above/below — right for a toolbar, wrong here: it
-      walked the ring onto the gallery grid behind the veil while the panel
-      stayed up with no ring on it (measured 2026-10-17: Up on the first thumb
-      focused a card of the section registered before us, via
-      ``NavigationManager._neighbor``);
-    * :meth:`focus_first` enters on the item already on screen, not on the
-      header — that override is the *bootstrap* entry, so the bottom-edge wrap
-      calls the toolkit row directly instead (the ✕ is the top of the visual
-      loop);
-    * a single-control row (the ✕) counts itself as its only cursor target —
-      the toolkit row scan only looks at a row's children.
+        def _close_caret(key: int) -> bool:
+            key_int = int(key)
+            if key_int not in (int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)):
+                return False
+            items = _row_controls(strip_row)
+            if not items:
+                return False
+            target = items[0] if key_int == int(Qt.Key.Key_Right) else items[-1]
+            try:
+                target.setFocus(focus_reason())
+                return True
+            except Exception:
+                return False
 
-    :attr:`modal` additionally makes the panel the manager's modal ceiling while
-    it is visible: every arrow, its ``extra_keys`` and Tab/Backtab are routed
-    into the panel, and the manager's modal-edge consume stays as the safety net
-    for whatever the wrap does not claim.
-    """
+        if close_btn is not None and close_btn.isVisible():
+            result.append(
+                [
+                    NavigationControl(
+                        close_btn,
+                        capabilities={ControlCapability.CARET},
+                        on_caret=_close_caret,
+                    )
+                ]
+            )
+        if strip_row is not None and strip_row.isVisible():
+            controls = controls_for_container(strip_row)
+            if controls:
+                result.append(controls)
+        if action_bar is not None and action_bar.isVisible():
+            controls = controls_for_container(action_bar)
+            if controls:
+                result.append(controls)
+        return result
 
-    def __init__(self, overlay: QWidget) -> None:
-        super().__init__(lambda: rows(overlay), tag="quick-look")
-        self._overlay = overlay
+    from sli_ui_toolkit.managers import NavigationRegion
 
-    @property
-    def modal(self) -> bool:
-        """The panel owns the keyboard for its window while it is visible.
+    return (
+        NavigationRegion(
+            layout="rows",
+            id="quick-look",
+            rows=_rows,
+            edges={
+                "up": "wrap",
+                "down": "wrap",
+                "left": "consume",
+                "right": "consume",
+            },
+        ),
+    )
 
-        Read by the manager as ``getattr(spec, "modal", False)`` (same raw-read
-        pattern as ``extra_keys``): the panel is the last registered section
-        while shown, so it is the modal ceiling and the grid behind the veil
-        receives no key or focus. Must stay a **property**, never a method.
-        """
-        return True
 
-    def _focusable(self, row) -> list:  # noqa: ANN001 (toolkit row protocol)
-        """Focus targets in a row, with a single-control row counting itself.
-
-        The toolkit scan only looks at a row's *children*; the header row is the
-        ✕ itself, so without this an empty scan would make the ✕ unreachable.
-        Mirrors ``CleanReviewNavSection._focusable``.
-        """
-        # ``super()`` adapts to the toolkit's shape: the installed
-        # ``ToolbarRowsSection._focusable`` is an (self, row) method, and
-        # calling it unbound from a staticmethod raised TypeError - every
-        # row's focus targets came back empty and arrow/Enter navigation had
-        # nothing to land on (measured: 18 nav tests red on this toolkit).
-        items = super()._focusable(row)
-        if items:
-            return items
-        try:
-            if (
-                row.focusPolicy() == Qt.FocusPolicy.StrongFocus
-                and row.isVisible()
-                and row.isEnabled()
-            ):
-                return [row]
-        except Exception:
-            pass
+def _row_controls(row):
+    if row is None:
         return []
+    from core.nav_surfaces import controls_for_container
 
-    def owns(self, widget) -> bool:  # noqa: ANN001
-        """The panel container itself belongs to this section.
-
-        Clicking the panel (preview canvas, empty area, source inset) parks the
-        keyboard focus on the overlay widget. Without claiming it the manager
-        reads the ring as unowned, the next arrow re-enters at the header and
-        dead-ends on the single-control ``✕`` row (live 2026-10-20: "arrows do
-        not work after a click").
-        """
-        try:
-            if widget is self._overlay:
-                return True
-        except Exception:
-            pass
-        return super().owns(widget)
-
-    def navigate(self, key: int, widget) -> bool:  # noqa: ANN001
-        # Header row is a single control (the ✕) and the panel container itself
-        # is not a row at all: left/right pressed there used to be eaten by the
-        # widget's own surface (``handled: surface``) and the cursor never moved
-        # — that is the live 2026-10-20 "arrows do not work after a click".
-        # Cross into the strip row instead. Handled BEFORE the toolkit rows: a
-        # Button consumes Left/Right itself, so ``super().navigate`` would
-        # report success without moving anything.
-        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right) and self._in_header_row(widget):
-            strip_row = getattr(self._overlay, "_strip_row", None)
-            items = self._focusable(strip_row) if strip_row is not None else []
-            if items:
-                target = items[0] if key == Qt.Key.Key_Right else items[-1]
-                try:
-                    target.setFocus(focus_reason())
-                    return True
-                except Exception:
-                    return False
-        if super().navigate(key, widget):
-            return True
-        # Panel edge: wrap inside the panel, never yield to the page behind
-        # (see the class docstring). The manager's modal edge would consume the
-        # key anyway; the wrap is the steer's requested shape. Down wraps to the
-        # header row (the visual top), not to ``self.focus_first`` — that
-        # override is the bootstrap entry and deliberately lands on the item on
-        # screen.
-        if key == Qt.Key.Key_Up:
-            return self.focus_last(reason=focus_reason())
-        if key == Qt.Key.Key_Down:
-            return ToolbarRowsSection.focus_first(self, reason=focus_reason())
-        return False
+    return [
+        control.widget
+        for control in controls_for_container(row)
+        if control.widget is not row
+    ]
 
 
-    def _in_header_row(self, widget) -> bool:  # noqa: ANN001
-        """True when *widget* is the panel container or the ✕ header button."""
-        try:
-            if widget is self._overlay:
-                return True
-        except Exception:
-            return False
-        close_btn = getattr(self._overlay, "_close_btn", None)
-        if close_btn is None or widget is None:
-            return False
-        try:
-            return widget is close_btn or close_btn.isAncestorOf(widget)
-        except Exception:
-            return widget is close_btn
+def _nav_layer(overlay):
+    node = getattr(overlay, "_navigation_layer", None)
+    if node is not None:
+        return node
+    try:
+        from sli_ui_toolkit.managers import NavigationManager
 
-    def focus_first(self, ref_x=None, *, reason=None) -> bool:  # noqa: ANN001
-        """Enter the section on the row item that is already on screen.
-
-        The panel's "first" item is the item it is showing: the manager calls
-        this when the bare owner holds focus and an arrow key arrives (its own
-        bootstrap, ``navigation_manager.py``). Landing the ring on the first
-        thumb would light a cursor on a picture nobody asked for — the next
-        Enter would switch to it. Falls back to the toolkit row when the shown
-        item has no thumb (a single-item series hides the strip).
-
-        This is the *entry* override only: the bottom-edge ``↓`` wrap calls the
-        toolkit ``focus_first`` directly, so wrapping lands on the header ✕.
-        """
-        if focus_shown_thumb(self._overlay):
-            return True
-        return super().focus_first(ref_x, reason=reason or focus_reason())
-
-    # ``extra_keys`` (``←``/``→`` only — a **property**, because every reader
-    # iterates the raw attribute: ``NavigationManager.eventFilter`` does
-    # ``key in getattr(spec, "extra_keys", frozenset())`` and a method-shaped one
-    # raised ``TypeError: argument of type 'method' is not a container or
-    # iterable`` on every ``←``/``→``, live 2026-10-17), ``owns`` and
-    # ``focus_last`` are inherited: Return/Enter stay with the focused ``Button``,
-    # the section claims exactly its three rows, and "entering from below" lands
-    # on the bottom row's first focusable — right for the action bar.
+        for layer in NavigationManager.get_instance().layers:
+            if layer.owner is overlay:
+                return layer
+    except Exception:
+        pass
+    return None
 
 
 def section_of(overlay):
-    """The registered section, or ``None`` while the panel is closed."""
-    return getattr(overlay, SECTION_ATTR, None)
+    """The canonical layer for *overlay* while visible, or ``None``."""
+    return _nav_layer(overlay) if getattr(overlay, SECTION_ATTR, None) is not None else None
 
 
 def register(overlay) -> None:
-    """Make the panel a navigation section while it is visible (idempotent)."""
+    """Mark the panel visible to navigation and land the ring on the shown item."""
     if overlay is None:
         return
-    try:
-        section = section_of(overlay)
-        if section is None:
-            section = QuickLookNavSection(overlay)
-            setattr(overlay, SECTION_ATTR, section)
-        NavigationManager.get_instance().register(overlay, section)
-    except Exception:
-        return
-    # Land the ring on the item already on screen. Do it BEFORE the manager's
-    # own deferred bootstrap (registration queues it) — that bootstrap focuses
-    # the section's first row once it sees the bare owner still focused, and
-    # ``_bootstrap_if_still_owner`` skips once focus sits inside the section.
+    setattr(overlay, SECTION_ATTR, True)
     restore_focus(overlay, shown_thumb_path(overlay))
 
 
 def unregister(overlay) -> None:
-    """Drop the section again (idempotent, fail-open)."""
+    """Drop the panel's navigation marker (idempotent, fail-open)."""
     if overlay is None:
         return
-    try:
-        NavigationManager.get_instance().unregister(overlay)
-    except Exception:
-        pass
     try:
         setattr(overlay, SECTION_ATTR, None)
     except Exception:
@@ -517,17 +426,15 @@ def unregister(overlay) -> None:
 
 __all__ = [
     "FOCUS_PATH_ATTR",
-    "QuickLookNavSection",
     "SECTION_ATTR",
-    "focus_shown_thumb",
-    "focus_snapshot",
     "focused_widget",
+    "focus_shown_thumb",
+    "layer_regions",
     "register",
     "restore_focus",
     "restore_strip_focus",
     "rows",
     "section_of",
-    "shown_thumb_path",
     "snapshot_focus",
     "strip_thumbs",
     "thumb_for_path",

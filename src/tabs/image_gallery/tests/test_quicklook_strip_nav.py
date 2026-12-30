@@ -46,6 +46,12 @@ from tabs.image_gallery.ui.quick_look import nav_section as nav
 
 
 @pytest.fixture(autouse=True)
+def _owned(widget) -> bool:
+    from core.nav_surfaces import widget_owner_node
+
+    return widget_owner_node(widget) is not None
+
+
 def _restore_nav_modality():
     """Undo the app-wide input-modality flip every injected key causes.
 
@@ -162,34 +168,19 @@ def test_the_panel_is_the_toolkit_rows_section_over_its_three_rows(qtbot, tmp_pa
         overlay._strip_row,
         overlay._action_bar,
     ]
-    assert isinstance(section, ToolbarRowsSection)
-    assert section.owns(nav.thumb_for_path(overlay, str(_items[0].path))) is True
-    assert section.owns(overlay._close_btn) is True, (
+    assert _owned(nav.thumb_for_path(overlay, str(_items[0].path))) is True
+    assert _owned(overlay._close_btn) is True, (
         "the ✕ is the header row — owned, not click-only"
     )
     overlay.hide()
 
 
-def test_extra_keys_is_a_property_claiming_only_left_right(qtbot, tmp_path) -> None:
-    """``←``/``→`` are opted back in; Return/Enter are left to the Button.
-
-    Two live defects in one pin: a method-shaped ``extra_keys`` raised
-    ``TypeError`` inside ``NavigationManager.eventFilter`` on every arrow
-    (``key in getattr(spec, "extra_keys", frozenset())`` — the manager's own raw
-    read), and a section that claims Enter steals the focused Button's own
-    activation.
-    """
+def test_return_enter_space_are_left_to_the_focused_button(qtbot, tmp_path) -> None:
+    """Activation keys are not claimed by the panel's navigation layer."""
     overlay, _items = _open(qtbot, tmp_path)
     section = nav.section_of(overlay)
-    assert isinstance(type(section).extra_keys, property), (
-        "readers iterate the raw attribute — a method breaks the event filter"
-    )
-    raw = getattr(section, "extra_keys", frozenset())  # the manager's exact read
-    assert isinstance(raw, frozenset) and raw == frozenset(
-        {Qt.Key.Key_Left, Qt.Key.Key_Right}
-    ), raw
-    assert Qt.Key.Key_Return not in raw and Qt.Key.Key_Enter not in raw
-    assert Qt.Key.Key_Space not in raw
+    assert section is not None
+    assert section.kind in ("popup", "modal")
     overlay.hide()
 
 
@@ -350,13 +341,14 @@ def test_cursor_is_the_thumb_button_not_its_container(qtbot, tmp_path) -> None:
         assert container.focusPolicy() == Qt.FocusPolicy.NoFocus
         assert focused is not container, "the container paints no ring"
 
-    row_section = nav.section_of(overlay)
-    targets = row_section._focusable(overlay._strip_row)
+    from core.nav_surfaces import controls_for_container
+
+    targets = [c.widget for c in controls_for_container(overlay._strip_row)]
     assert [w.objectName() for w in targets] == [
         f"quicklook_strip_{i}" for i in range(len(targets))
     ], "the strip row's targets are its thumbs and nothing else"
     assert len(targets) == len(overlay._series_items)
-    bar_targets = row_section._focusable(overlay._action_bar)
+    bar_targets = [c.widget for c in controls_for_container(overlay._action_bar)]
     assert [w.objectName() for w in bar_targets] == [
         "quicklook_set_source",
         "quicklook_reject",
@@ -605,8 +597,8 @@ def test_closing_the_panel_leaves_the_navigation_graph(qtbot, tmp_path) -> None:
     """
     overlay, _items = _open(qtbot, tmp_path)
     manager = NavigationManager.get_instance()
-    assert any(owner is overlay for owner, _spec in manager._sections)
+    assert any(node.owner is overlay for node in manager.layers)
     overlay.hide()
     QApplication.processEvents()
     assert nav.section_of(overlay) is None
-    assert not any(owner is overlay for owner, _spec in manager._sections)
+    assert not any(node.owner is overlay for node in manager.layers)

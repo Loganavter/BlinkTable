@@ -139,7 +139,7 @@ def test_the_panel_declares_modal(qtbot, tmp_path) -> None:
     overlay, _items, _page = _open_with_page(qtbot, tmp_path)
     section = nav.section_of(overlay)
     assert section is not None
-    assert section.modal is True
+    assert section.kind in ("popup", "modal")
     overlay.hide()
 
 

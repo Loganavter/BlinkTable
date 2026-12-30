@@ -1,94 +1,82 @@
-"""NavigationManager section for the gallery card grid (grid_view package, plan C1)."""
+"""Canonical navigation declaration for the gallery card grid.
+
+The grid's live cards and series headers are published as visual row bands on
+the main window's base surface.  The toolkit manager owns row walking,
+Home/End (through a declared caret callback for exact first/last card) and
+cross-region hand-off to the tab toolbar above and whatever is below.
+"""
 
 from __future__ import annotations
 
-import logging
-from pathlib import Path
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QWidget
 
-from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDrag
-from PySide6.QtWidgets import QGridLayout, QSizePolicy, QVBoxLayout, QWidget
+from sli_ui_toolkit.managers import ControlCapability, NavigationControl
+from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus, group_visual_rows
 
-from sli_ui_toolkit.managers import scaled_px
-from sli_ui_toolkit.widgets import Button, ButtonRegion, ButtonRow, Layer, OverlayScrollArea
+__all__ = ["declare_grid_navigation", "grid_navigation_rows"]
 
-from tabs.image_gallery.models import GalleryItem
-from tabs.image_gallery.ui.card import (
-    GALLERY_CARD_H,
-    GALLERY_CARD_W,
-    apply_gallery_selection,
-    build_gallery_card,
-    gallery_selection_accent,
-    update_gallery_card,
-)
-from tabs.image_gallery.ui.card.activity_pulse import ActivityPulse
-from tabs.image_gallery.ui.list.card import (
-    LIST_CARD_H,
-    _bind_list_row,
-    build_gallery_list_card,
-    update_gallery_list_card,
-)
-from ui.widgets.shelf import OpaqueFillHost, apply_opaque_widget_fill
-from core.log_names import APP_LOGGER_NAME
 
-logger = logging.getLogger(APP_LOGGER_NAME)
+def _home_end_control(view, widget) -> NavigationControl:
+    def _caret(key: int) -> bool:
+        key_int = int(key)
+        if key_int == int(Qt.Key.Key_Home):
+            return bool(view.focus_first_card())
+        if key_int == int(Qt.Key.Key_End):
+            return bool(view.focus_last_card())
+        return False
 
-class GalleryGridNavSection:
-    """``NavigationSection`` for the gallery card grid (NavigationManager).
+    return NavigationControl(
+        widget,
+        capabilities={ControlCapability.CARET},
+        on_caret=_caret,
+    )
 
-    Registered by ``ImageGalleryTab`` under the grid view so the app-wide
-    ``NavigationManager`` owns arrow consumption on cards and can trial-dispatch
-    an edge press to the neighbouring section (the toolbar above the grid → an
-    Up at the first row hands off; Down from the toolbar enters the grid).
-    Left/Right are opted into here (``extra_keys``) because the grid is a real
-    2D layout: the manager routes all four arrows to :meth:`navigate`, and a
-    row-edge press declines (``False``) instead of being remapped.
 
-    ``owns`` claims only live cards — never the toolbar, series headers or the
-    host — so the toolbar rows section and this one stay disjoint.
-    """
-
-    def __init__(self, view: "GalleryGridView") -> None:
-        self._view = view
-
-    @property
-    def extra_keys(self) -> frozenset:
-        # Grid layout legitimately maps all four arrows spatially.
-        return frozenset({Qt.Key.Key_Left, Qt.Key.Key_Right})
-
-    def owns(self, widget) -> bool:
-        try:
-            if widget in set(self._view._cards_by_path.values()):
-                return True
-            # The empty grid area below the cards (grid host / scroll viewport,
-            # incl. its viewport): a click there realigns the ring onto the
-            # scroll area, which owns no keys — arrows died "reveal-only" and
-            # nothing was reachable by keyboard. Claiming the scroll subtree
-            # routes arrows to the grid so a key reaches the nearest card.
-            scroll = getattr(self._view, "scroll_area", None)
-            if scroll is not None and (
-                widget is scroll
-                or bool(getattr(scroll, "isAncestorOf", lambda _w: False)(widget))
-            ):
-                return True
-            return False
-        except Exception:
+def grid_navigation_rows(view):
+    cards = list(view._live_cards_in_order())
+    headers = list(view._live_headers_in_order())
+    widgets = [
+        w
+        for w in (*headers, *cards)
+        if isinstance(w, object) and w is not None and accepts_keyboard_focus(w)
+    ]
+    rows = group_visual_rows(widgets)
+    if not rows:
+        # Bootstrap row: first card or header even before layout settles.
+        fallback = cards[:1] or headers[:1]
+        rows = [[fallback[0]]] if fallback else []
+    result = [[_home_end_control(view, w) for w in row] for row in rows]
+    scroll = getattr(view, "scroll_area", None)
+    if isinstance(scroll, QWidget) and scroll.isVisible():
+        def _scroll_caret(key: int) -> bool:
+            if int(key) in (int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)):
+                return bool(view.focus_first_card())
             return False
 
-    def navigate(self, key: int, widget) -> bool:
-        try:
-            return bool(self._view.move_focus(key))
-        except Exception:
-            return False
+        result.append(
+            [
+                NavigationControl(
+                    scroll,
+                    capabilities={ControlCapability.CARET},
+                    on_caret=_scroll_caret,
+                )
+            ]
+        )
+    return result
 
-    def focus_first(self, ref_x=None, *, reason):
-        try:
-            return bool(self._view.focus_first_card(reason=reason))
-        except Exception:
-            return False
 
-    def focus_last(self, ref_x=None, *, reason):
-        try:
-            return bool(self._view.focus_last_card(reason=reason))
-        except Exception:
-            return False
+def declare_grid_navigation(view, *, root=None):
+    from core.nav_surfaces import declare_rows_surface
+
+    target_root = root if root is not None else (view.window() or view)
+    handle = declare_rows_surface(
+        view,
+        lambda: grid_navigation_rows(view),
+        tag="image-gallery-grid",
+        mode="explicit",
+        root=target_root,
+        priority=10,
+    )
+    view._nav_section = handle
+    return handle

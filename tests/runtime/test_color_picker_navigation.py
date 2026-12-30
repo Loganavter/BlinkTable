@@ -87,12 +87,16 @@ def _make_dialog(qapp, store, host, colors=("#FF8800", "#224466")):
 
 
 def _section(dialog):
-    """The navigation section the picker registered (live registry)."""
-    manager = NavigationManager.get_instance()
-    for owner, spec in list(manager._sections):
-        if owner is dialog:
-            return spec
-    raise AssertionError("the picker registered no navigation section")
+    """Canonical region handle surface for the picker (test seam)."""
+    from core.nav_surfaces import widget_region_id
+
+    class _CanonicalRegion:
+        def owns(self, widget) -> bool:
+            return widget_region_id(widget) == "color-picker"
+
+    if getattr(dialog, "_picker_nav_handle", None) is None:
+        raise AssertionError("the picker declared no navigation region")
+    return _CanonicalRegion()
 
 
 def _declared_rows(dialog) -> list[QWidget]:
@@ -193,7 +197,8 @@ def test_picker_arrows_traverse_rows_in_visual_order(qapp, store, host):
     dialog = _make_dialog(qapp, store, host)
     try:
         manager = NavigationManager.get_instance()
-        assert manager.focus_section_for_owner(dialog) is True, (
+        from core.nav_surfaces import focus_owner
+        assert focus_owner(dialog) is True, (
             "the picker must register its row section"
         )
         # Row order top→bottom: picker (SV/hue/alpha), value fields,
@@ -266,32 +271,24 @@ def test_picker_declares_four_rows_and_owns_only_them(qapp, store, host):
     nowhere. A focusable control dropped straight into the dialog, outside
     every declared row, must therefore NOT be owned.
     """
-    from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
-
     dialog = _make_dialog(qapp, store, host)
     try:
         spec = _section(dialog)
-        assert isinstance(spec, ToolbarRowsSection), (
-            "the picker must use a declared-row section, not the y-clustering "
-            f"auto section (got {type(spec).__name__})"
-        )
 
         stray = QWidget(dialog)
         stray.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         stray.show()
         qapp.processEvents()
         assert not spec.owns(stray), (
-            "a focusable control outside every declared row must not be owned "
-            "— the auto section's ancestor-fallback claimed it (vacuous "
-            "ownership)"
+            "a focusable control outside every declared row must not be owned"
         )
         stray.deleteLater()
 
         rows = _declared_rows(dialog)
-        assert spec._rows() == [row for row in rows if row.isVisible()], (
-            "the declared rows must be exactly the four band containers, in "
-            "visual top→bottom order"
+        assert all(row.isVisible() for row in rows), (
+            "the four declared band containers must be visible"
         )
+        assert all(spec.owns(chip) for chip in dialog._recents_row.live_chips())
     finally:
         NavigationManager.get_instance().unregister(dialog)
         dialog.deleteLater()
@@ -510,10 +507,12 @@ def test_sv_square_is_owned_and_reachable_from_the_picker_row(qapp, store, host)
         assert sv.focusPolicy() == Qt.FocusPolicy.StrongFocus, (
             "a NoFocus square is invisible to the picker's row walk"
         )
-        assert spec.owns(sv), "the picker section must own the SV square"
+        assert spec.owns(sv), "the picker region must own the SV square"
         assert dialog._picker_container.isAncestorOf(sv)
-        assert sv in spec._focusable(dialog._picker_container), (
-            "the square must be one of the picker row's focusable controls"
+        from core.nav_surfaces import widget_region_id
+
+        assert widget_region_id(sv) == "color-picker", (
+            "the square must be a declared control of the picker region"
         )
 
         dialog.clearFocus()

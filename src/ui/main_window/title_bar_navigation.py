@@ -1,57 +1,38 @@
-"""App-side keyboard navigation for the CSD title bar.
+"""Canonical app-side declarations for CSD title bars.
 
-Generic Left/Right navigation between focusable buttons and focus
-management live in the toolkit's ``CustomTitleBar`` (``focus_first_button``,
-``focus_last_button``, event filter).  This section handles only
-cross-section transitions:
-
-- **Down** yields to the tab strip (the section below).
-- **Up** is consumed — nothing above the title bar.
+The toolkit ``CustomTitleBar`` declares its own base navigation surface for
+Left/Right between its buttons.  The host adds the cross-region layout: the
+title bar is the top row of its window/dialog surface, so Down hands off to
+the region below and Up stays at the top.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from typing import Callable
+
 from PySide6.QtWidgets import QWidget
 
 
-class TitleBarNavigationSection:
-    """NavigationSection adapter for the CSD title bar.
+def declare_title_bar_surface(
+    title_bar: QWidget,
+    *,
+    root: QWidget,
+    tag: str = "title-bar",
+    priority: int = -100,
+    on_escape: Callable[[], object] | None = None,
+):
+    """Declare *title_bar* as the top canonical region of *root*."""
+    from core.nav_surfaces import declare_rows_surface
 
-    Delegates Left/Right/focus to the toolkit ``CustomTitleBar``;
-    only Down/Up cross-section transitions are app-specific.
-    """
+    return declare_rows_surface(
+        title_bar,
+        lambda: [title_bar],
+        tag=tag,
+        mode="containers",
+        root=root,
+        priority=priority,
+        on_escape=on_escape,
+    )
 
-    def __init__(self, title_bar: QWidget) -> None:
-        self._title_bar = title_bar
 
-    def owns(self, widget: QWidget) -> bool:
-        if widget is self._title_bar:
-            return True
-        w = widget
-        while w is not None:
-            if w is self._title_bar:
-                return True
-            w = w.parentWidget()
-        return False
-
-    def navigate(self, key: int, widget: QWidget) -> bool:
-        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
-            return True
-        if key == Qt.Key.Key_Down:
-            return False
-        if key == Qt.Key.Key_Up:
-            return True
-        return True
-
-    def focus_first(self, ref_x: float | None = None, *, reason: Qt.FocusReason) -> bool:
-        if ref_x is not None:
-            return self._title_bar.focus_nearest_button(ref_x, reason=reason)
-        self._title_bar.focus_first_button(reason=reason)
-        return True
-
-    def focus_last(self, ref_x: float | None = None, *, reason: Qt.FocusReason) -> bool:
-        if ref_x is not None:
-            return self._title_bar.focus_nearest_button(ref_x, reason=reason)
-        self._title_bar.focus_last_button(reason=reason)
-        return True
+__all__ = ["declare_title_bar_surface"]

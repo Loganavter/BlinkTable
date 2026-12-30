@@ -32,16 +32,17 @@ from shared_toolkit.ui.themed_dialog import ThemedDialog
 
 
 def declare_toolbar_navigation(owner, rows, *, tag: str = "toolbar"):
-    """Tab-facing seam for ``sli_ui_toolkit.managers.declare_toolbar_navigation``.
-
-    Wraps the toolkit helper so tabs depend on ``tabs.host_helpers`` instead
-    of reaching into ``sli_ui_toolkit.managers`` directly and so the return
-    value (``ToolbarRowsSection``) can be stored for ``unregister`` without
-    scanning private navigation state (cross-module review C6).
-    """
-    from sli_ui_toolkit.managers import declare_toolbar_navigation as _declare
+    """Declare *owner*'s visual row containers as a canonical region."""
+    from core.nav_surfaces import declare_toolbar_navigation as _declare
 
     return _declare(owner, rows, tag=tag)
+
+
+def undeclare_navigation(owner) -> None:
+    """Drop *owner*'s canonical navigation region (idempotent)."""
+    from core.nav_surfaces import undeclare
+
+    undeclare(owner)
 
 
 __all__ = [
@@ -53,6 +54,7 @@ __all__ = [
     "ThemedDialog",
     "apply_dialog_geometry",
     "declare_toolbar_navigation",
+    "undeclare_navigation",
     "decorate_dialog",
     "get_overlay_layer",
     "handle_application_font_change",

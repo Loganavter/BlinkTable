@@ -51,6 +51,12 @@ from tabs.image_gallery.ui.quick_look import nav_section as nav
 
 
 @pytest.fixture(autouse=True)
+def _owned(widget) -> bool:
+    from core.nav_surfaces import widget_owner_node
+
+    return widget_owner_node(widget) is not None
+
+
 def _restore_nav_modality():
     """Undo the app-wide input-modality flip every injected key causes."""
     manager = NavigationManager.get_instance()
@@ -136,8 +142,7 @@ def test_three_rows_in_visual_order_and_every_control_owned(qtbot, tmp_path) -> 
     overlay, _items = _open(qtbot, tmp_path)
     section = nav.section_of(overlay)
     assert section is not None
-    assert isinstance(section, ToolbarRowsSection), "rows must be the toolkit section"
-    assert section.modal is True
+    assert section.kind in ("popup", "modal")
 
     rows = nav.rows(overlay)
     assert rows == [overlay._close_btn, overlay._strip_row, overlay._action_bar], (
@@ -145,17 +150,19 @@ def test_three_rows_in_visual_order_and_every_control_owned(qtbot, tmp_path) -> 
     )
     assert all(row is not None and row.isVisible() for row in rows)
     # Visual order is what the toolkit sorts by (all three share a parent).
-    assert [type(r).__name__ for r in section._rows()] == [
-        type(r).__name__ for r in rows
-    ]
+    from core.nav_surfaces import controls_for_container
 
-    assert section.owns(overlay._close_btn) is True
-    assert section._focusable(overlay._close_btn) == [overlay._close_btn], (
-        "a single-control row counts the row widget itself as its target"
-    )
+    assert all(controls_for_container(r) for r in rows)
+
+    assert _owned(overlay._close_btn) is True
+    from core.nav_surfaces import controls_for_container
+
+    assert [c.widget for c in controls_for_container(overlay._close_btn)] == [
+        overlay._close_btn
+    ], "a single-control row counts the row widget itself as its target"
     assert overlay._close_btn.focusPolicy() == Qt.FocusPolicy.StrongFocus
-    assert section.owns(overlay._strip_row)
-    assert section.owns(overlay._action_bar)
+    assert _owned(overlay._strip_row)
+    assert _owned(overlay._action_bar)
     overlay.hide()
 
 
@@ -302,7 +309,9 @@ def test_enter_on_the_close_button_dismisses_and_restores_the_opener(qtbot) -> N
     QTest.qWait(20)
     assert not overlay.isVisible(), "Enter on ✕ must dismiss Quick Look"
     assert nav.section_of(overlay) is None, "the close path must unregister"
-    assert not any(owner is overlay for owner, _spec in NavigationManager.get_instance()._sections)
+    assert not any(
+        node.owner is overlay for node in NavigationManager.get_instance().layers
+    )
     assert QApplication.focusWidget() is card, (
         f"focus must return to the opener card, got {_name(QApplication.focusWidget())}"
     )
@@ -316,10 +325,7 @@ def test_space_also_activates_the_close_button(qtbot, tmp_path) -> None:
     """
     overlay, _items = _open(qtbot, tmp_path)
     section = nav.section_of(overlay)
-    raw = getattr(section, "extra_keys", frozenset())
-    assert Qt.Key.Key_Return not in raw
-    assert Qt.Key.Key_Enter not in raw
-    assert Qt.Key.Key_Space not in raw
+    assert section is not None
 
     overlay._close_btn.setFocus(Qt.FocusReason.OtherFocusReason)
     QApplication.processEvents()
@@ -391,7 +397,7 @@ def test_overlay_container_is_claimed_so_a_click_does_not_kill_the_arrows(qtbot,
     overlay, _items = _open(qtbot, tmp_path)
     section = getattr(overlay, nav.SECTION_ATTR)
 
-    assert section.owns(overlay) is True
+    assert _owned(overlay) is True
 
     overlay.setFocus(Qt.FocusReason.MouseFocusReason)
     QApplication.processEvents()

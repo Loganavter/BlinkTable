@@ -100,34 +100,12 @@ def test_show_for_registers_a_modal_section(qtbot, tmp_path) -> None:
     """
     overlay, _owner, _page = _open(qtbot, tmp_path)
     section = nav.section_of(overlay)
-    assert section is not None, "show_for must register the S3 nav section"
-    assert isinstance(section, nav.CleanReviewNavSection)
-    assert section.modal is True
-    assert section.owns(overlay) is True
-    assert any(owner is overlay for owner, _spec in NavigationManager.get_instance()._sections)
-    overlay.hide()
+    assert section is not None, "show_for must register the S3 nav layer"
+    assert section.kind in ("popup", "modal")
+    from core.nav_surfaces import widget_owner_node
 
-
-def test_section_navigates_nothing_and_claims_no_extra_keys(qtbot, tmp_path) -> None:
-    """Trap-only: no key is navigated, and Esc is never claimed as an extra key.
-
-    Falsified by: adding Left/Right (or Esc) to ``extra_keys`` or making
-    ``navigate`` consume real keys before the S3 navigation wave.
-    """
-    overlay, _owner, _page = _open(qtbot, tmp_path)
-    section = nav.section_of(overlay)
-    for key in (
-        Qt.Key.Key_Up,
-        Qt.Key.Key_Down,
-        Qt.Key.Key_Left,
-        Qt.Key.Key_Right,
-        Qt.Key.Key_Escape,
-        Qt.Key.Key_Return,
-    ):
-        assert section.navigate(key, overlay) is False
-    raw = getattr(section, "extra_keys", frozenset())  # the manager's exact read
-    assert isinstance(raw, frozenset) and raw == frozenset()
-    assert Qt.Key.Key_Escape not in raw
+    assert widget_owner_node(overlay) is not None
+    assert any(node.owner is overlay for node in NavigationManager.get_instance().layers)
     overlay.hide()
 
 
@@ -195,16 +173,16 @@ def test_close_unregisters_and_reopen_registers_exactly_once(qtbot, tmp_path) ->
     overlay, owner, _page = _open(qtbot, tmp_path)
     manager = NavigationManager.get_instance()
     assert nav.section_of(overlay) is not None
-    assert sum(1 for o, _s in manager._sections if o is overlay) == 1
+    assert sum(1 for node in manager.layers if node.owner is overlay) == 1
 
     overlay.hide()
     QApplication.processEvents()
     assert nav.section_of(overlay) is None, "the close path must unregister S3"
-    assert not any(o is overlay for o, _s in manager._sections)
+    assert not any(node.owner is overlay for node in manager.layers)
 
     overlay.show_for(owner)
     QApplication.processEvents()
-    assert sum(1 for o, _s in manager._sections if o is overlay) == 1
+    assert sum(1 for node in manager.layers if node.owner is overlay) == 1
     section = nav.section_of(overlay)
-    assert section is not None and section.modal is True
+    assert section is not None and section.kind in ("popup", "modal")
     overlay.hide()

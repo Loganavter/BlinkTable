@@ -100,107 +100,108 @@ def focused_widget(overlay):
         return None
 
 
-class CleanReviewNavSection(ToolbarRowsSection):
-    """S3's header / strip / action rows as a modal toolkit row section.
+def layer_regions(overlay):
+    """Canonical navigation regions for S3's header / strip / action rows."""
+    from core.nav_surfaces import controls_for_container
+    from sli_ui_toolkit.managers import NavigationRegion
 
-    The control table lives in the module docstring. Everything key-related is
-    the toolkit section's (row containers in visual order, ``←``/``→`` inside a
-    row, ``↓``/``↑`` between rows, focus reason through the app's policy);
-    this subclass adds only the modal wrap at the vertical edges and keeps the
-    whole overlay subtree ``owns``-ed so the manager's ceiling never hands a
-    key or the focus to a widget behind the veil.
-    """
+    def _rows():
+        from sli_ui_toolkit.managers import ControlCapability, NavigationControl
 
-    def __init__(self, overlay: QWidget) -> None:
-        super().__init__(lambda: rows(overlay), tag="clean-review")
-        self._overlay = overlay
+        result = []
+        close_btn = getattr(overlay, "_close_btn", None)
+        strip_row = getattr(overlay, "_strip_row", None)
+        action_bar = getattr(overlay, "_action_bar", None)
 
-    @property
-    def modal(self) -> bool:
-        """The overlay owns the keyboard for its window while it is visible.
+        def _close_caret(key: int) -> bool:
+            key_int = int(key)
+            if key_int not in (int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)):
+                return False
+            controls = controls_for_container(strip_row) if strip_row is not None else []
+            if not controls:
+                return False
+            target = controls[0].widget if key_int == int(Qt.Key.Key_Right) else controls[-1].widget
+            try:
+                target.setFocus(focus_reason())
+                return True
+            except Exception:
+                return False
 
-        Read by the manager via ``getattr(spec, "modal", False)`` (the same raw
-        read as ``extra_keys``) — must stay a property, never a method.
-        """
-        return True
+        if close_btn is not None and close_btn.isVisible():
+            result.append(
+                [
+                    NavigationControl(
+                        close_btn,
+                        capabilities={ControlCapability.CARET},
+                        on_caret=_close_caret,
+                    )
+                ]
+            )
+        if strip_row is not None and strip_row.isVisible():
+            controls = controls_for_container(strip_row)
+            if controls:
+                result.append(controls)
+        if action_bar is not None and action_bar.isVisible():
+            controls = controls_for_container(action_bar)
+            if controls:
+                result.append(controls)
+        return result
 
-    @property
-    def extra_keys(self) -> frozenset:
-        """Deliberately empty: ``←``/``→`` reach the row step natively.
+    return (
+        NavigationRegion(
+            layout="rows",
+            id="clean-review",
+            rows=_rows,
+            edges={
+                "up": "wrap",
+                "down": "wrap",
+                "left": "consume",
+                "right": "consume",
+            },
+        ),
+    )
 
-        The manager leaves horizontal arrows to the focused widget unless a
-        section opts in; the overlay's ``keyPressEvent`` re-delivers them to
-        :meth:`navigate`, so the section is still the single row owner. The
-        Escape key is not claimed either — it must keep closing the overlay.
-        """
-        return frozenset()
 
-    def owns(self, widget) -> bool:  # noqa: ANN001 (duck-typed section protocol)
-        """The whole overlay subtree belongs to the section.
+def _nav_layer(overlay):
+    node = getattr(overlay, "_navigation_layer", None)
+    if node is not None:
+        return node
+    try:
+        from sli_ui_toolkit.managers import NavigationManager
 
-        Wider than the three rows on purpose: the overlay itself is the
-        ceiling owner, so a ring left on it (or on a non-focusable part of the
-        veil) is still "inside" for the manager and can never resolve as a
-        neighbour's widget.
-        """
-        try:
-            return bool(widget is self._overlay or self._overlay.isAncestorOf(widget))
-        except Exception:
-            return False
-
-    def navigate(self, key: int, widget) -> bool:  # noqa: ANN001
-        """Row navigation, with the modal vertical edges wrapping inside S3."""
-        if super().navigate(key, widget):
-            return True
-        # Only a widget already inside one of the rows may wrap; a bare
-        # overlay/veil key stays declined (the manager consumes it at the
-        # modal edge when it is an arrow).
-        if self._row_of(widget) is None:
-            return False
-        if key == Qt.Key.Key_Up:
-            return self.focus_last(reason=focus_reason())
-        if key == Qt.Key.Key_Down:
-            return self.focus_first(reason=focus_reason())
-        return False
-
-    def _focusable(self, row) -> list:  # noqa: ANN001 (toolkit row protocol)
-        """Focus targets in a row, with a single-control row counting itself.
-
-        The toolkit's row scan only looks at a row's *children*; the header
-        row is the ✕ button itself (its only focusable control), so without
-        this a ``↑`` from the strip would find an empty header row and wrap to
-        the action bar instead of stepping back up.
-        """
-        # ``super()`` adapts to the toolkit's shape: the installed
-        # ``ToolbarRowsSection._focusable`` is an (self, row) method, and
-        # calling it unbound from a staticmethod raised TypeError - every
-        # row's focus targets came back empty and arrow/Enter navigation had
-        # nothing to land on (measured: 18 nav tests red on this toolkit).
-        items = super()._focusable(row)
-        if items:
-            return items
-        try:
-            if (
-                row.focusPolicy() == Qt.FocusPolicy.StrongFocus
-                and row.isVisible()
-                and row.isEnabled()
-            ):
-                return [row]
-        except Exception:
-            pass
-        return []
-
-    def focus_strip(self) -> bool:
-        """Land the ring on the strip's first live control (rebuild rescue)."""
-        strip = getattr(self._overlay, "_strip_row", None)
-        if strip is None:
-            return self.focus_first(reason=focus_reason())
-        return self._focus_first_in(strip, focus_reason())
+        for layer in NavigationManager.get_instance().layers:
+            if layer.owner is overlay:
+                return layer
+    except Exception:
+        pass
+    return None
 
 
 def section_of(overlay):
-    """The registered section, or ``None`` while the overlay is closed."""
-    return getattr(overlay, SECTION_ATTR, None)
+    """The canonical layer for *overlay* while visible, or ``None``."""
+    return _nav_layer(overlay) if getattr(overlay, SECTION_ATTR, None) is not None else None
+
+
+def focus_strip(overlay) -> bool:
+    strip_row = getattr(overlay, "_strip_row", None)
+    if strip_row is not None:
+        from core.nav_surfaces import controls_for_container
+
+        controls = controls_for_container(strip_row)
+        if controls:
+            try:
+                controls[0].widget.setFocus(focus_reason())
+                return True
+            except Exception:
+                pass
+    close_btn = getattr(overlay, "_close_btn", None)
+    if close_btn is not None:
+        try:
+            close_btn.setFocus(focus_reason())
+            return True
+        except Exception:
+            pass
+    return False
 
 
 def remember_opener(overlay) -> None:
@@ -282,8 +283,7 @@ def restore_after_rebuild(overlay) -> bool:
     modal edge without moving anything. Only rescues a LOST ring: a user who
     has meanwhile moved to the header or action bar stays there.
     """
-    section = section_of(overlay)
-    if section is None:
+    if section_of(overlay) is None:
         return False
     try:
         if not overlay.isVisible():
@@ -292,52 +292,41 @@ def restore_after_rebuild(overlay) -> bool:
         return False
     focused = focused_widget(overlay)
     if focused is not None and focused is not overlay:
-        try:
-            if section._row_of(focused) is not None:
-                return False
-        except Exception:
-            pass
-    return section.focus_strip()
+        return False
+    return focus_strip(overlay)
 
 
 def register(overlay) -> None:
-    """Make the overlay a modal navigation section while visible (idempotent)."""
+    """Mark the overlay visible to navigation and focus its header close."""
     if overlay is None:
         return
-    try:
-        section = section_of(overlay)
-        if section is None:
-            section = CleanReviewNavSection(overlay)
-            setattr(overlay, SECTION_ATTR, section)
-        NavigationManager.get_instance().register(overlay, section)
-    except Exception:
-        return
-    # Enter on the header row (its only control is ✕ — row-local arrows and
-    # Down then walk the strip and the action bar). Deferred second attempt
-    # covers a layout that is not settled at the first tick.
-    section.focus_first(reason=focus_reason())
-    QTimer.singleShot(0, lambda: _enter_if_unfocused(overlay, section))
+    setattr(overlay, SECTION_ATTR, True)
+    close_btn = getattr(overlay, "_close_btn", None)
+    if close_btn is not None:
+        try:
+            close_btn.setFocus(focus_reason())
+        except Exception:
+            pass
+    QTimer.singleShot(0, lambda: _enter_if_unfocused(overlay))
 
 
-def _enter_if_unfocused(overlay, section) -> None:
-    if section_of(overlay) is not section:
+def _enter_if_unfocused(overlay) -> None:
+    if section_of(overlay) is None:
         return
     focused = focused_widget(overlay)
     if focused is None or focused is overlay:
+        close_btn = getattr(overlay, "_close_btn", None)
         try:
-            section.focus_first(reason=focus_reason())
+            if close_btn is not None:
+                close_btn.setFocus(focus_reason())
         except Exception:
             pass
 
 
 def unregister(overlay) -> None:
-    """Drop the section again and restore the opener (idempotent, fail-open)."""
+    """Drop the marker and restore the opener (idempotent, fail-open)."""
     if overlay is None:
         return
-    try:
-        NavigationManager.get_instance().unregister(overlay)
-    except Exception:
-        pass
     try:
         setattr(overlay, SECTION_ATTR, None)
     except Exception:
@@ -346,7 +335,6 @@ def unregister(overlay) -> None:
 
 
 __all__ = [
-    "CleanReviewNavSection",
     "OPENER_ATTR",
     "RESTORED_ATTR",
     "SECTION_ATTR",

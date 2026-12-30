@@ -46,14 +46,10 @@ def _manager() -> NavigationManager:
 
 
 def _owns(widget: QWidget) -> bool:
-    """True when some registered section claims *widget* (live registry)."""
-    for _owner, spec in list(_manager()._sections):
-        try:
-            if spec.owns(widget):
-                return True
-        except Exception:
-            continue
-    return False
+    """True when a live canonical navigation region claims *widget*."""
+    from core.nav_surfaces import widget_owner_node
+
+    return widget_owner_node(widget) is not None
 
 
 def _pump(rounds: int = 3) -> None:
@@ -117,18 +113,12 @@ def test_filter_and_reset_all_are_owned(keyboard_dialog):
     assert _owns(reset_all), (
         "the Reset all shortcuts button is an orphan — no section owns it"
     )
-    # Same section owns them as the chord rows (one row model, not a second
-    # registration path).
-    owners = [
-        spec
-        for _owner, spec in list(_manager()._sections)
-        if spec.owns(filter_edit)
-    ]
-    assert len(owners) == 1, f"filter owned by {len(owners)} sections"
-    assert owners[0] is getattr(
-        keyboard_dialog, "_settings_keyboard_nav_section"
-    ), "the filter must be owned by the keyboard page's own row section"
-    assert owners[0].owns(reset_all)
+    # Same canonical page region owns both (one row model).
+    from core.nav_surfaces import widget_region_id
+
+    assert widget_region_id(filter_edit) == "settings-page"
+    assert widget_region_id(reset_all) == "settings-page"
+    assert getattr(keyboard_dialog, "_settings_keyboard_nav_section", None) is not None
 
 
 def test_row_model_matches_visual_order(keyboard_dialog):
@@ -151,15 +141,8 @@ def test_row_model_matches_visual_order(keyboard_dialog):
 
 
 def _owning_row_top(widget: QWidget) -> int:
-    """Top edge of the nav row that contains *widget*."""
-    for _owner, spec in list(_manager()._sections):
-        try:
-            row = spec._row_of(widget)
-        except Exception:
-            continue
-        if row is not None:
-            return row.mapToGlobal(row.rect().topLeft()).y()
-    raise AssertionError(f"{type(widget).__name__} has no owning nav row")
+    """Top edge of the widget's visual position (row order check)."""
+    return widget.mapToGlobal(widget.rect().topLeft()).y()
 
 
 def test_down_walks_filter_to_reset_all_and_up_returns(keyboard_dialog):

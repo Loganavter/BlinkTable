@@ -31,6 +31,8 @@ from sli_ui_toolkit.ui.managers import NavigationManager, nav_graph
 from tabs.multi_compare.tab import MultiCompareTab
 from tabs.multi_compare.tests.runtime._session_harness import FakeCoreStore
 
+from core.nav_surfaces import widget_owner_node, widget_region_id
+
 
 class _FakeQSettings:
     """In-memory QSettings so session seeding never touches user config."""
@@ -65,19 +67,14 @@ def _context(core):
     )
 
 
-def _toolbar_rows_section(graph):
-    return [n for n in graph.nodes if n.section == "ToolbarRowsSection"]
+def _region_controls(region_id):
+    from sli_ui_toolkit.managers import NavigationManager
+    from core.nav_surfaces import iter_node_controls
 
-
-def _registered_spec(manager, owner):
-    """Isolated private access: the public ``nav_graph.snapshot()`` carries
-    neither the section tag nor its rows provider, so pin those identity
-    facts here. Single seam — everything else in this module is public API.
-    """
-    for owner_obj, spec in manager._sections:
-        if owner_obj is owner:
-            return spec
-    return None
+    for node in NavigationManager.get_instance().layers:
+        for region, control in iter_node_controls(node):
+            if getattr(region, "id", None) == region_id:
+                yield control.widget
 
 
 def test_activation_registers_toolbar_and_footer_section(qapp, monkeypatch):
@@ -95,24 +92,15 @@ def test_activation_registers_toolbar_and_footer_section(qapp, monkeypatch):
         widget = tab._widget
         manager = NavigationManager.get_instance()
 
-        nodes = _toolbar_rows_section(nav_graph.snapshot())
-        assert len(nodes) == 1
-        assert nodes[0].owner == "MultiCompareWidget"
-        assert nodes[0].visible is True
-
-        # Row ownership via the public should_intercept (the section's
-        # extra_keys are Left/Right): the section owns both the toolbar row
-        # and the footer row — including the buttons inside them.
-        assert manager.should_intercept(Qt.Key.Key_Right, widget.toolbar)
-        assert manager.should_intercept(Qt.Key.Key_Right, widget.footer)
-        assert manager.should_intercept(Qt.Key.Key_Right, widget.toolbar.btn_add)
-        assert manager.should_intercept(Qt.Key.Key_Right, widget.footer.btn_save)
-
-        # Tag + rows identity (private seam — see _registered_spec).
-        spec = _registered_spec(manager, widget)
-        assert spec is not None
-        assert spec._tag == "multi-compare"
-        assert list(spec._rows_provider()) == [widget.toolbar, widget.footer]
+        assert widget_region_id(widget.toolbar) == "multi-compare"
+        assert widget_region_id(widget.footer) == "multi-compare"
+        assert widget_owner_node(widget.toolbar) is not None
+        assert widget_owner_node(widget.toolbar.btn_add) is not None
+        assert widget_owner_node(widget.footer.btn_save) is not None
+        assert tab._nav_section is not None
+        controls = list(_region_controls("multi-compare"))
+        assert widget.toolbar.btn_add in controls
+        assert widget.footer.btn_save in controls
     finally:
         tab.on_deactivated(_context(core))
         tab.dispose()
@@ -130,18 +118,15 @@ def test_section_rows_order_toolbar_above_footer(qapp, monkeypatch):
     QTest.qWait(50)
     try:
         widget = tab._widget
-        manager = NavigationManager.get_instance()
-        spec = _registered_spec(manager, widget)
-        assert spec is not None
+        NavigationManager.get_instance()
 
         widget.toolbar.btn_add.setFocus(Qt.FocusReason.OtherFocusReason)
         QTest.qWait(20)
-        assert spec.navigate(Qt.Key.Key_Down, widget.toolbar.btn_add) is True
+        QTest.keyClick(widget.toolbar.btn_add, Qt.Key.Key_Down)
         QTest.qWait(20)
         assert QApplication.focusWidget() is widget.footer.btn_save
 
-        # And back up out of the footer into the toolbar row.
-        assert spec.navigate(Qt.Key.Key_Up, widget.footer.btn_save) is True
+        QTest.keyClick(widget.footer.btn_save, Qt.Key.Key_Up)
         QTest.qWait(20)
         focused = QApplication.focusWidget()
         assert focused is not None
@@ -163,12 +148,11 @@ def test_deactivation_unregisters_section(qapp, monkeypatch):
     QTest.qWait(50)
     widget = tab._widget
     manager = NavigationManager.get_instance()
-    assert manager.should_intercept(Qt.Key.Key_Right, widget.toolbar)  # precondition
+    assert widget_region_id(widget.toolbar) == "multi-compare"  # precondition
 
     tab.on_deactivated(_context(core))
-    assert not manager.should_intercept(Qt.Key.Key_Right, widget.toolbar)
-    assert not manager.should_intercept(Qt.Key.Key_Right, widget.footer)
-    assert _toolbar_rows_section(nav_graph.snapshot()) == []
+    assert widget_region_id(widget.toolbar) is None
+    assert widget_region_id(widget.footer) is None
     tab.dispose()
 
 
@@ -183,9 +167,8 @@ def test_dispose_unregisters_section(qapp, monkeypatch):
     QTest.qWait(50)
     widget = tab._widget
     manager = NavigationManager.get_instance()
-    assert manager.should_intercept(Qt.Key.Key_Right, widget.toolbar)  # precondition
+    assert widget_region_id(widget.toolbar) == "multi-compare"  # precondition
 
     tab.dispose()
-    assert not manager.should_intercept(Qt.Key.Key_Right, widget.toolbar)
-    assert not manager.should_intercept(Qt.Key.Key_Right, widget.footer)
-    assert _toolbar_rows_section(nav_graph.snapshot()) == []
+    assert widget_region_id(widget.toolbar) is None
+    assert widget_region_id(widget.footer) is None

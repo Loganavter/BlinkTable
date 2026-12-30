@@ -91,7 +91,7 @@ from .layers import (
     _strip_header_arrow,
 )
 from .filters import _CardKeyFilter, _CardPressDragFilter
-from .nav_section import GalleryGridNavSection
+from .nav_section import declare_grid_navigation, grid_navigation_rows
 from .context import _cluster_series_id, _header_button, _section_members
 from .drag_source import (
     GALLERY_DRAG_PREVIEW_EDGE,
@@ -343,9 +343,8 @@ class GalleryGridView(QWidget):
             self.set_fill_color(_grid_substrate_color())
         except Exception:
             pass
-        # NavigationManager section (registered by the tab on activate): the
-        # grid owns arrow keys on live cards + cross-section trial-dispatch.
-        self._nav_section = GalleryGridNavSection(self)
+        # Canonical grid region handle (declared by the tab on activate).
+        self._nav_section = None
         # The grid is a page of the gallery content stack and is kept SHOWN
         # while another page is current (the S1 scanning surface) — a stacked
         # layout then never sizes it. Watch the container so a window resize
@@ -353,9 +352,12 @@ class GalleryGridView(QWidget):
         watch_container(self)
 
     @property
-    def nav_section(self) -> "GalleryGridNavSection":
-        """The ``NavigationSection`` describing the card grid's arrows."""
+    def nav_section(self):
+        """Canonical grid surface handle (or ``None`` before activation)."""
         return self._nav_section
+
+    def declare_navigation(self):
+        return declare_grid_navigation(self)
 
     def _disconnect_theme_slots(self, _obj=None) -> None:
         """Drop all ``theme_changed`` slots owned by this view (teardown).

@@ -201,15 +201,8 @@ class _ScrollValueFlyout(BaseFlyout):
     # naming it, or DISMISS_ALL). Same shape as "slider_hint" below.
     flyout_group = "scroll_value"
 
-    # Declarative flyout navigation (guide §9): the pill sits ABOVE its
-    # anchor, so Up out of the button enters it and Down hands the keyboard
-    # back to the anchor. Declared as class metadata — the same attributes
-    # PanelVisibility/ColorOptions flyouts use — instead of ad-hoc key
-    # routing, so ToolbarRowsSection reads side/exit from the same registry
-    # it reads them from for everyone else.
-    _nav_side = "above"
-    _nav_mode = "preview"
-    _nav_exit = "down"
+    # The pill sits above its anchor: Up enters it, Down returns to the
+    # anchor (the side is declared on the canonical flyout binding).
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -333,7 +326,7 @@ class _ScrollValueFlyout(BaseFlyout):
             event.accept()
             return
         # Only Left/Right change the value inside the pill (owner rule): Up must
-        # not step it, Down is the declarative way out (_nav_exit="down").
+        # not step it, Down is the declared way out to the anchor.
         if event.key() == Qt.Key.Key_Down:
             self._exit_to_anchor()
             event.accept()
@@ -991,9 +984,8 @@ class ScrollValueButton(Button):
             pass
         if self._flyout is None:
             self._flyout = _ScrollValueFlyout(self.window())
-            # Навигация: Up входит в флайаут сверху (bind_flyout side="above"),
-            # Down возвращается к якорю (_nav_exit="down" на _ScrollValueFlyout);
-            # Left/Right шагуют значение в самом флайауте.
+            # Up enters the flyout above; Down returns to the anchor;
+            # Left/Right step the value inside the flyout.
             try:
                 from sli_ui_toolkit.managers import bind_flyout
 

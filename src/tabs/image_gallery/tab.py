@@ -330,18 +330,16 @@ class ImageGalleryTab(TabContract):
             )
         except Exception:
             pass
-        # Grid section — registered AFTER the toolbar so NavigationManager's
-        # trial-dispatch neighbours are toolbar (above) and grid (below): Up at
-        # the first row hands off to the toolbar, Down from the toolbar enters
-        # the first card.
+        # Grid region — declared AFTER the toolbar region so the vertical
+        # neighbour above the grid is the toolbar.
         try:
             grid_view = getattr(self._widget, "_grid_view", None)
-            section = getattr(grid_view, "nav_section", None)
-            if grid_view is not None and section is not None:
-                from sli_ui_toolkit.managers import NavigationManager
+            if grid_view is not None:
+                from tabs.image_gallery.ui.grid_view.nav_section import (
+                    declare_grid_navigation,
+                )
 
-                NavigationManager.get_instance().register(grid_view, section)
-                self._grid_nav_section = section
+                self._grid_nav_section = declare_grid_navigation(grid_view)
         except Exception:
             pass
 
@@ -390,12 +388,12 @@ class ImageGalleryTab(TabContract):
     def on_deactivated(self, context: TabContext) -> None:
         if self._widget is not None:
             try:
-                from core.navigation import NavigationManager
+                from tabs.host_helpers import undeclare_navigation
 
                 grid_view = getattr(self._widget, "_grid_view", None)
                 if grid_view is not None:
-                    NavigationManager.get_instance().unregister(grid_view)
-                NavigationManager.get_instance().unregister(self._widget)
+                    undeclare_navigation(grid_view)
+                undeclare_navigation(self._widget)
             except Exception:
                 pass
             self._grid_nav_section = None
@@ -521,12 +519,12 @@ class ImageGalleryTab(TabContract):
     def dispose(self) -> None:
         if self._widget is not None:
             try:
-                from core.navigation import NavigationManager
+                from tabs.host_helpers import undeclare_navigation
 
                 grid_view = getattr(self._widget, "_grid_view", None)
                 if grid_view is not None:
-                    NavigationManager.get_instance().unregister(grid_view)
-                NavigationManager.get_instance().unregister(self._widget)
+                    undeclare_navigation(grid_view)
+                undeclare_navigation(self._widget)
             except Exception:
                 pass
         self._controller = None

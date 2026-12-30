@@ -49,33 +49,32 @@ def qapp():
 
 
 class _HostSection:
-    """The section above the picker (a tab toolbar stand-in), registered first.
-
-    Its only job here is to prove the picker's top-row Up DECLINES and the
-    manager hands the key to the neighbouring section instead of wrapping.
-    """
+    """Canonical host toolbar region above the picker (test stand-in)."""
 
     def __init__(self, button: QWidget) -> None:
         self._button = button
+        self.handle = None
 
     @property
     def button(self) -> QWidget:
-        """The control this section owns (the picker's vertical neighbour)."""
         return self._button
 
-    def owns(self, widget) -> bool:  # noqa: ANN001
-        return widget is self._button
+    def register(self, root: QWidget) -> None:
+        from core.nav_surfaces import declare_rows_surface
 
-    def navigate(self, key: int, widget) -> bool:  # noqa: ANN001
-        return False
+        self.handle = declare_rows_surface(
+            self._button,
+            lambda: [[self._button]],
+            tag="host-toolbar",
+            mode="explicit",
+            root=root,
+            priority=0,
+        )
 
-    def focus_first(self, ref_x=None, *, reason=Qt.FocusReason.OtherFocusReason) -> bool:  # noqa: ANN001
-        self._button.setFocus(reason)
-        return True
-
-    def focus_last(self, ref_x=None, *, reason=Qt.FocusReason.OtherFocusReason) -> bool:  # noqa: ANN001
-        self._button.setFocus(reason)
-        return True
+    def unregister(self) -> None:
+        if self.handle is not None:
+            self.handle.unregister()
+            self.handle = None
 
 
 def _pump(qapp, rounds: int = 3) -> None:
@@ -112,10 +111,9 @@ def _make_picker(
 
     host_section = None
     if register_host_section:
-        # Registered BEFORE the picker shows, so it sits above it in the
-        # registry (registration order is the manager's vertical order).
+        host_anchor.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         host_section = _HostSection(host_anchor)
-        NavigationManager.get_instance().register(host_anchor, host_section)
+        host_section.register(host)
 
     picker.showAsSingle(1, left_anchor)
     _pump(qapp)
@@ -131,7 +129,11 @@ def _teardown(qapp, host, picker, host_section=None) -> None:
     except RuntimeError:
         pass
     if host_section is not None:
-        manager.unregister(host_section.button)
+        host_section.unregister()
+    from core.nav_surfaces import undeclare
+
+    undeclare(picker.panel_left)
+    undeclare(picker.panel_right)
     manager.unregister(picker)
     picker.deleteLater()
     host.close()
@@ -140,11 +142,15 @@ def _teardown(qapp, host, picker, host_section=None) -> None:
 
 
 def _section(picker):
-    manager = NavigationManager.get_instance()
-    for owner, spec in list(manager._sections):
-        if owner is picker:
-            return spec
-    raise AssertionError("the picker registered no navigation section")
+    from core.nav_surfaces import widget_region_id
+
+    class _CanonicalPicker:
+        def owns(self, widget) -> bool:
+            return widget_region_id(widget) in ("unified-left", "unified-right")
+
+    if getattr(picker, "_nav_section", None) is None:
+        raise AssertionError("the picker declared no navigation region")
+    return _CanonicalPicker()
 
 
 def _rows(panel) -> list[RatingListItem]:
@@ -358,12 +364,11 @@ def test_hiding_the_picker_unregisters_its_section(qapp):
         picker.hide()
         _pump(qapp)
 
-        manager = NavigationManager.get_instance()
-        assert all(owner is not picker for owner, _spec in manager._sections), (
-            "a hidden picker must never keep a section in the app-wide registry"
-        )
+        from core.nav_surfaces import focus_owner, widget_region_id
+
+        assert widget_region_id(picker.panel_left) is None
         assert getattr(picker, "_nav_section", None) is None
-        assert manager.focus_section_for_owner(picker) is False
+        assert focus_owner(picker.panel_left) is False
 
         picker.showAsSingle(1, _anchor)
         _pump(qapp)

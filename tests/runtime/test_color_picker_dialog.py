@@ -121,7 +121,9 @@ def test_enter_accepts_and_stores_recent(qapp, store):
     dialog.colorSelected.connect(selected.append)
     try:
         _show(dialog, qapp)
-        QTest.keyClick(dialog, Qt.Key.Key_Return)
+        dialog._ok_btn.setFocus(Qt.FocusReason.OtherFocusReason)
+        qapp.processEvents()
+        QTest.keyClick(dialog._ok_btn, Qt.Key.Key_Return)
         qapp.processEvents()
         assert dialog.result() == dialog.DialogCode.Accepted
         assert len(selected) == 1
