@@ -385,3 +385,291 @@ def test_extension_side_mapping_and_transient_layer_priority(qtbot):
             manager.pop_layer(transient)
         undeclare(host)
         ext.deleteLater()
+
+
+def _two_region_host(qtbot):
+    from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout
+
+    from core.nav_surfaces import declare_rows_surface
+
+    host = QWidget()
+    host.resize(360, 200)
+    outer = QVBoxLayout(host)
+    region_a = QWidget(host)
+    region_b = QWidget(host)
+    a = QPushButton("a", region_a)
+    b = QPushButton("b", region_b)
+    region_a.setLayout(QHBoxLayout())
+    region_a.layout().addWidget(a)
+    region_b.setLayout(QHBoxLayout())
+    region_b.layout().addWidget(b)
+    outer.addWidget(region_a)
+    outer.addWidget(region_b)
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    declare_rows_surface(region_a, [[a]], tag="reg-a", root=host, mode="explicit")
+    declare_rows_surface(region_b, [[b]], tag="reg-b", root=host, mode="explicit")
+    return host, region_a, region_b, a, b
+
+
+def test_value_pill_base_layer_keeps_host_node_and_sub_targets(qtbot, qapp, monkeypatch):
+    """A visible scroll-value pill must not rebuild the host base surface."""
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout
+
+    from core.nav_surfaces import (
+        _reassert_surfaces,
+        _root_state,
+        declare_rows_surface,
+        iter_node_controls,
+        refresh_surface,
+        undeclare,
+    )
+    from ui.widgets.scroll_value_button import ScrollValueButton
+
+    manager = NavigationManager.get_instance()
+    host = QWidget()
+    host.resize(320, 200)
+    outer = QVBoxLayout(host)
+    row = QWidget(host)
+    row_layout = QHBoxLayout(row)
+    row_layout.setContentsMargins(0, 0, 0, 0)
+    button = ScrollValueButton(icon=None, min_value=0, max_value=10, start=4)
+    sibling = QPushButton("sibling", row)
+    row_layout.addWidget(button)
+    row_layout.addWidget(sibling)
+    outer.addWidget(row)
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    declare_rows_surface(host, ([button], [sibling]), tag="pill-host", mode="explicit")
+    state = _root_state(host, create=False)
+    assert state is not None
+    node = state.node
+    left_calls: list[int] = []
+    declares: list[object] = []
+    original_declare = manager.declare_surface
+
+    def _spy_declare(*args, **kwargs):
+        declares.append(original_declare(*args, **kwargs))
+        return declares[-1]
+
+    monkeypatch.setattr(manager, "declare_surface", _spy_declare)
+    try:
+        _kbd_focus(button)
+        qapp.processEvents()
+        pill = button._flyout
+        assert pill is not None and pill.isVisible()
+        assert any(
+            getattr(layer, "owner", None) is pill
+            for layer in manager.layers
+            if getattr(layer, "kind", "") == "base"
+        )
+        assert state.node is node
+        # Register the painted sub-target on the pill (the focus In filter keeps
+        # the incoming widget's sub-targets; push_layer cleared earlier ones).
+        manager._activate_sub_target(pill, "pill-probe", None, lambda: left_calls.append(1))
+        declares.clear()
+
+        QTest.keyClick(button, Qt.Key.Key_Up)
+        qapp.processEvents()
+        assert pill.hasFocus()
+        assert state.node is node
+        assert declares == []
+        assert id(pill) in manager._active_sub_targets
+        assert left_calls == []
+
+        before = button.get_value()
+        QTest.keyClick(pill, Qt.Key.Key_Right)
+        qapp.processEvents()
+        assert button.get_value() == before + 1
+        QTest.keyClick(pill, Qt.Key.Key_Down)
+        qapp.processEvents()
+        assert QApplication.focusWidget() is button
+        assert state.node is node
+        assert declares == []
+
+        manager._activate_sub_target(button, "btn-probe", None, lambda: left_calls.append(1))
+        left_calls.clear()
+        _reassert_surfaces()
+        refresh_surface(host)
+        qapp.processEvents()
+        assert state.node is node
+        assert declares == []
+        assert id(button) in manager._active_sub_targets
+        assert left_calls == []
+        assert any(layer is node for layer in manager.layers)
+
+        sibling.setFocus(Qt.FocusReason.OtherFocusReason)
+        qapp.processEvents()
+        assert state.node is node
+        assert declares == []
+        assert button in [c.widget for _r, c in iter_node_controls(node)]
+    finally:
+        button._hide_flyout()
+        manager._clear_active_sub_targets()
+        undeclare(host)
+        qapp.processEvents()
+
+
+def test_show_hide_non_control_keeps_host_node_and_sub_targets(qtbot, qapp):
+    """Showing/hiding a non-control child must not re-declare the host surface."""
+    from PySide6.QtWidgets import QLabel
+
+    from core.nav_surfaces import _root_state, undeclare
+
+    manager = NavigationManager.get_instance()
+    host, region_a, _region_b, a, _b = _two_region_host(qtbot)
+    state = _root_state(host, create=False)
+    node = state.node
+    decor = QLabel("decor", region_a)
+    decor.hide()
+    probe = QApplication.focusWidget() or a
+    left_calls: list[int] = []
+    declares: list[object] = []
+    original_declare = manager.declare_surface
+
+    def _spy_declare(*args, **kwargs):
+        declares.append(original_declare(*args, **kwargs))
+        return declares[-1]
+
+    manager.declare_surface = _spy_declare
+    manager._activate_sub_target(probe, "probe", None, lambda: left_calls.append(1))
+    try:
+        for visible in (True, False):
+            decor.setVisible(visible)
+            qapp.processEvents()
+            assert state.node is node
+            assert declares == []
+            assert id(probe) in manager._active_sub_targets
+            assert left_calls == []
+    finally:
+        manager.declare_surface = original_declare
+        manager._deactivate_sub_target(id(probe))
+        undeclare(host)
+        qapp.processEvents()
+
+
+def test_hiding_and_showing_region_updates_controls_and_edges(qtbot, qapp):
+    """Hiding a declared region drops its controls and re-links up/down edges."""
+    from core.nav_surfaces import _root_state, iter_node_controls, undeclare
+
+    host, _region_a, region_b, a, b = _two_region_host(qtbot)
+    state = _root_state(host, create=False)
+    first = state.node
+    assert [c.widget for _r, c in iter_node_controls(first)] == [a, b]
+    assert first.regions[0].edges["down"] == "reg-b"
+    assert first.regions[1].edges["up"] == "reg-a"
+    try:
+        region_b.hide()
+        qapp.processEvents()
+        second = state.node
+        assert second is not first
+        assert [c.widget for _r, c in iter_node_controls(second)] == [a]
+        assert second.regions[0].edges["down"] == "consume"
+
+        region_b.show()
+        qapp.processEvents()
+        third = state.node
+        assert third is not second
+        assert [c.widget for _r, c in iter_node_controls(third)] == [a, b]
+        assert third.regions[0].edges["down"] == "reg-b"
+        assert third.regions[1].edges["up"] == "reg-a"
+    finally:
+        undeclare(host)
+        qapp.processEvents()
+
+
+def test_live_provider_control_change_updates_surface(qtbot, qapp):
+    """A control appearing/disappearing in the row provider rebuilds the node."""
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton, QVBoxLayout
+
+    from core.nav_surfaces import (
+        _root_state,
+        declare_rows_surface,
+        iter_node_controls,
+        undeclare,
+    )
+
+    host = QWidget()
+    host.resize(300, 120)
+    host.setLayout(QVBoxLayout())
+    a = QPushButton("a", host)
+    extra = QPushButton("extra", host)
+    extra.hide()
+    provider = lambda: [[a] + ([extra] if extra.isVisible() else [])]
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    declare_rows_surface(host, provider, tag="live-provider", mode="explicit")
+    state = _root_state(host, create=False)
+    first = state.node
+    assert [c.widget for _r, c in iter_node_controls(first)] == [a]
+    try:
+        extra.show()
+        QTest.qWait(10)
+        qapp.processEvents()
+        second = state.node
+        assert second is not first
+        assert [c.widget for _r, c in iter_node_controls(second)] == [a, extra]
+
+        extra.hide()
+        QTest.qWait(10)
+        qapp.processEvents()
+        assert state.node is not second
+        assert [c.widget for _r, c in iter_node_controls(state.node)] == [a]
+    finally:
+        undeclare(host)
+        qapp.processEvents()
+
+
+def test_redeclare_updates_edges_and_rows_and_is_idempotent(qtbot, qapp):
+    """Explicit re-declaration refreshes on change and stays stable otherwise."""
+    from PySide6.QtWidgets import QHBoxLayout, QPushButton
+
+    from core.nav_surfaces import (
+        _root_state,
+        declare_rows_surface,
+        iter_node_controls,
+        refresh_surface,
+        undeclare,
+    )
+
+    host = QWidget()
+    host.resize(300, 120)
+    row = QWidget(host)
+    row.setLayout(QHBoxLayout())
+    a = QPushButton("a", row)
+    b = QPushButton("b", row)
+    row.layout().addWidget(a)
+    row.layout().addWidget(b)
+    host.setLayout(QHBoxLayout())
+    host.layout().addWidget(row)
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    declare_rows_surface(
+        host, [[a]], tag="re-declare", mode="explicit", root=host, edges={"down": "consume"}
+    )
+    state = _root_state(host, create=False)
+    first = state.node
+    refresh_surface(host)
+    assert state.node is first
+    try:
+        declare_rows_surface(
+            host,
+            [[a, b]],
+            tag="re-declare",
+            mode="explicit",
+            root=host,
+            wrap=True,
+        )
+        assert state.node is not first
+        assert [c.widget for _r, c in iter_node_controls(state.node)] == [a, b]
+        assert state.node.regions[0].edges["up"] == "wrap"
+        assert state.node.regions[0].edges["down"] == "wrap"
+    finally:
+        undeclare(host)
+        qapp.processEvents()
