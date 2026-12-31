@@ -1,33 +1,30 @@
-"""Host navigation scenarios for BlinkTable, measured with the toolkit devtools.
+"""Host navigation scenarios for BlinkTable over toolkit devtools.
 
 ``sli_ui_toolkit.devtools`` owns the measurement half (``NavProbe``,
-``NavScenario``, ``NavMonkey``, ``LayoutMap``). This module is the host half:
-scenario declarations (surface, click origin, exact target/row order, ring and
-pane invariants) and the live control-surface sweep.
+``NavScenario``, ``NavMonkey``, ``LayoutMap``). This module declares the host
+scenarios (surface, click origin, exact target/row order, ring and pane
+invariants) against real widgets offscreen and replays them live.
 
-The declarations fail on the defects the probe previously missed: a keyboard
-landing on a StrongFocus scroll pane, a ring-capable control left without
-``_keyboard_focus`` under keyboard modality, and the wrong nearest target
-after a click origin (blank-canvas / Save Result, magnifier Bicubic). Runners
-drive real widgets offscreen; ``run_live_sweep(call)`` replays the same checks
-on the running app.
-
-Live sweep recipe (private display, control channel on)::
+Live sweep recipe (private display, control channel on; English locale, clean
+recent shelf)::
 
     from devtools.scenario_cost import ControlClient, discover_socket
     client = ControlClient(discover_socket(), timeout=30)
     result = run_live_sweep(client.call)   # call(method, params) -> dict
     assert result["ok"], result["checks"]
 
-The sweep expects the English locale and a clean recent shelf (private lease
-profile). It opens Image Compare, focuses the magnifier group to open its
-settings flyout, walks the interpolation dropdown rows, then opens the Session
-Picker and clicks its title, subtitle and blank background.
+It dismisses first-run onboarding (Get Started), opens Image Compare, walks
+the magnifier settings rows and interpolation options via keyboard Enter, then
+clicks Session Picker title/subtitle/blank. In the full shell Right from there
+may land on the nearest declared control above the create-card row (e.g. the
+tab strip's Open Session Picker), so Right requires a declared nav-owned
+ringed control; Down must land a session-picker create card.
 """
 
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -39,34 +36,27 @@ SESSION_PICKER_REGION = "session-picker"
 SURFACE_ROWS_REGION = "surface-rows"
 SAVE_RESULT_LABEL = "Save Result"
 
-
 @dataclass
 class ScenarioCheck:
     name: str
     ok: bool
     detail: str = ""
-
     def as_dict(self) -> dict[str, Any]:
         return {"name": self.name, "ok": bool(self.ok), "detail": self.detail}
-
 
 @dataclass
 class ScenarioOutcome:
     name: str
     checks: list[ScenarioCheck] = field(default_factory=list)
-
     def add(self, name: str, ok: bool, detail: str = "") -> bool:
         self.checks.append(ScenarioCheck(name, bool(ok), detail))
         return bool(ok)
-
     @property
     def ok(self) -> bool:
         return bool(self.checks) and all(check.ok for check in self.checks)
-
     def as_dict(self) -> dict[str, Any]:
         return {"name": self.name, "ok": self.ok,
                 "checks": [check.as_dict() for check in self.checks]}
-
 
 def _label(widget: Any) -> str:
     if widget is None:
@@ -77,13 +67,11 @@ def _label(widget: Any) -> str:
     except RuntimeError:
         return "<dead>"
 
-
 def _ring_on(widget: Any) -> bool:
     try:
         return getattr(widget, "_keyboard_focus", False) is True
     except RuntimeError:
         return False
-
 
 def _probe(app: Any, window: Any, Qt: Any, QTest: Any):
     from sli_ui_toolkit.devtools.nav_probe import NavProbe
@@ -91,39 +79,34 @@ def _probe(app: Any, window: Any, Qt: Any, QTest: Any):
     probe.quiesce()
     return probe
 
-
 def _landing_ok(out: ScenarioOutcome, prefix: str, probe: Any, widget: Any,
                 expected: Any, record: dict, *, region: str) -> None:
     from core.nav_surfaces import widget_owner_node, widget_region_id
     from sli_ui_toolkit.ui.managers.nav_rows import is_scroll_pane
-    out.add(f"{prefix}/target", widget is expected,
-            f"expected {_label(expected)}, got {_label(widget)}")
-    out.add(f"{prefix}/region", widget_region_id(widget) == region,
-            f"region {widget_region_id(widget)!r} != {region!r}")
-    out.add(f"{prefix}/owned", widget_owner_node(widget) is not None,
-            "landing must be owned by a declared canonical surface")
-    out.add(f"{prefix}/outcome", record.get("outcome") == "moved-visible",
-            f"outcome={record.get('outcome')!r}")
-    out.add(f"{prefix}/violations", not record.get("violations"),
-            f"violations={record.get('violations')}")
-    out.add(f"{prefix}/ring", _ring_on(widget),
-            f"_keyboard_focus={getattr(widget, '_keyboard_focus', None)!r}")
-    out.add(f"{prefix}/not-pane",
-            not is_scroll_pane(widget) and not probe.is_pane_focus(widget),
-            f"widget={_label(widget)} must not be a scroll pane")
-
+    checks = (
+        ("target", widget is expected, f"expected {_label(expected)}, got {_label(widget)}"),
+        ("region", widget_region_id(widget) == region,
+         f"region {widget_region_id(widget)!r} != {region!r}"),
+        ("owned", widget_owner_node(widget) is not None, "landing must be owned"),
+        ("outcome", record.get("outcome") == "moved-visible",
+         f"outcome={record.get('outcome')!r}"),
+        ("violations", not record.get("violations"), f"violations={record.get('violations')}"),
+        ("ring", _ring_on(widget),
+         f"_keyboard_focus={getattr(widget, '_keyboard_focus', None)!r}"),
+        ("not-pane", not is_scroll_pane(widget) and not probe.is_pane_focus(widget),
+         f"widget={_label(widget)} must not be a scroll pane"),
+    )
+    for suffix, ok, detail in checks:
+        out.add(f"{prefix}/{suffix}", ok, detail)
 
 def _click_canvas(app: Any, canvas: Any, local: Any, Qt: Any, QTest: Any) -> tuple[bool, bool]:
     from sli_ui_toolkit.managers import NavigationManager
     QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, local)
     app.processEvents()
     manager = NavigationManager.get_instance()
-    return (manager.click_origin() is not None,
-            bool(getattr(manager._realign, "realign_pending", False)))
+    return manager.click_origin() is not None, bool(getattr(manager._realign, "realign_pending", False))
 
-
-def run_image_compare_canvas_scenario(app: Any, page: Any, ui: Any, Qt: Any, QTest: Any,
-                                      *, window: Any = None) -> ScenarioOutcome:
+def run_image_compare_canvas_scenario(app: Any, page: Any, ui: Any, Qt: Any, QTest: Any, *, window: Any = None) -> ScenarioOutcome:
     """Blank-canvas click then Down/Up/Left/Right against the real IC page."""
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QApplication
@@ -167,7 +150,6 @@ def run_image_compare_canvas_scenario(app: Any, page: Any, ui: Any, Qt: Any, QTe
     out.add("discovery.no-pane", all(not is_scroll_pane(t) for t in targets),
             f"{len(targets)} targets, no scroll-pane targets")
     return out
-
 
 def run_session_picker_scenario(app: Any, picker: Any, Qt: Any, QTest: Any) -> ScenarioOutcome:
     """Title/subtitle/blank click then Down/Right -> ringed session-picker card."""
@@ -229,9 +211,7 @@ def run_session_picker_scenario(app: Any, picker: Any, Qt: Any, QTest: Any) -> S
             f"{len(targets)} targets, no scroll-pane targets")
     return out
 
-
-def run_magnifier_scenario(app: Any, host: Any, interp_controller: Any, Qt: Any, QTest: Any,
-                           *, group_button: Any = None) -> ScenarioOutcome:
+def run_magnifier_scenario(app: Any, host: Any, interp_controller: Any, Qt: Any, QTest: Any, *, group_button: Any = None) -> ScenarioOutcome:
     """Walk the magnifier settings rows then the interpolation options in order."""
     from PySide6.QtWidgets import QApplication
     from core.nav_surfaces import widget_region_id
@@ -328,7 +308,6 @@ def run_magnifier_scenario(app: Any, host: Any, interp_controller: Any, Qt: Any,
             f"outcomes={walk.outcomes}")
     return out
 
-
 def _layout_nodes(node: dict[str, Any], ox: int = 0, oy: int = 0, top: bool = True):
     geo = (node.get("geometry") or [0, 0, 0, 0])[:4]
     x, y, w, h = (int(value) for value in geo)
@@ -337,7 +316,6 @@ def _layout_nodes(node: dict[str, Any], ox: int = 0, oy: int = 0, top: bool = Tr
     for child in node.get("children") or []:
         yield from _layout_nodes(child, gx, gy, False)
 
-
 def _descendants(node: dict[str, Any], rect: tuple[int, int, int, int]):
     for child in node.get("children") or []:
         x, y, w, h = (int(value) for value in (child.get("geometry") or [0, 0, 0, 0])[:4])
@@ -345,16 +323,25 @@ def _descendants(node: dict[str, Any], rect: tuple[int, int, int, int]):
         yield child, gr
         yield from _descendants(child, gr)
 
-
 def _center(rect: Any) -> tuple[int, int]:
     return rect[0] + rect[2] // 2, rect[1] + rect[3] // 2
-
 
 def _focus_after(call: Any, keys: str) -> tuple[dict[str, Any], dict[str, Any]]:
     result = call("nav_key", {"keys": keys})
     step = (result.get("steps") or [{}])[-1]
     return step.get("focus_after") or {}, step
 
+def _dismiss_onboarding(call: Any, attempts: int = 20) -> bool:
+    time.sleep(0.1)
+    for _ in range(attempts):
+        elements = call("ui_elements", {}).get("elements") or []
+        start = next((row for row in elements
+                      if "get started" in str(row.get("label") or "").strip().lower()), None)
+        if start is None:
+            return True
+        call("ui_click", {"id": start["id"]})
+        time.sleep(0.15)
+    return False
 
 def _live_image_compare(call: Any, out: ScenarioOutcome) -> None:
     call("open_tab", {"tab": "image_compare"})
@@ -364,8 +351,9 @@ def _live_image_compare(call: Any, out: ScenarioOutcome) -> None:
         return
     rect = canvas.get("screen_rect") or canvas.get("rect") or [0, 0, 0, 0]
     cx = rect[0] + rect[2] // 2
+    click_id = f"point:{cx},{rect[1] + max(20, min(40, int(rect[3]) // 4))}"
     for key in ("Down", "Up", "Left", "Right"):
-        call("ui_click", {"id": canvas["id"]})
+        call("ui_click", {"id": click_id})
         after, step = _focus_after(call, key)
         box = after.get("screen_rect") or [0, 0, 0, 0]
         tx, ty = _center(box)
@@ -382,10 +370,9 @@ def _live_image_compare(call: Any, out: ScenarioOutcome) -> None:
         else:
             ok = ok and tx > cx
         out.add(f"live/image-compare/{key.lower()}", ok,
-                f"focus={after.get('label') or after.get('object_name')} "
+                f"click={click_id} focus={after.get('label') or after.get('object_name')} "
                 f"widget={after.get('widget')} owner={after.get('owned_by_section')} "
                 f"ring={after.get('keyboard_ring')}")
-
 
 def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
     call("open_tab", {"tab": "image_compare"})
@@ -397,6 +384,7 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
         return
     call("ui_focus", {"id": mag["id"]})
     expected = ("Slider", "Slider", "Slider", "ScrollableComboBox")
+    after: dict[str, Any] = {}
     for i in range(4):
         after, _step = _focus_after(call, "Down")
         widget = str(after.get("widget"))
@@ -406,40 +394,49 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
         out.add(f"live/magnifier/down-{i}", ok,
                 f"widget={widget} owner={after.get('owned_by_section')} "
                 f"ring={after.get('keyboard_ring')}")
-    elements = call("ui_elements", {"scope": "image_compare"}).get("elements") or []
-    combo = next((row for row in elements
-                  if row.get("role") == "input" and row.get("label") in INTERPOLATION_OPTIONS), None)
-    if not out.add("live/magnifier/combo", combo is not None, "interpolation input element found"):
-        return
-    call("ui_click", {"id": combo["id"]})
-    elements = call("ui_elements", {"scope": "image_compare"}).get("elements") or []
-    rows = [row.get("label") for row in elements
-            if row.get("role") == "menu-row" and row.get("label") in INTERPOLATION_OPTIONS]
-    out.add("live/magnifier/options", tuple(rows) == INTERPOLATION_OPTIONS, f"rows={rows}")
+    out.add("live/magnifier/combo",
+            after.get("widget") == "ScrollableComboBox" and
+            after.get("label") == INTERPOLATION_OPTIONS[0] and
+            after.get("owned_by_section") == MAGNIFIER_SETTINGS_REGION and
+            after.get("keyboard_ring") is True,
+            f"widget={after.get('widget')} label={after.get('label')} "
+            f"owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')}")
+    call("nav_key", {"keys": "Enter"})
+    time.sleep(0.1)
     state_focus = (call("ui_nav_state", {}) or {}).get("focus") or {}
-    first = state_focus.get("label") if state_focus.get("label") in INTERPOLATION_OPTIONS else None
-    observed = [first] if first else []
-    presses = len(INTERPOLATION_OPTIONS) - 1 if first else len(INTERPOLATION_OPTIONS)
-    for _ in range(presses):
+    observed: list[str] = []
+    landings: list[dict[str, Any]] = []
+    if state_focus.get("label") in INTERPOLATION_OPTIONS:
+        observed.append(state_focus["label"]); landings.append(state_focus)
+    while len(observed) < len(INTERPOLATION_OPTIONS):
         after, _step = _focus_after(call, "Down")
-        label = after.get("label")
-        observed.append(label)
-        index = len(observed) - 1
+        if after.get("label") not in INTERPOLATION_OPTIONS:
+            break
+        observed.append(after["label"])
+        landings.append(after)
+    out.add("live/magnifier/options", tuple(observed) == INTERPOLATION_OPTIONS, f"options={observed}")
+    for index, landing in enumerate(landings):
+        label = landing.get("label")
         out.add(f"live/magnifier/option-{index}",
                 index < len(INTERPOLATION_OPTIONS) and
                 label == INTERPOLATION_OPTIONS[index] and
-                after.get("keyboard_ring") is True and after.get("widget") != "QScrollArea",
-                f"label={label} widget={after.get('widget')} ring={after.get('keyboard_ring')}")
-    out.add("live/magnifier/option-order", tuple(observed) == INTERPOLATION_OPTIONS,
-            f"observed={observed}")
-
+                landing.get("keyboard_ring") is True and
+                landing.get("widget") != "QScrollArea" and
+                landing.get("owned_by_section") == SURFACE_ROWS_REGION,
+                f"label={label} widget={landing.get('widget')} "
+                f"owner={landing.get('owned_by_section')} ring={landing.get('keyboard_ring')}")
+    out.add("live/magnifier/option-order", tuple(observed) == INTERPOLATION_OPTIONS, f"observed={observed}")
+    for _ in range(2):
+        try:
+            call("nav_key", {"keys": "Escape"})
+        except Exception:
+            break
 
 def _live_session_picker(call: Any, out: ScenarioOutcome) -> None:
     call("run_action", {"action_id": "workspace.open_session_picker"})
     dump = call("dump_ui_layout", {})
     path = dump.get("path") if isinstance(dump, dict) else None
-    if not out.add("live/session-picker/layout", bool(path and Path(path).is_file()),
-                   f"path={path}"):
+    if not out.add("live/session-picker/layout", bool(path and Path(path).is_file()), f"path={path}"):
         return
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     nodes = [item for window in data.get("windows") or [] for item in _layout_nodes(window)]
@@ -466,18 +463,33 @@ def _live_session_picker(call: Any, out: ScenarioOutcome) -> None:
         for key in ("Down", "Right"):
             call("ui_click", {"id": f"point:{point[0]},{point[1]}"})
             after, step = _focus_after(call, key)
-            ok = (bool(after) and after.get("widget") == "Button" and
-                  after.get("owned_by_section") == SESSION_PICKER_REGION and
-                  after.get("keyboard_ring") is True and
-                  after.get("element_id") != (step.get("focus_before") or {}).get("element_id"))
+            changed = bool(after) and after.get("element_id") != (
+                step.get("focus_before") or {}
+            ).get("element_id")
+            common = (changed and after.get("keyboard_ring") is True and
+                      after.get("widget") != "QScrollArea")
+            if key == "Down":
+                ok = (common and after.get("widget") == "Button" and
+                      after.get("owned_by_section") == SESSION_PICKER_REGION)
+                detail = "Down must land a session-picker create card"
+            else:
+                owned = bool(after.get("owned_by_section") or after.get("owned_by_layer"))
+                ok = (common and owned and after.get("widget") != "SessionPickerWidget")
+                detail = "Right: full-shell nearest declared control (e.g. tab strip)"
             out.add(f"live/session-picker/{name}/{key.lower()}", ok,
-                    f"focus={after.get('label') or after.get('object_name')} "
-                    f"owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')}")
-
+                    f"{detail} focus={after.get('label') or after.get('object_name')} "
+                    f"widget={after.get('widget')} owner={after.get('owned_by_section')} "
+                    f"layer={after.get('owned_by_layer')} ring={after.get('keyboard_ring')}")
 
 def run_live_sweep(call: Any) -> dict[str, Any]:
     """Run the host nav scenarios over the app control surface."""
     out = ScenarioOutcome("live-sweep")
+    try:
+        call("open_tab", {"tab": "image_compare"})
+        out.add("live/onboarding/dismissed", _dismiss_onboarding(call),
+                "first-run onboarding cleared before measuring")
+    except Exception as exc:
+        out.add("live/onboarding/error", False, f"{type(exc).__name__}: {exc}")
     for name, runner in (("image-compare", _live_image_compare),
                          ("magnifier", _live_magnifier),
                          ("session-picker", _live_session_picker)):

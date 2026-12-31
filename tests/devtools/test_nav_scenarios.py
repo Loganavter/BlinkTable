@@ -241,11 +241,14 @@ class _LiveCallDouble:
         self.layout_path = layout_path
         self.calls: list[tuple[str, dict]] = []
         self.context = "none"
+        self.stage = "none"
         self.options_open = False
         self.magnifier_index = 0
         self.option_index = 0
         self.option_label = "Nearest Neighbor"
         self.broken_ring = False
+        self.onboarding_clicks = 1
+        self.element_roles: set = set()
 
     def _elements(self):
         rows = [
@@ -257,57 +260,71 @@ class _LiveCallDouble:
                 "action_id": "image_compare.magnifier.enabled",
                 "screen_rect": [500, 96, 36, 36],
             },
-            {
-                "id": "ic.interp",
-                "role": "input",
-                "label": "Nearest Neighbor",
-                "screen_rect": [450, 200, 160, 33],
-            },
         ]
-        if self.options_open:
-            rows.extend(
-                {
-                    "id": f"ic.option-{i}",
-                    "role": "menu-row",
-                    "label": label,
-                    "screen_rect": [450, 240 + i * 34, 160, 32],
-                }
-                for i, label in enumerate(nav_scenarios.INTERPOLATION_OPTIONS)
-            )
+        if self.onboarding_clicks > 0:
+            rows.append({"id": "onb.start", "role": "button", "label": "Get Started"})
         return rows
+
+    def _option_row(self, index: int, element_id: str):
+        label = nav_scenarios.INTERPOLATION_OPTIONS[index]
+        return {
+            "element_id": element_id,
+            "widget": "_SimpleRow",
+            "label": label,
+            "owned_by_section": "surface-rows",
+            "keyboard_ring": True,
+            "screen_rect": [450, 240 + index * 34, 160, 32],
+        }
 
     def __call__(self, method: str, params: dict | None = None):
         params = dict(params or {})
         self.calls.append((method, params))
         if method == "open_tab":
+            self.stage = "image_compare"
+            self.context = "none"
             return {"launched": False, "reused": True}
         if method == "run_action":
+            if params.get("action_id") == "workspace.open_session_picker":
+                self.stage = "session_picker"
+                self.context = "none"
             return {"ran": True}
         if method == "dump_ui_layout":
             return {"path": str(self.layout_path)}
         if method == "ui_elements":
-            return {"elements": self._elements(), "total": len(self._elements())}
+            rows = self._elements()
+            self.element_roles.update(str(row.get("role")) for row in rows)
+            return {"elements": rows, "total": len(rows)}
         if method == "ui_click":
             target = params.get("id", "")
-            if target == "ic.canvas":
-                self.context = "canvas"
-            elif target == "ic.interp":
-                self.options_open = True
-                self.context = "options"
-                self.option_index = 0
-                self.option_label = "Nearest Neighbor"
+            if target == "onb.start":
+                self.onboarding_clicks = max(0, self.onboarding_clicks - 1)
             elif str(target).startswith("point:"):
-                self.context = "session"
+                self.context = "canvas" if self.stage == "image_compare" else "session"
             return {"clicked": True, "id": target}
         if method == "ui_focus":
             self.context = "magnifier"
             self.magnifier_index = 0
             return {"focused": True, "id": params.get("id")}
         if method == "ui_nav_state":
-            focus = {"label": self.option_label} if self.options_open else {}
+            if self.options_open:
+                focus = self._option_row(self.option_index, f"ic.option-{self.option_index}")
+                focus["element_id"] = f"ic.option-{self.option_index}"
+            else:
+                focus = {}
             return {"focus": focus, "modality": {"last_input_was_keyboard": True}}
         if method == "nav_key":
             key = params.get("keys", "Down")
+            if key == "Escape":
+                self.options_open = False
+                if self.context == "options":
+                    self.context = "magnifier"
+                after = {
+                    "element_id": "ic.interp", "widget": "ScrollableComboBox",
+                    "label": "Nearest Neighbor", "owned_by_section": "magnifier-settings",
+                    "keyboard_ring": True, "screen_rect": [450, 300, 160, 33],
+                }
+                return {"focus_after": after,
+                        "steps": [{"key": key, "focus_before": after, "focus_after": after}]}
             if self.context == "canvas":
                 rows = {
                     "Down": ("ic.save", "Button", "Save Result", [8, 659, 984, 33]),
@@ -317,62 +334,60 @@ class _LiveCallDouble:
                 }
                 element_id, widget, label, rect = rows[key]
                 after = {
-                    "element_id": element_id,
-                    "widget": widget,
-                    "label": label,
+                    "element_id": element_id, "widget": widget, "label": label,
                     "owned_by_section": "image-compare",
-                    "keyboard_ring": not self.broken_ring,
-                    "screen_rect": rect,
+                    "keyboard_ring": not self.broken_ring, "screen_rect": rect,
                 }
                 before = {"element_id": "ic.canvas"}
             elif self.context == "magnifier":
-                rows = [
-                    ("ic.slider-size", "ValueSlider", ""),
-                    ("ic.slider-capture", "ValueSlider", ""),
-                    ("ic.slider-speed", "ValueSlider", ""),
-                    ("ic.interp", "ScrollableComboBox", "Nearest Neighbor"),
-                ]
-                element_id, widget, label = rows[self.magnifier_index]
-                self.magnifier_index += 1
-                after = {
-                    "element_id": element_id,
-                    "widget": widget,
-                    "label": label,
-                    "owned_by_section": "magnifier-settings",
-                    "keyboard_ring": True,
-                    "screen_rect": [450, 180 + self.magnifier_index * 34, 160, 32],
-                }
-                before = {"element_id": "ic.mag"}
+                if key == "Enter":
+                    self.options_open = True
+                    self.context = "options"
+                    self.option_index = 0
+                    after = self._option_row(0, "ic.option-0")
+                    before = {"element_id": "ic.interp"}
+                else:
+                    rows = [
+                        ("ic.slider-size", "ValueSlider", ""),
+                        ("ic.slider-capture", "ValueSlider", ""),
+                        ("ic.slider-speed", "ValueSlider", ""),
+                        ("ic.interp", "ScrollableComboBox", "Nearest Neighbor"),
+                    ]
+                    element_id, widget, label = rows[self.magnifier_index]
+                    self.magnifier_index += 1
+                    after = {
+                        "element_id": element_id, "widget": widget, "label": label,
+                        "owned_by_section": "magnifier-settings", "keyboard_ring": True,
+                        "screen_rect": [450, 180 + self.magnifier_index * 34, 160, 32],
+                    }
+                    before = {"element_id": "ic.mag"}
             elif self.context == "options":
-                self.option_index += 1
-                index = min(self.option_index, len(nav_scenarios.INTERPOLATION_OPTIONS) - 1)
-                label = nav_scenarios.INTERPOLATION_OPTIONS[index]
-                self.option_label = label
-                after = {
-                    "element_id": f"ic.option-{index}",
-                    "widget": "_SimpleRow",
-                    "label": label,
-                    "owned_by_section": "surface-rows",
-                    "keyboard_ring": True,
-                    "screen_rect": [450, 240 + index * 34, 160, 32],
-                }
+                self.option_index = min(
+                    self.option_index + 1, len(nav_scenarios.INTERPOLATION_OPTIONS) - 1
+                )
+                self.option_label = nav_scenarios.INTERPOLATION_OPTIONS[self.option_index]
+                after = self._option_row(self.option_index, f"ic.option-{self.option_index}")
                 before = {"element_id": "ic.interp"}
             else:
-                after = {
-                    "element_id": "sp.card",
-                    "widget": "Button",
-                    "label": "Image Compare",
-                    "owned_by_section": "session-picker",
-                    "keyboard_ring": True,
-                    "screen_rect": [50, 138, 464, 76],
-                }
+                if key == "Right":
+                    after = {
+                        "element_id": "sp.tabstrip", "widget": "Button",
+                        "label": "Open Session Picker",
+                        "owned_by_section": "tab-strip", "owned_by_layer": "base",
+                        "keyboard_ring": True, "screen_rect": [300, 20, 140, 28],
+                    }
+                else:
+                    after = {
+                        "element_id": "sp.card", "widget": "Button",
+                        "label": "Image Compare", "owned_by_section": "session-picker",
+                        "keyboard_ring": True, "screen_rect": [50, 138, 464, 76],
+                    }
                 before = {"element_id": "sp.page"}
             return {
                 "focus_after": after,
                 "steps": [{"key": key, "focus_before": before, "focus_after": after}],
             }
         raise AssertionError(f"unexpected control method {method}")
-
 
 def _layout_file(tmp_path):
     path = tmp_path / "ui-layout.json"
@@ -416,8 +431,10 @@ def test_live_sweep_helper_with_stub_control_surface(tmp_path):
     result = nav_scenarios.run_live_sweep(double)
     assert result["ok"], json.dumps(result, indent=2, default=str)
     names = {check["name"] for check in result["checks"]}
+    assert "live/onboarding/dismissed" in names
     assert "live/image-compare/down" in names
     assert "live/magnifier/option-order" in names
+    assert "live/magnifier/option-4" in names
     assert "live/session-picker/blank/down" in names
     methods = [method for method, _params in double.calls]
     assert "open_tab" in methods
@@ -425,8 +442,23 @@ def test_live_sweep_helper_with_stub_control_surface(tmp_path):
     assert "nav_key" in methods
     assert "ui_nav_state" in methods
     assert "dump_ui_layout" in methods
+    assert ("ui_click", {"id": "onb.start"}) in double.calls
     clicks = [params for method, params in double.calls if method == "ui_click"]
     assert any(str(params.get("id", "")).startswith("point:") for params in clicks)
+
+
+def test_live_sweep_keyboard_options_without_ui_elements_combo_rows(tmp_path):
+    double = _LiveCallDouble(_layout_file(tmp_path))
+    double.onboarding_clicks = 2
+    result = nav_scenarios.run_live_sweep(double)
+    assert result["ok"], json.dumps(result, indent=2, default=str)
+    assert not (double.element_roles & {"input", "menu-row"})
+    assert ("nav_key", {"keys": "Enter"}) in double.calls
+    assert sum(1 for call in double.calls if call == ("ui_click", {"id": "onb.start"})) == 2
+    by_name = {check["name"]: check for check in result["checks"]}
+    assert by_name["live/magnifier/options"]["ok"]
+    assert by_name["live/magnifier/option-order"]["ok"]
+    assert by_name["live/session-picker/title/right"]["ok"]
 
 
 def test_live_sweep_detects_ringless_landing(tmp_path):
