@@ -743,7 +743,13 @@ class ColorPickerDialog(ThemedDialog):
         self.mark_theme_ui_ready()
 
     def _attach_row_walk(self, rows):
-        """Keep declared row order walkable across non-aligned x bands."""
+        """Keep declared row order walkable across non-aligned x bands.
+
+        Declared as a canonical ``CARET`` capability on each row control: Up/Down
+        step to the nearest-x control of the adjacent declared row (window-local
+        coordinates), Left/Right stay with the toolkit geometry. Deletion owner:
+        H2 once the toolkit row layout handles non-overlapping row bands itself.
+        """
         from dataclasses import replace
 
         from sli_ui_toolkit.managers import (
@@ -755,7 +761,7 @@ class ColorPickerDialog(ThemedDialog):
 
         def _center_x(widget: QWidget) -> float:
             try:
-                return float(widget.mapToGlobal(widget.rect().center()).x())
+                return float(widget.mapTo(self, widget.rect().center()).x())
             except Exception:
                 return 0.0
 

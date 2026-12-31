@@ -975,7 +975,6 @@ def test_host_wide_button_click_offset_selects_directional_neighbor(qtbot, qapp)
         tag="wide-main",
         mode="explicit",
         root=host,
-        priority=0,
         edges={"left": "wide-left"},
     )
     left_handle = declare_rows_surface(
@@ -984,7 +983,6 @@ def test_host_wide_button_click_offset_selects_directional_neighbor(qtbot, qapp)
         tag="wide-left",
         mode="explicit",
         root=host,
-        priority=1,
         edges={"right": "wide-main"},
     )
     qapp.processEvents()
