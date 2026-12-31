@@ -268,14 +268,15 @@ class MagnifierVisibilityController:
             return
         host = self.manager.host
         try:
+            flyout = getattr(self.widget, "magnifier_visibility_flyout", None)
+            if flyout is None:
+                return
             model = _query_overlay(host.store, "overlay.active_state")
             show_center = getattr(host.store.viewport.view_state, "diff_mode", "off") != "off"
             left_on = bool(model.get("visible_left", True)) if model is not None else True
             center_on = bool(model.get("visible_center", True)) if model is not None else True
             right_on = bool(model.get("visible_right", True)) if model is not None else True
-            self.widget.magnifier_visibility_flyout.set_mode_and_states(
-                show_center, left_on, center_on, right_on
-            )
+            flyout.set_mode_and_states(show_center, left_on, center_on, right_on)
         except Exception:
             pass
 
@@ -312,7 +313,7 @@ class MagnifierVisibilityController:
         self.show(reason="keyboard" if keyboard else "hover")
 
     def show(self, reason: str = "hover"):
-        if self._is_latched():
+        if self._is_latched() or getattr(self.widget, "magnifier_visibility_flyout", None) is None:
             return
         host = self.manager.host
         use_magnifier = bool(_query_overlay(host.store, "overlay.enabled", False))
@@ -341,22 +342,19 @@ class MagnifierVisibilityController:
                 keyboard_driven = _NM.get_instance().last_input_was_keyboard()
             except Exception:
                 pass
-        self.widget.magnifier_visibility_flyout.show_for_button(
-            btn,
-            host.parent_widget,
-            hover_delay_ms=0,
-            grab_focus=False,
-            register_nav_section=keyboard_driven,
-            animation="none",
+        flyout = getattr(self.widget, "magnifier_visibility_flyout", None)
+        if flyout is None:
+            return
+        flyout.show_for_button(
+            btn, host.parent_widget, hover_delay_ms=0,
+            grab_focus=False, register_nav_section=keyboard_driven, animation="none",
         )
         host._magn_popup_open = True
         host._magn_popup_last_open_ts = time.monotonic()
         if reason == "wheel":
-            self.widget.magnifier_visibility_flyout.schedule_auto_hide(
-                AppConstants.TRANSIENT_WHEEL_AUTO_HIDE_DELAY_MS
-            )
+            flyout.schedule_auto_hide(AppConstants.TRANSIENT_WHEEL_AUTO_HIDE_DELAY_MS)
         else:
-            self.widget.magnifier_visibility_flyout.cancel_auto_hide()
+            flyout.cancel_auto_hide()
 
     def hide(self, reason: str = "explicit"):
         if self._is_latched() or self._hiding:
@@ -368,13 +366,18 @@ class MagnifierVisibilityController:
                 self._hover_timer.stop()
             except Exception:
                 pass
-            self.widget.magnifier_visibility_flyout.hide()
+            flyout = getattr(self.widget, "magnifier_visibility_flyout", None)
+            if flyout is not None:
+                flyout.hide()
             host._magn_popup_open = False
         finally:
             self._hiding = False
 
     def event_filter(self, watched, event):
         if self._is_latched():
+            return False
+        flyout = getattr(self.widget, "magnifier_visibility_flyout", None)
+        if flyout is None:
             return False
         host = self.manager.host
         btn = getattr(self.widget, "btn_magnifier", None)
@@ -384,20 +387,18 @@ class MagnifierVisibilityController:
             if event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
                 log_focus_event(logger, event, "[magnifier-visibility] btn_magnifier")
             return self._handle_button_event(event)
-        if watched is self.widget.magnifier_visibility_flyout:
+        if watched is flyout:
             return self._handle_flyout_event(event)
-        flyout = self.widget.magnifier_visibility_flyout
-        if watched in (
-            getattr(flyout, "btn_left", None),
-            getattr(flyout, "btn_center", None),
-            getattr(flyout, "btn_right", None),
-        ):
+        if watched in (getattr(flyout, "btn_left", None), getattr(flyout, "btn_center", None), getattr(flyout, "btn_right", None)):
             return self._handle_child_event(event)
         return False
 
     def _handle_button_event(self, event):
         host = self.manager.host
         btn = getattr(self.widget, "btn_magnifier", None)
+        flyout = getattr(self.widget, "magnifier_visibility_flyout", None)
+        if btn is None or flyout is None:
+            return False
         et = event.type()
         if et in (QEvent.Type.HoverEnter, QEvent.Type.Enter):
             use_magnifier = bool(_query_overlay(host.store, "overlay.enabled", False))
@@ -407,9 +408,7 @@ class MagnifierVisibilityController:
         if et in (QEvent.Type.HoverLeave, QEvent.Type.Leave):
             # Schedule hide on leave, but keep open if cursor moves to flyout itself
             # (handled by _handle_flyout_event). Use auto-hide delay.
-            self.widget.magnifier_visibility_flyout.schedule_auto_hide(
-                AppConstants.TRANSIENT_AUTO_HIDE_DELAY_MS
-            )
+            flyout.schedule_auto_hide(AppConstants.TRANSIENT_AUTO_HIDE_DELAY_MS)
             return False
         if et == QEvent.Type.FocusIn:
             reason = getattr(event, "reason", lambda: None)()
@@ -435,7 +434,7 @@ class MagnifierVisibilityController:
             from PySide6.QtWidgets import QApplication as _QApp
 
             _new = _QApp.focusWidget()
-            _flyout = self.widget.magnifier_visibility_flyout
+            _flyout = getattr(self.widget, "magnifier_visibility_flyout", None)
             _still = _new is not None and (
                 _new is btn or (_flyout is not None and _flyout.isAncestorOf(_new))
             )
@@ -465,7 +464,7 @@ class MagnifierVisibilityController:
                     # Never silent: a swallowed RecursionError IS the 2026-10-28 freeze.
                     logger.exception("[magnifier-visibility] focus-out hide failed")
                 # Still hide when focus truly left the unit
-                self.widget.magnifier_visibility_flyout.schedule_auto_hide(0)
+                flyout.schedule_auto_hide(0)
             return False
         if et == QEvent.Type.Wheel:
             use_magnifier = bool(_query_overlay(host.store, "overlay.enabled", False))
@@ -476,20 +475,22 @@ class MagnifierVisibilityController:
         return False
 
     def _handle_flyout_event(self, event):
-        host = self.manager.host
+        flyout = getattr(self.widget, "magnifier_visibility_flyout", None)
+        if flyout is None:
+            return False
         et = event.type()
         if et in (QEvent.Type.HoverEnter, QEvent.Type.Enter):
-            self.widget.magnifier_visibility_flyout.cancel_auto_hide()
+            flyout.cancel_auto_hide()
         elif et in (QEvent.Type.HoverLeave, QEvent.Type.Leave):
-            self.widget.magnifier_visibility_flyout.schedule_auto_hide(
-                AppConstants.TRANSIENT_AUTO_HIDE_DELAY_MS
-            )
+            flyout.schedule_auto_hide(AppConstants.TRANSIENT_AUTO_HIDE_DELAY_MS)
         elif et == QEvent.Type.Hide:
             self._last_flyout_hide_ts = time.monotonic()
         return False
 
     def _handle_child_event(self, event):
-        flyout = self.widget.magnifier_visibility_flyout
+        flyout = getattr(self.widget, "magnifier_visibility_flyout", None)
+        if flyout is None:
+            return False
         et = event.type()
         if et in (QEvent.Type.HoverEnter, QEvent.Type.Enter):
             flyout.cancel_auto_hide()

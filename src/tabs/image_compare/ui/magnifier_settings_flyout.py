@@ -209,9 +209,10 @@ class MagnifierSettingsFlyout(BaseFlyout):
         # the caption capsule (see _paint_caption) then sits mostly *below*
         # that line, in the margin reserved in __init__, instead of at the
         # widget's true edge.
+        label = getattr(self, "_label", "")
         box_bottom = (
             self.container.geometry().height() + scaled_px(_CAPTION_BOX_EXTRA_PX)
-            if self._label
+            if label
             else full_rect.height()
         )
         rect = QRectF(0, 0, full_rect.width(), box_bottom)
@@ -236,7 +237,7 @@ class MagnifierSettingsFlyout(BaseFlyout):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(border, 1))
         painter.drawPath(_open_top_border_path(stroke_rect, float(r)))
-        if self._label:
+        if label:
             self._paint_caption(painter, stroke_rect, background, border)
         painter.end()
 
@@ -400,8 +401,8 @@ class MagnifierSettingsFlyout(BaseFlyout):
         set_radii((tl, tr, 0, 0))
 
     def _restore_anchor_group(self) -> None:
-        anchor_group = self._anchor_group
-        original = self._anchor_original_radii
+        anchor_group = getattr(self, "_anchor_group", None)
+        original = getattr(self, "_anchor_original_radii", None)
         self._anchor_original_radii = None
         if anchor_group is None or original is None:
             return
@@ -424,7 +425,7 @@ class MagnifierSettingsFlyout(BaseFlyout):
         ]
 
     def _on_nav_escape(self) -> bool:
-        owner = self._nav_return_owner
+        owner = getattr(self, "_nav_return_owner", None)
         self.hide()
         if owner is not None and shiboken6.isValid(owner):
             owner.setFocus(NavigationManager.get_instance().current_focus_reason())
@@ -455,7 +456,8 @@ class MagnifierSettingsFlyout(BaseFlyout):
         return super().focus_first_child(ref_x)
 
     def _restore_focus_policies(self) -> None:
-        owner, self._nav_return_owner = self._nav_return_owner, None
+        owner = getattr(self, "_nav_return_owner", None)
+        self._nav_return_owner = None
         anchor = getattr(self, "_anchor_widget", None)
         nofocus = anchor is not None and not (anchor.focusPolicy() & Qt.FocusPolicy.TabFocus)
         focused = QApplication.focusWidget()

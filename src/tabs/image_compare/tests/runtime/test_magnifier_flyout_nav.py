@@ -25,6 +25,7 @@ from sli_ui_toolkit.widgets import Button, ButtonGroup, ComboBox, Slider
 import tabs.image_compare.ui.transient_magnifier as transient_magnifier
 import tabs.image_compare.ui.transient_magnifier_settings as transient_settings
 from core.nav_surfaces import declare_rows_surface, iter_node_controls, undeclare
+from shared_toolkit.ui.overlay_layer import OverlayLayer, get_overlay_layer
 from tabs.image_compare.ui.magnifier_settings_flyout import MagnifierSettingsFlyout
 from ui.widgets.panel_visibility_flyout import PanelVisibilityFlyout
 
@@ -330,5 +331,49 @@ def test_panel_visibility_hover_show_stays_preview_only(
         QTest.keyClick(host.btn_before, Qt.Key.Key_Right)
         qapp.processEvents()
         assert QApplication.focusWidget() is host.btn_magnifier
+    finally:
+        controller.teardown()
+
+
+def test_real_overlay_layer_construction_survives_early_hide(qtbot, monkeypatch):
+    """OverlayLayer.attach() calls hide() inside BaseFlyout.__init__.
+
+    A real host with overlay_layer reproduces image_compare tab assembly; the
+    old _MagnifierHost stand had no overlay_layer so attach_in_window_widget
+    returned None and the early hide never ran.
+    """
+    import sli_ui_toolkit.config as toolkit_config
+
+    monkeypatch.setattr(toolkit_config, "_overlay_resolver", get_overlay_layer)
+    overlay_host = QWidget()
+    qtbot.addWidget(overlay_host)
+    overlay_host.resize(900, 420)
+    overlay_host.overlay_layer = OverlayLayer(overlay_host)
+    # The real tab's flyout parent is a child of the overlay host, so
+    # OverlayLayer.attach() reparents it and calls hide() during super().__init__.
+    host = QWidget(overlay_host)
+    panel = QWidget(host)
+    panel_layout = QVBoxLayout(panel)
+    panel_layout.addWidget(Slider(parent=panel))
+    panel_layout.addWidget(ComboBox(parent=panel))
+
+    flyout = MagnifierSettingsFlyout(host, panel)
+    assert not flyout.isVisible()
+    assert flyout.parentWidget() is overlay_host
+    assert flyout.content_layout.itemAt(0).widget() is panel
+
+
+def test_visibility_event_filter_without_flyout_returns_false(qapp, monkeypatch):
+    """A partially assembled widget must not raise on every dispatched event."""
+    host = QWidget()
+    btn = Button("magnifier", parent=host)
+    partial_widget = SimpleNamespace(btn_magnifier=btn)
+    controller = _visibility_controller(qapp, monkeypatch, host)
+    controller.widget = partial_widget
+    try:
+        assert controller.event_filter(btn, QEvent(QEvent.Type.HoverEnter)) is False
+        assert controller.event_filter(btn, QEvent(QEvent.Type.FocusIn)) is False
+        assert controller.event_filter(btn, QEvent(QEvent.Type.FocusOut)) is False
+        assert controller.event_filter(btn, QEvent(QEvent.Type.Wheel)) is False
     finally:
         controller.teardown()
