@@ -353,12 +353,13 @@ def test_title_text_click_then_arrow_reaches_create_card(qapp):
         QTest.keyClick(QApplication.focusWidget() or widget, Qt.Key.Key_Down)
         qapp.processEvents()
         focused = QApplication.focusWidget()
-        assert focused in cards, (
-            "Down after clicking title Text must reach a create card, "
+        assert focused is cards[0], (
+            "Down after clicking title Text must reach the first create card, "
             f"got {focused!r}"
         )
         assert widget_region_id(focused) == "session-picker"
         assert owner_of(manager, focused) == "session-picker"
+        assert getattr(focused, "_keyboard_focus", False) is True
     finally:
         undeclare(widget)
         if widget._recent_panel is not None:
@@ -368,7 +369,7 @@ def test_title_text_click_then_arrow_reaches_create_card(qapp):
         widget.deleteLater()
 
 
-def test_subtitle_text_click_then_right_reaches_create_card(qapp):
+def test_subtitle_text_click_then_down_reaches_first_create_card(qapp):
     from core.control.nav_state import owner_of
     from core.nav_surfaces import undeclare, widget_region_id
     from core.navigation_sections import register_picker_page_surface
@@ -389,15 +390,16 @@ def test_subtitle_text_click_then_right_reaches_create_card(qapp):
         assert manager.click_origin() is not None
         assert manager._realign.realign_pending is True
 
-        QTest.keyClick(QApplication.focusWidget() or widget, Qt.Key.Key_Right)
+        QTest.keyClick(QApplication.focusWidget() or widget, Qt.Key.Key_Down)
         qapp.processEvents()
         focused = QApplication.focusWidget()
-        assert focused in cards, (
-            "Right after clicking subtitle Text must reach a create card, "
+        assert focused is cards[0], (
+            "Down after clicking subtitle Text must reach the first create card, "
             f"got {focused!r}"
         )
         assert widget_region_id(focused) == "session-picker"
         assert owner_of(manager, focused) == "session-picker"
+        assert getattr(focused, "_keyboard_focus", False) is True
     finally:
         undeclare(widget)
         if widget._recent_panel is not None:
@@ -405,6 +407,126 @@ def test_subtitle_text_click_then_right_reaches_create_card(qapp):
             undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
         widget.deleteLater()
+
+
+def _geometry_picker_points(widget, cards):
+    from PySide6.QtCore import QPoint
+    content = widget._page_content
+    first, second = cards[0], cards[1]
+    c1 = first.mapTo(content, QPoint(0, 0))
+    c2 = second.mapTo(content, QPoint(0, 0))
+    title, subtitle = widget._title_label, widget._subtitle_label
+    bottom = max(
+        title.mapTo(content, QPoint(0, title.height())).y(),
+        subtitle.mapTo(content, QPoint(0, subtitle.height())).y(),
+    )
+    top = c1.y()
+    assert top - bottom >= 2, (top, bottom)
+    cx = c1.x() + first.width() // 2
+    blank = QPoint(cx, (bottom + top) // 2)
+    container = widget._cards_container
+    cc = container.mapTo(content, QPoint(0, 0))
+    gap_global = QPoint(cx, (c1.y() + first.height() + c2.y()) // 2)
+    gap = QPoint(gap_global.x() - cc.x(), gap_global.y() - cc.y())
+    left = QPoint(max(1, c1.x() - 12), c1.y() + first.height() // 2)
+    upper = QPoint(first.width() // 2, first.height() // 4)
+    lower = QPoint(first.width() // 2, first.height() * 3 // 4)
+    return {
+        "title": (title, QPoint(10, title.height() // 2)),
+        "subtitle": (subtitle, QPoint(10, subtitle.height() // 2)),
+        "blank": (content, blank),
+        "gap": (container, gap),
+        "left": (content, left),
+        "upper": (first, upper),
+        "lower": (first, lower),
+    }
+
+
+def _focus_transitions(app, action):
+    events = []
+
+    def _on_focus(_old, new):
+        if new is not None:
+            events.append(new)
+
+    app.focusChanged.connect(_on_focus)
+    try:
+        action()
+    finally:
+        app.focusChanged.disconnect(_on_focus)
+    return events
+
+
+def test_geometry_derived_clicks_land_expected_cards(qapp, monkeypatch):
+    from core.control.nav_state import owner_of
+    from core.nav_surfaces import refresh_surface, undeclare, widget_region_id
+    from core.navigation_sections import register_picker_page_surface
+    from sli_ui_toolkit.managers import NavigationManager
+
+    monkeypatch.setattr(f"{_PANEL}.list_recent_projects", lambda **kwargs: [])
+    monkeypatch.setattr(f"{_PANEL}.sort_recent_projects", lambda recs, **kwargs: list(recs))
+    monkeypatch.setattr(f"{_PANEL}.get_recent_view_mode", lambda **kwargs: "grid")
+    for width, height in ((1040, 784), (1920, 1200)):
+        widget = SessionPickerWidget(context=_Context())
+        widget.resize(width, height)
+        widget.show()
+        QTest.qWait(60)
+        QApplication.setActiveWindow(widget)
+        qapp.processEvents()
+        manager = NavigationManager.get_instance()
+        register_picker_page_surface(widget, root=widget.window() or widget)
+        qapp.processEvents()
+        cards = [card for _type, card in widget._card_entries() if card.isVisible()]
+        assert len(cards) >= 2
+        pts = _geometry_picker_points(widget, cards)
+        try:
+            for name, expected_index, key in (
+                ("title", 0, Qt.Key.Key_Down),
+                ("subtitle", 0, Qt.Key.Key_Down),
+                ("blank", 0, Qt.Key.Key_Down),
+                ("gap", 1, Qt.Key.Key_Down),
+                ("upper", 1, Qt.Key.Key_Down),
+                ("lower", 1, Qt.Key.Key_Down),
+                ("left", 0, Qt.Key.Key_Right),
+            ):
+                target, local = pts[name]
+                if name == "lower":
+                    assert local.y() > cards[0].height() // 2
+                if name == "upper":
+                    assert local.y() < cards[0].height() // 2
+                QTest.mouseClick(target, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, local)
+                qapp.processEvents()
+                assert manager.click_origin() is not None
+                assert manager._realign.realign_pending is True
+                expected = cards[expected_index]
+                focused_events = _focus_transitions(
+                    qapp, lambda: QTest.keyClick(QApplication.focusWidget() or widget, key)
+                )
+                qapp.processEvents()
+                focused = QApplication.focusWidget()
+                assert focused is expected, (width, name, focused, expected)
+                assert focused_events.count(expected) == 1, (width, name, focused_events)
+                assert len(focused_events) == 1, (width, name, focused_events)
+                assert widget_region_id(focused) == "session-picker"
+                assert owner_of(manager, focused) == "session-picker"
+                assert getattr(focused, "_keyboard_focus", False) is True
+            # First click after an explicit surface refresh keeps the same geometry.
+            target, local = pts["blank"]
+            QTest.mouseClick(target, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, local)
+            qapp.processEvents()
+            refresh_surface(widget.window() or widget)
+            qapp.processEvents()
+            QTest.keyClick(QApplication.focusWidget() or widget, Qt.Key.Key_Down)
+            qapp.processEvents()
+            assert QApplication.focusWidget() is cards[0]
+        finally:
+            undeclare(widget)
+            if widget._recent_panel is not None:
+                undeclare(widget._recent_panel._header)
+                undeclare(widget._recent_panel._items)
+            NavigationManager._instance = None
+            widget.deleteLater()
+            qapp.processEvents()
 
 
 def test_blank_background_click_then_arrow_reaches_create_card(qapp):
@@ -423,16 +545,18 @@ def test_blank_background_click_then_arrow_reaches_create_card(qapp):
     cards = [card for _type, card in widget._card_entries()]
     try:
         content = widget._page_content
-        _click_point(content, QPoint(22, 602))
+        _target, blank = _geometry_picker_points(widget, cards)["blank"]
+        _click_point(content, blank)
         assert manager.click_origin() is not None
         assert manager._realign.realign_pending is True
 
         QTest.keyClick(QApplication.focusWidget() or widget, Qt.Key.Key_Down)
         qapp.processEvents()
         focused = QApplication.focusWidget()
-        assert focused is not None and focused is not widget
-        assert widget_region_id(focused) is not None
-        assert owner_of(manager, focused) is not None
+        assert focused is cards[0]
+        assert widget_region_id(focused) == "session-picker"
+        assert owner_of(manager, focused) == "session-picker"
+        assert getattr(focused, "_keyboard_focus", False) is True
     finally:
         undeclare(widget)
         if widget._recent_panel is not None:
