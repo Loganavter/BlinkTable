@@ -50,14 +50,16 @@ def qapp():
 
 
 def _section_for(manager, owner):
-    """Canonical region handle for *owner* (or ``None``)."""
-    from core.nav_surfaces import _registry  # local test seam
-
-    reg = _registry(manager)
-    for state in reg.values():
-        entry = state.entries.get(id(owner))
-        if entry is not None:
-            return entry.handle
+    """Canonical declaration handle/region for *owner* (or ``None``)."""
+    for node in manager.layers:
+        for region in getattr(node, "regions", ()) or ():
+            if getattr(region, "owner", None) is owner:
+                try:
+                    window = owner.window()
+                except RuntimeError:
+                    window = None
+                handle = getattr(window, "_title_bar_nav_handle", None)
+                return handle if handle is not None else region
     return None
 
 

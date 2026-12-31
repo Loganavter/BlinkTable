@@ -26,32 +26,15 @@ from ui.theming import polish_themed_dialog, resolve_theme_color
 
 CUSTOM_DECORATION_RESIZE_MARGIN = 8
 
-#: Standard CSD window-control roles (the titlebarRole widget property). The
-#: toolkit creates these mouse-only (``NoFocus``); a dialog whose title bar is
-#: keyboard-navigable has to make them focus stops itself, otherwise the bar
-#: section has nothing to land on.
-_WINDOW_CONTROL_ROLES = frozenset({"min", "max", "close"})
-
 _TITLE_BAR_NAV_HANDLE_ATTR = "_title_bar_nav_handle"
-
-
-def _make_window_controls_focusable(title_bar: QWidget) -> None:
-    """Turn the bar's mouse-only window controls into keyboard focus stops."""
-    for control in title_bar.findChildren(QWidget):
-        try:
-            if control.property("titlebarRole") in _WINDOW_CONTROL_ROLES:
-                control.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        except (RuntimeError, TypeError):
-            continue
 
 
 def register_dialog_title_bar_navigation(dialog: QDialog):
     """Declare a CSD-decorated dialog's title bar as its top canonical region.
 
     Idempotent.  Returns the canonical surface handle (or ``None`` when the
-    dialog has no CSD bar).  The title bar region sits above the dialog's
-    body regions (priority -100): Down from the bar enters the first body row,
-    Up from the first row returns to the bar.
+    dialog has no CSD bar).  CSD window-control role buttons are promoted to
+    keyboard focus by the toolkit canonical surface.
     """
     title_bar = getattr(dialog, "_csd_title_bar", None)
     if title_bar is None:
@@ -60,20 +43,9 @@ def register_dialog_title_bar_navigation(dialog: QDialog):
     handle = getattr(dialog, _TITLE_BAR_NAV_HANDLE_ATTR, None)
     if handle is not None:
         return handle
-    _make_window_controls_focusable(title_bar)
     from ui.main_window.title_bar_navigation import declare_title_bar_surface
 
-    on_escape = None
-    if isinstance(dialog, QDialog):
-        def _escape() -> bool:
-            try:
-                if dialog.isVisible():
-                    dialog.reject()
-                    return True
-            except RuntimeError:
-                return False
-            return False
-        on_escape = _escape
+    on_escape = dialog.reject if isinstance(dialog, QDialog) else None
     handle = declare_title_bar_surface(
         title_bar, root=dialog, on_escape=on_escape
     )
@@ -100,9 +72,9 @@ def register_dialog_auto_navigation(dialog: QWidget, rows, *, tag: str = "dialog
 
     Rows are the dialog's controls in visual order: Down/Up walk them,
     Left/Right move inside a row, Return/Enter activate the focused control.
-    The title-bar region uses priority -100 and this body region priority 0 on
-    the same dialog base surface, so Down from the bar enters the first row and
-    Up from the first row returns to the bar.
+    The title-bar and body regions share the dialog base surface; Down from
+    the bar enters the first body row and Up from the first row returns to the
+    bar by canonical geometry.
 
     Implementation lives in ``shared_toolkit.ui.dialog_rows_navigation``
     (CSD decoration and row navigation are separate concerns — file-size

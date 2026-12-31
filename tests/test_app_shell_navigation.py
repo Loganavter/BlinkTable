@@ -2,7 +2,7 @@
 
 ``core.app_shell_navigation.register_app_shell_navigation`` declares the three
 fixed app-shell regions (title bar -> tab strip -> session picker) on the main
-window's canonical base surface in top-to-bottom priority order.
+window's canonical base surface in declaration/geometric order.
 """
 
 from __future__ import annotations
@@ -16,11 +16,14 @@ def test_app_shell_navigation_declares_in_order(qtbot):
     window = MagicMock()
     window.ui.workspace_tabs = MagicMock()
 
-    calls: list[tuple[str, int]] = []
+    calls: list[str] = []
+    priority_kwargs: list[object] = []
 
     def _track(name):
         def _fn(*args, **kwargs):
-            calls.append((name, kwargs.get("priority", 0)))
+            calls.append(name)
+            if "priority" in kwargs:
+                priority_kwargs.append(kwargs["priority"])
             return MagicMock()
         return _fn
 
@@ -37,6 +40,7 @@ def test_app_shell_navigation_declares_in_order(qtbot):
         MockTabRegistry.return_value.get_page.return_value = MagicMock()
         register_app_shell_navigation(window)
 
-    assert calls == [("title_bar", -100), ("tab_strip", -50), ("session_picker", 0)], (
-        f"regions must declare top-to-bottom by priority; got {calls}"
+    assert calls == ["title_bar", "tab_strip", "session_picker"], (
+        f"regions must declare top-to-bottom in visual order; got {calls}"
     )
+    assert priority_kwargs == [], "canonical declarations must not pass priority"

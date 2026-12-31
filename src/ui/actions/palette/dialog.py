@@ -213,8 +213,12 @@ class FindActionDialog(ThemedDialog):
     def _setup_find_action_navigation(self) -> None:
         """Declare search + materialized result rows as one canonical region."""
         try:
-            from core.nav_surfaces import declare_rows_surface
-            from sli_ui_toolkit.managers import ControlCapability, NavigationControl
+            from core.nav_surfaces import declare_surface_region
+            from sli_ui_toolkit.managers import (
+                ControlCapability,
+                NavRegion,
+                NavigationControl,
+            )
 
             if self._find_action_nav_section is not None:
                 return
@@ -247,13 +251,13 @@ class FindActionDialog(ThemedDialog):
                         continue
                 return rows
 
-            self._find_action_nav_section = declare_rows_surface(
-                self,
-                _rows,
-                tag="find-action",
-                mode="explicit",
-                root=self,
-                on_escape=lambda: (self.close(), True)[1],
+            region = NavRegion(
+                id="find-action",
+                owner=self,
+                rows=_rows,
+            )
+            self._find_action_nav_section = declare_surface_region(
+                self, region, on_escape=self.close, claim_mode="explicit"
             )
         except Exception:
             pass

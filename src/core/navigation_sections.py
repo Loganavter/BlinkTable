@@ -1,9 +1,10 @@
 """Canonical app-shell navigation declarations (title bar, tab strip, picker).
 
-Title bar, tab strip and session picker are canonical regions of the main
-window's base navigation surface.  The toolkit ``NavigationManager`` routes
-keys between regions by geometry; this module only publishes the region
-data and a few focus helpers used by the shell and tests.
+Title bar, tab strip and session picker are canonical ``NavRegion`` entries
+of the main window's base navigation surface.  The toolkit
+``NavigationManager`` routes keys between regions by geometry; this module
+only publishes the region data and a few focus helpers used by the shell and
+tests.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.managers import (
     ControlCapability,
+    NavRegion,
     NavigationControl,
     NavigationManager,
 )
@@ -26,9 +28,9 @@ __all__ = [
 ]
 
 
-def register_tab_strip_surface(tab_strip: QWidget, *, root: QWidget, priority: int = -50):
+def register_tab_strip_surface(tab_strip: QWidget, *, root: QWidget):
     """Declare the workspace tab strip as one canonical region."""
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import declare_surface_region
 
     tab_bar = getattr(tab_strip, "tab_bar", None)
     add_button = getattr(tab_strip, "add_button", None)
@@ -47,31 +49,21 @@ def register_tab_strip_surface(tab_strip: QWidget, *, root: QWidget, priority: i
                 )
             )
         if add_button is not None and add_button.isVisible():
-            row.append(
-                NavigationControl(
-                    add_button,
-                    capabilities={ControlCapability.CARET},
-                    on_caret=lambda key: bool(
-                        getattr(tab_strip, "_add_button_caret", lambda _k: False)(key)
-                    ),
-                )
-            )
+            row.append(NavigationControl(add_button))
         return [row] if row else []
 
-    return declare_rows_surface(
-        tab_strip,
-        _rows,
-        tag="tab-strip",
-        mode="explicit",
-        root=root,
-        priority=priority,
+    region = NavRegion(
+        id="tab-strip",
+        owner=tab_strip,
+        rows=_rows,
         edges={"left": "wrap", "right": "wrap"},
     )
+    return declare_surface_region(root, region, claim_mode="explicit")
 
 
-def register_picker_page_surface(page: QWidget, *, root: QWidget, priority: int = 0):
+def register_picker_page_surface(page: QWidget, *, root: QWidget):
     """Declare the picker's create cards, recent header and recent cards."""
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import declare_surface_region
 
     def _create_rows():
         cards = [
@@ -81,14 +73,18 @@ def register_picker_page_surface(page: QWidget, *, root: QWidget, priority: int 
         ]
         return [[card] for card in cards]
 
-    create_handle = declare_rows_surface(
-        page,
-        _create_rows,
-        tag="session-picker",
-        mode="explicit",
-        root=root,
-        priority=priority,
+    create_region = NavRegion(
+        id="session-picker",
+        owner=page,
+        rows=_create_rows,
+        edges={
+            "left": "consume",
+            "right": "consume",
+            "up": "consume",
+            "down": "session-recent-header",
+        },
     )
+    create_handle = declare_surface_region(root, create_region, claim_mode="explicit")
 
     panel = getattr(page, "_recent_panel", None)
     header = getattr(panel, "_header", None) if panel is not None else None
@@ -97,8 +93,6 @@ def register_picker_page_surface(page: QWidget, *, root: QWidget, priority: int 
         return create_handle
 
     def _header_controls():
-        from sli_ui_toolkit.managers import ControlCapability, NavigationControl
-
         buttons = [
             b
             for b in (
@@ -140,21 +134,23 @@ def register_picker_page_surface(page: QWidget, *, root: QWidget, priority: int 
             )
         return [controls] if controls else []
 
-    header_handle = declare_rows_surface(
-        header,
-        _header_controls,
-        tag="session-recent-header",
-        mode="explicit",
-        root=root,
-        priority=priority + 10,
+    header_region = NavRegion(
+        id="session-recent-header",
+        owner=header,
+        rows=_header_controls,
+        edges={
+            "left": "consume",
+            "right": "consume",
+            "up": "session-picker",
+            "down": "session-recent-items",
+        },
     )
+    declare_surface_region(root, header_region, claim_mode="explicit")
 
     if items is None:
         return create_handle
 
     def _recent_rows():
-        from sli_ui_toolkit.managers import NavigationControl
-
         try:
             live = list(items._ordered_live_cards())
         except Exception:
@@ -168,14 +164,18 @@ def register_picker_page_surface(page: QWidget, *, root: QWidget, priority: int 
                 rows.append([NavigationControl(card) for card in chunk])
         return rows
 
-    items_handle = declare_rows_surface(
-        items,
-        _recent_rows,
-        tag="session-recent-items",
-        mode="explicit",
-        root=root,
-        priority=priority + 20,
+    items_region = NavRegion(
+        id="session-recent-items",
+        owner=items,
+        rows=_recent_rows,
+        edges={
+            "left": "consume",
+            "right": "consume",
+            "up": "session-recent-header",
+            "down": "consume",
+        },
     )
+    declare_surface_region(root, items_region, claim_mode="explicit")
     return create_handle
 
 

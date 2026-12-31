@@ -257,11 +257,24 @@ def test_nav_key_reports_a_surface_keypress_as_surface_not_unhandled() -> None:
     while a lower control holds focus) was reported exactly that way before
     ``accepted`` was added.
     """
+    from core.nav_surfaces import declare_surface_region, undeclare
+    from sli_ui_toolkit.managers import NavRegion
+
     app = _qapp()
     harness = _Harness(app)
+    sink = None
     try:
         sink = _KeySink(harness.window)
         sink.show()
+        declare_surface_region(
+            sink,
+            NavRegion(
+                id="key-sink",
+                owner=sink,
+                rows=[[sink]],
+                edges={"right": "yield"},
+            ),
+        )
         sink.setFocus(Qt.FocusReason.OtherFocusReason)
         _pump(app)
         handlers = _handlers(harness.window)
@@ -271,6 +284,8 @@ def test_nav_key_reports_a_surface_keypress_as_surface_not_unhandled() -> None:
         assert step["accepted"] is True
         assert step["handled"] == "surface", step["handled"]
     finally:
+        if sink is not None:
+            undeclare(sink)
         harness.close()
 
 
@@ -285,6 +300,10 @@ def test_nav_key_on_an_unowned_widget_is_reported_unhandled() -> None:
             for row in elements.values()
             if row["role"] == "button" and row["label"] == "first"
         )
+        # Canonical root-owned surfaces bootstrap any descendant that has no
+        # declared surface of its own; remove the window surface so the widget
+        # is honestly unowned (as it was outside the old shadow anchor).
+        harness.handle.unregister()
         result = handlers.nav_key({"keys": "Down", "anchor": target})
         step = result["steps"][0]
         assert step["owner_after"] is None
