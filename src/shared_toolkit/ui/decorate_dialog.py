@@ -285,6 +285,8 @@ def decorate_dialog(
             resize_margin=CUSTOM_DECORATION_RESIZE_MARGIN,
             defer_close_click=defer_close_click,
         )
+        if title_bar is not None:
+            register_dialog_title_bar_navigation(dialog)
         return title_bar
     finally:
         dialog._csd_decorating = False  # type: ignore[attr-defined]  # dynamic attr
