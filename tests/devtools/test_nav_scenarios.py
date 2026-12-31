@@ -260,10 +260,31 @@ class _LiveCallDouble:
         self.session_focus = {"element_id": "sp.page", "widget": "SessionPickerWidget"}
         self.old_center_heuristic = False
         self._session_cards_cache = None
+        self.picker_open = False
+        self._picker_opened_once = False
+        self.reopen_picker = True
+        self.deferred_activation_closes_picker = True
+        self.close_picker_before_right = False
+        self._right_closed_once = False
+        self.pending_card_close = False
+        self._layout_doc = json.loads(self.layout_path.read_text(encoding="utf-8"))
+
+    def _apply_picker_visibility(self):
+        doc = json.loads(json.dumps(self._layout_doc))
+
+        def _visit(node):
+            if node.get("object_name") == "SessionPickerPage":
+                node["visible"] = self.picker_open
+            for child in node.get("children") or []:
+                _visit(child)
+
+        for window in doc.get("windows") or []:
+            _visit(window)
+        self.layout_path.write_text(json.dumps(doc), encoding="utf-8")
 
     def _session_cards(self):
         if self._session_cards_cache is None:
-            data = json.loads(self.layout_path.read_text(encoding="utf-8"))
+            data = self._layout_doc
             nodes = [item for window in data.get("windows") or []
                      for item in nav_scenarios._layout_nodes(window)]
             picker = next(((node, rect) for node, rect in nodes
@@ -363,8 +384,16 @@ class _LiveCallDouble:
             if params.get("action_id") == "workspace.open_session_picker":
                 self.stage = "session_picker"
                 self.context = "none"
+                if self._picker_opened_once and not self.reopen_picker:
+                    self.picker_open = False
+                else:
+                    self.picker_open = True
+                self._picker_opened_once = True
+                self.pending_card_close = False
+                self._apply_picker_visibility()
             return {"ran": True}
         if method == "dump_ui_layout":
+            self._apply_picker_visibility()
             return {"path": str(self.layout_path)}
         if method == "ui_elements":
             rows = self._elements()
@@ -382,6 +411,9 @@ class _LiveCallDouble:
                     inside = next((index for index, (_label, rect) in enumerate(self._session_cards())
                                    if rect[0] <= x < rect[0] + rect[2]
                                    and rect[1] <= y < rect[1] + rect[3]), None)
+                    self.pending_card_close = bool(
+                        inside is not None and self.deferred_activation_closes_picker
+                    )
                     self.session_focus = (self._session_card_row(inside) if inside is not None
                                           else {"element_id": "sp.page", "widget": "SessionPickerWidget"})
             return {"clicked": True, "id": target}
@@ -454,34 +486,52 @@ class _LiveCallDouble:
                 before = {"element_id": "ic.interp"}
             else:
                 before = dict(self.session_focus)
-                if key == "Down":
-                    index = self._session_down_index()
-                    after = self._session_card_row(index) if index is not None else dict(before)
-                elif key == "Right":
-                    px, py = self.session_point or (0, 0)
-                    cards = self._session_cards()
-                    candidates = [
-                        (index, label, rect)
-                        for index, (label, rect) in enumerate(cards)
-                        if rect[0] >= px
-                    ]
-                    if candidates:
-                        candidates.sort(key=lambda item: (
-                            0 if item[2][1] <= py < item[2][1] + item[2][3] else 1,
-                            item[2][0] - px,
-                            abs(item[2][1] + item[2][3] // 2 - py),
-                            item[0],
-                        ))
-                        after = self._session_card_row(candidates[0][0])
-                    else:
-                        after = {
-                            "element_id": "sp.tabstrip", "widget": "Button",
-                            "label": "Open Session Picker",
-                            "owned_by_section": "tab-strip", "owned_by_layer": "base",
-                            "keyboard_ring": True, "screen_rect": [600, 20, 140, 28],
-                        }
+                if not self.picker_open or (
+                    key == "Right" and self.close_picker_before_right and not self._right_closed_once
+                ):
+                    if key == "Right":
+                        self._right_closed_once = True
+                        self.picker_open = False
+                        self._apply_picker_visibility()
+                    before = {"element_id": "main.window"}
+                    after = {
+                        "element_id": "main.window", "widget": "ImageCompareWidget",
+                        "label": "", "owned_by_section": None, "owned_by_layer": None,
+                        "keyboard_ring": None, "screen_rect": [0, 0, 1000, 700],
+                    }
                 else:
-                    after = dict(before)
+                    if key == "Down":
+                        index = self._session_down_index()
+                        after = self._session_card_row(index) if index is not None else dict(before)
+                    elif key == "Right":
+                        px, py = self.session_point or (0, 0)
+                        cards = self._session_cards()
+                        candidates = [
+                            (index, label, rect)
+                            for index, (label, rect) in enumerate(cards)
+                            if rect[0] >= px
+                        ]
+                        if candidates:
+                            candidates.sort(key=lambda item: (
+                                0 if item[2][1] <= py < item[2][1] + item[2][3] else 1,
+                                item[2][0] - px,
+                                abs(item[2][1] + item[2][3] // 2 - py),
+                                item[0],
+                            ))
+                            after = self._session_card_row(candidates[0][0])
+                        else:
+                            after = {
+                                "element_id": "sp.tabstrip", "widget": "Button",
+                                "label": "Open Session Picker",
+                                "owned_by_section": "tab-strip", "owned_by_layer": "base",
+                                "keyboard_ring": True, "screen_rect": [600, 20, 140, 28],
+                            }
+                    else:
+                        after = dict(before)
+                    if key == "Down" and self.pending_card_close:
+                        self.pending_card_close = False
+                        self.picker_open = False
+                        self._apply_picker_visibility()
                 self.session_focus = dict(after)
             return {
                 "focus_after": after,
@@ -508,6 +558,7 @@ def _layout_file(tmp_path):
                                 "class": "SessionPickerWidget",
                                 "object_name": "SessionPickerPage",
                                 "geometry": [0, 0, 1040, 784],
+                                "visible": True,
                                 "children": [
                                     {
                                         "class": "OverlayScrollArea",
@@ -624,6 +675,75 @@ def test_live_sweep_session_picker_geometry_points_and_labels(tmp_path):
     assert "point:520,155" in click_points  # card1 upper quarter
     assert "point:520,193" in click_points  # card1 lower quarter (below center 174)
     assert "point:36,174" in click_points  # blank left of the card column
+
+
+def test_live_sweep_runs_right_checks_before_card_activation_and_reopens(tmp_path):
+    double = _LiveCallDouble(_layout_file(tmp_path))
+    result = nav_scenarios.run_live_sweep(double)
+    assert result["ok"], json.dumps(result, indent=2, default=str)
+    calls = double.calls
+    open_calls = [
+        index for index, (method, params) in enumerate(calls)
+        if method == "run_action"
+        and params.get("action_id") == "workspace.open_session_picker"
+    ]
+    right_calls = [
+        index for index, (method, params) in enumerate(calls)
+        if method == "nav_key" and params.get("keys") == "Right"
+    ]
+    upper_index = next(
+        index for index, (method, params) in enumerate(calls)
+        if method == "ui_click" and params.get("id") == "point:520,155"
+    )
+    lower_index = next(
+        index for index, (method, params) in enumerate(calls)
+        if method == "ui_click" and params.get("id") == "point:520,193"
+    )
+    session_right_calls = [index for index in right_calls if index > open_calls[0]]
+    assert len(open_calls) >= 2
+    assert len(session_right_calls) == 3
+    assert max(session_right_calls) < upper_index < lower_index
+    assert open_calls[1] > upper_index
+    by_name = {check["name"]: check for check in result["checks"]}
+    for name in (
+        "live/session-picker/visible",
+        "live/session-picker/reopened/layout",
+        "live/session-picker/reopened/visible",
+        "live/session-picker/reopened/texts",
+        "live/session-picker/reopened/cards",
+    ):
+        assert name in by_name and by_name[name]["ok"], (name, by_name.get(name))
+
+
+def test_live_sweep_fails_when_deferred_card_activation_leaves_picker_closed(tmp_path):
+    double = _LiveCallDouble(_layout_file(tmp_path))
+    double.reopen_picker = False
+    result = nav_scenarios.run_live_sweep(double)
+    assert result["ok"] is False
+    failed = [check["name"] for check in result["checks"] if not check["ok"]]
+    assert "live/session-picker/reopened/visible" in failed
+    assert "live/session-picker/cards/lower-down" in failed
+    assert double.picker_open is False
+    by_name = {check["name"]: check for check in result["checks"]}
+    assert by_name["live/session-picker/cards/upper-down"]["ok"]
+    assert by_name["live/session-picker/title/right"]["ok"]
+
+
+def test_live_sweep_fails_right_checks_when_picker_closed_and_focus_escaped(tmp_path):
+    double = _LiveCallDouble(_layout_file(tmp_path))
+    double.close_picker_before_right = True
+    result = nav_scenarios.run_live_sweep(double)
+    assert result["ok"] is False
+    failed = [check["name"] for check in result["checks"] if not check["ok"]]
+    for name in (
+        "live/session-picker/title/right",
+        "live/session-picker/subtitle/right",
+        "live/session-picker/blank/right",
+    ):
+        assert name in failed
+    by_name = {check["name"]: check for check in result["checks"]}
+    assert "ImageCompareWidget" in by_name["live/session-picker/title/right"]["detail"]
+    assert "picker_open=" in by_name["live/session-picker/title/right"]["detail"]
 
 
 def test_live_sweep_fails_when_old_center_heuristic_lands_wrong_card(tmp_path):

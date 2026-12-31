@@ -1,18 +1,11 @@
 """Host navigation scenarios over toolkit devtools (offscreen + live sweep).
 
 Live sweep recipe (private display, control channel on; English locale, clean
-recent shelf)::
-
-    from devtools.scenario_cost import ControlClient, discover_socket
-    client = ControlClient(discover_socket(), timeout=30)
-    result = run_live_sweep(client.call)   # call(method, params) -> dict
-    assert result["ok"], result["checks"]
-
-It dismisses first-run onboarding (Get Started), opens Image Compare, walks the
-magnifier settings rows and interpolation options via keyboard Enter, then
-clicks Session Picker title/subtitle/blank and geometry-derived card points from
-``dump_ui_layout`` (blank above cards, gap card1/card2, card1 upper/lower half,
-blank left of cards, plus Right from title/subtitle/blank-left).
+recent shelf): ``ControlClient(discover_socket(), timeout=30).call`` ->
+``run_live_sweep(client.call)``; assert ``result["ok"]``. It clears onboarding,
+opens Image Compare, walks magnifier options via Enter, then runs Session Picker
+geometry checks from ``dump_ui_layout`` with non-activating checks before any
+card-interior click.
 """
 
 from __future__ import annotations
@@ -68,9 +61,7 @@ def _ring_on(widget: Any) -> bool:
 
 def _probe(app: Any, window: Any, Qt: Any, QTest: Any):
     from sli_ui_toolkit.devtools.nav_probe import NavProbe
-    probe = NavProbe(app, window, Qt, QTest)
-    probe.quiesce()
-    return probe
+    probe = NavProbe(app, window, Qt, QTest); probe.quiesce(); return probe
 
 def _landing_ok(out: ScenarioOutcome, prefix: str, probe: Any, widget: Any, expected: Any, record: dict, *, region: str) -> None:
     from core.nav_surfaces import widget_owner_node, widget_region_id
@@ -89,8 +80,7 @@ def _landing_ok(out: ScenarioOutcome, prefix: str, probe: Any, widget: Any, expe
 
 def _click_canvas(app: Any, canvas: Any, local: Any, Qt: Any, QTest: Any) -> tuple[bool, bool]:
     from sli_ui_toolkit.managers import NavigationManager
-    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, local)
-    app.processEvents()
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, local); app.processEvents()
     manager = NavigationManager.get_instance()
     return manager.click_origin() is not None, bool(getattr(manager._realign, "realign_pending", False))
 
@@ -276,24 +266,19 @@ def run_magnifier_scenario(app: Any, host: Any, interp_controller: Any, Qt: Any,
 
 def _layout_nodes(node: dict[str, Any], ox: int = 0, oy: int = 0, top: bool = True):
     x, y, w, h = (int(value) for value in (node.get("geometry") or [0, 0, 0, 0])[:4])
-    gx, gy = (x, y) if top else (ox + x, oy + y)
-    yield node, (gx, gy, w, h)
+    gx, gy = (x, y) if top else (ox + x, oy + y); yield node, (gx, gy, w, h)
     for child in node.get("children") or []:
         yield from _layout_nodes(child, gx, gy, False)
 
 def _descendants(node: dict[str, Any], rect: tuple[int, int, int, int]):
     for child in node.get("children") or []:
         x, y, w, h = (int(value) for value in (child.get("geometry") or [0, 0, 0, 0])[:4])
-        gr = (rect[0] + x, rect[1] + y, w, h)
-        yield child, gr
-        yield from _descendants(child, gr)
+        gr = (rect[0] + x, rect[1] + y, w, h); yield child, gr; yield from _descendants(child, gr)
 
 def _center(rect: Any) -> tuple[int, int]:
     return rect[0] + rect[2] // 2, rect[1] + rect[3] // 2
-
 def _focus_after(call: Any, keys: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    result = call("nav_key", {"keys": keys})
-    step = (result.get("steps") or [{}])[-1]
+    result = call("nav_key", {"keys": keys}); step = (result.get("steps") or [{}])[-1]
     return step.get("focus_after") or {}, step
 
 def _dismiss_onboarding(call: Any, attempts: int = 20) -> bool:
@@ -303,8 +288,7 @@ def _dismiss_onboarding(call: Any, attempts: int = 20) -> bool:
         start = next((row for row in elements if "get started" in str(row.get("label") or "").strip().lower()), None)
         if start is None:
             return True
-        call("ui_click", {"id": start["id"]})
-        time.sleep(0.15)
+        call("ui_click", {"id": start["id"]}); time.sleep(0.15)
     return False
 
 def _live_image_compare(call: Any, out: ScenarioOutcome) -> None:
@@ -378,42 +362,71 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
         except Exception:
             break
 
-def _live_session_picker(call: Any, out: ScenarioOutcome) -> None:
+def _session_picker_state(call: Any, out: ScenarioOutcome, prefix: str = ""):
     call("run_action", {"action_id": "workspace.open_session_picker"})
+    time.sleep(0.15)
     dump = call("dump_ui_layout", {})
     path = dump.get("path") if isinstance(dump, dict) else None
-    if not out.add("live/session-picker/layout", bool(path and Path(path).is_file()), f"path={path}"):
-        return
+    base = f"live/session-picker/{prefix}"
+    if not out.add(f"{base}layout", bool(path and Path(path).is_file()), f"path={path}"):
+        return None
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     nodes = [item for window in data.get("windows") or [] for item in _layout_nodes(window)]
     picker = next(((node, rect) for node, rect in nodes
                    if node.get("object_name") == "SessionPickerPage" or "SessionPicker" in str(node.get("class"))), None)
-    if not out.add("live/session-picker/page", picker is not None, "SessionPickerPage node"):
-        return
+    visible = bool(picker is not None and picker[0].get("visible") is True)
+    out.add(f"{base}visible", visible, f"present={picker is not None} visible={picker[0].get('visible') if picker else None}")
+    if not out.add(f"{base}page", picker is not None, "SessionPickerPage node") or not visible:
+        return None
     pnode, prect = picker
     texts = [(node, rect) for node, rect in _descendants(pnode, prect)
              if node.get("text") and str(node.get("class", "")).endswith("Text")]
     title = next(((node, rect) for node, rect in texts if node.get("text") == "Create a workspace"), texts[0] if texts else None)
     subtitle = next(((node, rect) for node, rect in texts if node.get("text") == "Pick a session type to begin"),
                     texts[1] if len(texts) > 1 else None)
-    if not out.add("live/session-picker/texts", bool(title and subtitle), f"text nodes={len(texts)}"):
-        return
+    if not out.add(f"{base}texts", bool(title and subtitle), f"text nodes={len(texts)}"):
+        return None
     cards = [(node, rect) for node, rect in _descendants(pnode, prect)
              if node.get("class") == "Button" and node.get("visible") is not False
              and rect[2] >= max(80, prect[2] // 2) and rect[3] >= 40]
     cards.sort(key=lambda item: (item[1][1], item[1][0]))
-    if not out.add("live/session-picker/cards", len(cards) >= 2, f"create cards={len(cards)}"):
-        return
+    if not out.add(f"{base}cards", len(cards) >= 2, f"create cards={len(cards)}"):
+        return None
     c1, c2 = cards[0][1], cards[1][1]
     labels = [str(node.get("text") or node.get("tooltip") or "") for node, _rect in cards]
     cx = c1[0] + c1[2] // 2
     bottom = max(title[1][1] + title[1][3], subtitle[1][1] + subtitle[1][3])
     blank_y = (bottom + c1[1]) // 2 if c1[1] - bottom >= 2 else max(prect[1] + 2, c1[1] - 8)
-    blank_point, gap_point = (cx, blank_y), (cx, (c1[1] + c1[3] + c2[1]) // 2)
-    upper_point, lower_point = (cx, c1[1] + max(2, c1[3] // 4)), (cx, c1[1] + min(c1[3] - 2, c1[3] * 3 // 4))
-    left_point = (max(prect[0] + 2, c1[0] - 12), c1[1] + c1[3] // 2)
+    return {
+        "title": title, "subtitle": subtitle, "cards": cards, "labels": labels,
+        "blank": (cx, blank_y), "gap": (cx, (c1[1] + c1[3] + c2[1]) // 2),
+        "upper": (cx, c1[1] + max(2, c1[3] // 4)),
+        "lower": (cx, c1[1] + min(c1[3] - 2, c1[3] * 3 // 4)),
+        "left": (max(prect[0] + 2, c1[0] - 12), c1[1] + c1[3] // 2),
+    }
 
-    def _card_check(name: str, point: tuple[int, int], key: str, index: int) -> None:
+def _live_picker_open(call: Any) -> tuple[bool, str]:
+    try:
+        dump = call("dump_ui_layout", {})
+        path = dump.get("path") if isinstance(dump, dict) else None
+        if not path or not Path(path).is_file():
+            return False, "no layout dump"
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        nodes = [item for window in data.get("windows") or [] for item in _layout_nodes(window)]
+        picker = next(((node, rect) for node, rect in nodes
+                       if node.get("object_name") == "SessionPickerPage" or "SessionPicker" in str(node.get("class"))), None)
+        ok = bool(picker is not None and picker[0].get("visible") is True)
+        return ok, f"present={picker is not None} visible={picker[0].get('visible') if picker else None}"
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+
+def _live_session_picker(call: Any, out: ScenarioOutcome) -> None:
+    state = _session_picker_state(call, out)
+    if state is None:
+        return
+
+    def _card_check(name: str, point: tuple[int, int], key: str, index: int, current: dict) -> None:
+        cards, labels = current["cards"], current["labels"]
         call("ui_click", {"id": f"point:{point[0]},{point[1]}"})
         after, step = _focus_after(call, key)
         expected_rect, expected_label = cards[index][1], labels[index]
@@ -426,18 +439,18 @@ def _live_session_picker(call: Any, out: ScenarioOutcome) -> None:
         label_ok = not expected_label or not focus_label or focus_label in ("Button", expected_label)
         ok = (changed and in_rect and label_ok and after.get("widget") == "Button" and
               after.get("owned_by_section") == SESSION_PICKER_REGION and after.get("keyboard_ring") is True)
-        out.add(name, ok, f"click=point:{point[0]},{point[1]} expected_card={index + 1} expected_label={expected_label!r} "
+        out.add(name, ok,
+                f"click=point:{point[0]},{point[1]} expected_card={index + 1} expected_label={expected_label!r} "
                 f"expected_rect={list(expected_rect)} focus={focus_label or after.get('object_name')} "
                 f"widget={after.get('widget')} owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')} rect={box}")
 
-    _card_check("live/session-picker/title/down", _center(title[1]), "Down", 0)
-    _card_check("live/session-picker/subtitle/down", _center(subtitle[1]), "Down", 0)
-    _card_check("live/session-picker/blank/down", blank_point, "Down", 0)
-    _card_check("live/session-picker/cards/blank-down", blank_point, "Down", 0)
-    _card_check("live/session-picker/cards/gap-down", gap_point, "Down", 1)
-    _card_check("live/session-picker/cards/upper-down", upper_point, "Down", 1)
-    _card_check("live/session-picker/cards/lower-down", lower_point, "Down", 1)
-    for name, point in (("title", _center(title[1])), ("subtitle", _center(subtitle[1])), ("blank", left_point)):
+    _card_check("live/session-picker/title/down", _center(state["title"][1]), "Down", 0, state)
+    _card_check("live/session-picker/subtitle/down", _center(state["subtitle"][1]), "Down", 0, state)
+    _card_check("live/session-picker/blank/down", state["blank"], "Down", 0, state)
+    _card_check("live/session-picker/cards/blank-down", state["blank"], "Down", 0, state)
+    _card_check("live/session-picker/cards/gap-down", state["gap"], "Down", 1, state)
+    for name, point in (("title", _center(state["title"][1])), ("subtitle", _center(state["subtitle"][1])),
+                        ("blank", state["left"])):
         call("ui_click", {"id": f"point:{point[0]},{point[1]}"})
         after, step = _focus_after(call, "Right")
         changed = bool(after) and after.get("element_id") != (step.get("focus_before") or {}).get("element_id")
@@ -445,15 +458,31 @@ def _live_session_picker(call: Any, out: ScenarioOutcome) -> None:
         tx, _ty = _center(box)
         owned = bool(after.get("owned_by_section") or after.get("owned_by_layer"))
         common = after.get("widget") != "QScrollArea" and after.get("keyboard_ring") is True
+        picker_focus = (after.get("owned_by_section") == SESSION_PICKER_REGION or
+                        after.get("widget") == "SessionPickerWidget")
+        picker_open, open_detail = _live_picker_open(call)
         if changed:
-            ok = common and owned and after.get("widget") != "SessionPickerWidget" and tx > point[0]
+            ok = common and owned and after.get("widget") != "SessionPickerWidget" and tx > point[0] and picker_open
             detail = "Right target must be a declared ringed control right of the click"
         else:
-            ok, detail = bool(after) and after.get("widget") != "QScrollArea", "Right: no geometric target -> focus must not move"
+            ok = bool(after) and after.get("widget") != "QScrollArea" and picker_focus and picker_open
+            detail = "Right: no geometric target -> focus must stay inside the live session picker"
         out.add(f"live/session-picker/{name}/right", ok,
-                f"{detail} click=point:{point[0]},{point[1]} focus={after.get('label') or after.get('object_name')} "
-                f"widget={after.get('widget')} owner={after.get('owned_by_section')} layer={after.get('owned_by_layer')} "
+                f"{detail} picker_open={open_detail} click=point:{point[0]},{point[1]} "
+                f"focus={after.get('label') or after.get('object_name')} widget={after.get('widget')} "
+                f"owner={after.get('owned_by_section')} layer={after.get('owned_by_layer')} "
                 f"ring={after.get('keyboard_ring')} rect={box}")
+    _card_check("live/session-picker/cards/upper-down", state["upper"], "Down", 1, state)
+    time.sleep(0.5)
+    try:
+        call("nav_key", {"keys": "Escape"})
+    except Exception:
+        pass
+    reopened = _session_picker_state(call, out, prefix="reopened/")
+    if reopened is None:
+        out.add("live/session-picker/cards/lower-down", False, "picker not visible after deferred activation/reopen")
+        return
+    _card_check("live/session-picker/cards/lower-down", reopened["lower"], "Down", 1, reopened)
 
 def run_live_sweep(call: Any) -> dict[str, Any]:
     """Run the host nav scenarios over the app control surface."""
