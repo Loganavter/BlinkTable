@@ -275,6 +275,54 @@ def _panel_controls(picker: QWidget, panel: QWidget, panel_name: str):
     return rows_controls
 
 
+def _opener_up_edge(picker: QWidget, root: QWidget) -> str:
+    """Region id owning the picker's opener anchors, else generic ``prev``.
+
+    The main-window root orders many visible regions by priority; ``prev``
+    would send Up from the picker's top-left cell to whichever region happens
+    to sit just below priority 60 (grid/ask behind the overlay), not to the
+    toolbar that owns the picker's anchors.
+    """
+    try:
+        from core.nav_surfaces import _registry, widget_region_id
+
+        manager = NavigationManager.get_instance()
+        state = _registry(manager).get(id(root))
+        node = getattr(state, "node", None) if state is not None else None
+        if node is None or id(node) not in {
+            id(layer) for layer in getattr(manager, "layers", ()) or ()
+        }:
+            return "prev"
+        live_ids = {
+            entry.region_id
+            for entry in state.entries.values()
+            if entry.alive()
+            and entry.region_id not in ("unified-left", "unified-right")
+        }
+        if not live_ids:
+            return "prev"
+        anchors: list[QWidget] = []
+        getter = getattr(picker, "anchor_widgets", None)
+        if callable(getter):
+            anchors.extend(getter())
+        for list_num in (1, 2):
+            getter = getattr(picker, "anchor_for_list", None)
+            if callable(getter):
+                anchor = getter(list_num)
+                if isinstance(anchor, QWidget) and not any(
+                    anchor is existing for existing in anchors
+                ):
+                    anchors.append(anchor)
+        for anchor in anchors:
+            if isinstance(anchor, QWidget):
+                rid = widget_region_id(anchor, manager)
+                if rid in live_ids:
+                    return str(rid)
+    except Exception:
+        return "prev"
+    return "prev"
+
+
 def register_picker_navigation(picker: QWidget) -> object | None:
     """Declare the picker's two canonical panel regions (idempotent)."""
     existing = getattr(picker, "_nav_section", None)
@@ -300,7 +348,7 @@ def register_picker_navigation(picker: QWidget) -> object | None:
                         "left": "consume",
                         "right": "unified-right",
                         "down": "consume",
-                        "up": "prev",
+                        "up": _opener_up_edge(picker, root),
                     },
                 )
             )
