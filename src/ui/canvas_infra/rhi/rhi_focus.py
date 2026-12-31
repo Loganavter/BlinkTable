@@ -7,6 +7,10 @@ usually keeps focus on the tab shell (``ImageCompareWidget``) instead.
 
 Parking moves focus to the nearest non-RHI ancestor that accepts focus.
 ``MultiCompareWidget.keyPressEvent`` already forwards keys to the canvas.
+
+The handoff uses ``ActiveWindowFocusReason`` — a framework/window-internal
+focus transfer, not a user focus gesture — so ``NavigationManager.FocusIn``
+does not treat it as navigation and drop a pending click-to-keyboard realign.
 """
 
 from __future__ import annotations
@@ -37,7 +41,9 @@ def park_keyboard_focus_off_qrhi(hint: QWidget | None = None) -> bool:
             park = park.parentWidget()
             continue
         if park.focusPolicy() != Qt.FocusPolicy.NoFocus:
-            park.setFocus(Qt.FocusReason.OtherFocusReason)
+            # Non-gesture reason: parking is a mechanical handoff, so a pending
+            # click origin must survive for the first arrow realign.
+            park.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
             return True
         park = park.parentWidget()
     focused.clearFocus()
