@@ -785,3 +785,383 @@ def test_host_root_button_wins_over_toolkit_base_redeclaring_it(qtbot):
             stack.remove(toolkit_layer)
         undeclare(host)
         QApplication.processEvents()
+
+
+# ---------------------------------------------------------------------------
+# Click-origin integration on host surfaces (1x1 NoFocus anchor owner)
+# ---------------------------------------------------------------------------
+
+
+def _click_manager():
+    return NavigationManager.get_instance()
+
+
+def _click_widget(widget, qapp, local=None) -> None:
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    QTest.mouseClick(
+        widget,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        local if local is not None else widget.rect().center(),
+    )
+    qapp.processEvents()
+
+
+def _press_key(widget, key, qapp) -> None:
+    from PySide6.QtTest import QTest
+
+    QTest.keyClick(widget, key)
+    qapp.processEvents()
+
+
+def _host_with_anchor(qtbot, qapp, size=(520, 320)):
+    from core.nav_surfaces import _root_state, undeclare
+
+    host = QWidget()
+    host.resize(*size)
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    QApplication.setActiveWindow(host)
+    qapp.processEvents()
+    state = _root_state(host, create=True)
+    assert state.surface_owner is not None
+    assert state.surface_owner.objectName() == "_HostNavSurfaceAnchor"
+    assert state.surface_owner.focusPolicy() == Qt.FocusPolicy.NoFocus
+    return host, state, lambda: undeclare(host)
+
+
+def _nav_buttons(host, specs, **kw):
+    from PySide6.QtWidgets import QPushButton
+
+    from core.nav_surfaces import declare_rows_surface
+
+    buttons = []
+    for name, x, y, w, h in specs:
+        btn = QPushButton(name, host)
+        btn.setGeometry(x, y, w, h)
+        btn.show()
+        buttons.append(btn)
+    handle = declare_rows_surface(host, [[b for b in buttons]], mode="explicit", **kw)
+    return buttons, handle
+
+
+def test_host_label_click_then_arrow_originates_near_click(qtbot, qapp):
+    """Click a real QLabel sibling then one arrow: origin is the click, not stale focus."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QLabel
+
+    from core.nav_surfaces import _root_state
+
+    manager = _click_manager()
+    host, state, cleanup = _host_with_anchor(qtbot, qapp)
+    (b1, b2, b3, b4), handle = _nav_buttons(
+        host,
+        [
+            ("b1", 20, 20, 80, 28),
+            ("b2", 180, 20, 80, 28),
+            ("b3", 20, 110, 80, 28),
+            ("b4", 180, 110, 80, 28),
+        ],
+        tag="click-origin-host",
+    )
+    label = QLabel("scope label", host)
+    label.setGeometry(40, 58, 220, 24)
+    label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    label.show()
+    qapp.processEvents()
+    try:
+        node = state.node
+        assert node is not None and node.owner is state.surface_owner
+        hits = manager.visible_control_hits(node)
+        assert [h.control.widget for h in hits] == [b1, b2, b3, b4]
+
+        b4.setFocus(Qt.FocusReason.OtherFocusReason)
+        qapp.processEvents()
+        assert QApplication.focusWidget() is b4
+
+        _click_widget(label, qapp, QPoint(10, 12))
+        origin = manager.click_origin()
+        assert origin is not None
+        assert origin[1] is label
+        assert origin[2] == node.layer_id
+        assert manager._realign.realign_pending is True
+
+        _press_key(QApplication.focusWidget() or host, Qt.Key.Key_Right, qapp)
+        assert QApplication.focusWidget() is b2, (
+            "click near b1/b2 then Right must originate at nearest control near "
+            "the click and step from there, not from stale focus on b4"
+        )
+    finally:
+        handle.unregister()
+        cleanup()
+        qapp.processEvents()
+
+
+def test_host_wide_button_click_offset_selects_directional_neighbor(qtbot, qapp):
+    """First arrow after clicking a wide button's right edge uses the click point."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QPushButton
+
+    from core.nav_surfaces import declare_rows_surface
+
+    manager = _click_manager()
+    host, _state, cleanup = _host_with_anchor(qtbot, qapp, (600, 360))
+    main_owner = QWidget(host)
+    main_owner.setGeometry(0, 80, 520, 50)
+    main_owner.show()
+    wide = QPushButton("wide", main_owner)
+    wide.setGeometry(10, 10, 500, 30)
+    wide.show()
+    left_owner = QWidget(host)
+    left_owner.setGeometry(0, 0, 520, 320)
+    left_owner.show()
+    near_click = QPushButton("near", left_owner)
+    near_click.setGeometry(340, 10, 100, 28)
+    near_click.show()
+    far_left = QPushButton("far", left_owner)
+    far_left.setGeometry(10, 290, 100, 28)
+    far_left.show()
+    main_owner.raise_()
+    qapp.processEvents()
+    main_handle = declare_rows_surface(
+        main_owner,
+        [[wide]],
+        tag="wide-main",
+        mode="explicit",
+        root=host,
+        priority=0,
+        edges={"left": "wide-left"},
+    )
+    left_handle = declare_rows_surface(
+        left_owner,
+        [[near_click], [far_left]],
+        tag="wide-left",
+        mode="explicit",
+        root=host,
+        priority=1,
+        edges={"right": "wide-main"},
+    )
+    qapp.processEvents()
+    try:
+        _click_widget(wide, qapp, QPoint(wide.width() - 3, wide.height() // 2))
+        assert manager.click_origin()[1] is wide
+        _press_key(wide, Qt.Key.Key_Left, qapp)
+        assert QApplication.focusWidget() is near_click, (
+            "Left from a right-edge click must pick the neighbour closest to the "
+            "click point, not from the wide button's centre"
+        )
+    finally:
+        left_handle.unregister()
+        main_handle.unregister()
+        cleanup()
+        qapp.processEvents()
+
+
+def test_host_clickfocus_only_widget_never_chosen_as_realign_target(qtbot, qapp):
+    from PySide6.QtWidgets import QPushButton
+
+    from core.nav_surfaces import declare_rows_surface
+
+    manager = _click_manager()
+    host, state, cleanup = _host_with_anchor(qtbot, qapp)
+    click_only = QPushButton("click-only", host)
+    click_only.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+    click_only.setGeometry(20, 20, 100, 28)
+    click_only.show()
+    tab_focus = QPushButton("tab-focus", host)
+    tab_focus.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+    tab_focus.setGeometry(180, 20, 100, 28)
+    tab_focus.show()
+    declare_rows_surface(
+        host,
+        [[click_only], [tab_focus]],
+        tag="focus-policy-host",
+        mode="explicit",
+    )
+    qapp.processEvents()
+    try:
+        node = state.node
+        assert [h.control.widget for h in manager.visible_control_hits(node)] == [tab_focus]
+        _click_widget(click_only, qapp)
+        assert QApplication.focusWidget() is click_only
+        _press_key(click_only, Qt.Key.Key_Right, qapp)
+        assert QApplication.focusWidget() is not click_only
+        assert QApplication.focusWidget() is tab_focus
+    finally:
+        cleanup()
+        qapp.processEvents()
+
+
+def test_host_transient_label_click_then_dismiss_cancels_realign(qtbot, qapp):
+    """Popup label click, then popup hidden before arrow: no base control steals focus."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    from sli_ui_toolkit.managers import NavigationRegion
+
+    manager = _click_manager()
+    host, _state, cleanup = _host_with_anchor(qtbot, qapp, (560, 320))
+    (a, b, c), base_handle = _nav_buttons(
+        host,
+        [
+            ("a", 20, 20, 80, 28),
+            ("b", 140, 20, 80, 28),
+            ("c", 260, 20, 80, 28),
+        ],
+        tag="base-under-popup",
+    )
+    c.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is c
+
+    popup = QWidget(host)
+    popup.setGeometry(0, 0, 160, 100)
+    label = QLabel("popup label", popup)
+    label.setGeometry(20, 20, 120, 40)
+    label.show()
+    p1 = QPushButton("p1", popup)
+    p1.setGeometry(10, 70, 50, 24)
+    p1.show()
+    p2 = QPushButton("p2", popup)
+    p2.setGeometry(90, 70, 60, 24)
+    p2.show()
+    popup.show()
+    qapp.processEvents()
+
+    transient = manager.push_layer(
+        popup,
+        kind="popup",
+        opener=c,
+        regions=[
+            NavigationRegion(
+                layout="rows",
+                id="pop",
+                rows=[[p1, p2]],
+            )
+        ],
+        on_close=popup.hide,
+    )
+    try:
+        _click_widget(label, qapp, QPoint(40, 20))
+        origin = manager.click_origin()
+        assert origin is not None and origin[1] is label
+        assert origin[2] == transient.layer_id
+        assert manager._realign.realign_pending is True
+
+        assert manager.pop_layer(transient) is True
+        assert manager._realign.realign_pending is False
+        assert manager.click_origin() is None
+        assert QApplication.focusWidget() is c
+
+        _press_key(c, Qt.Key.Key_Right, qapp)
+        assert QApplication.focusWidget() is c, (
+            "click realign on a dismissed popup must not re-anchor onto a base "
+            "control revealed under the old click point"
+        )
+    finally:
+        if transient in list(manager.layers):
+            manager.pop_layer(transient)
+        base_handle.unregister()
+        cleanup()
+        qapp.processEvents()
+
+
+def test_host_hidden_transient_cancels_realign_on_arrow(qtbot, qapp):
+    """Popup hidden without pop_layer: arrow validation cancels instead of base steal."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    from sli_ui_toolkit.managers import NavigationRegion
+
+    manager = _click_manager()
+    host, _state, cleanup = _host_with_anchor(qtbot, qapp)
+    (a, b), base_handle = _nav_buttons(
+        host,
+        [("a", 20, 20, 80, 28), ("b", 140, 20, 80, 28)],
+        tag="base-under-hidden-popup",
+    )
+    a.setFocus(Qt.FocusReason.OtherFocusReason)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is a
+
+    popup = QWidget(host)
+    popup.setGeometry(0, 0, 180, 100)
+    label = QLabel("pop", popup)
+    label.setGeometry(20, 20, 120, 40)
+    label.show()
+    p1 = QPushButton("p1", popup)
+    p1.setGeometry(10, 70, 50, 24)
+    p1.show()
+    popup.show()
+    qapp.processEvents()
+
+    transient = manager.push_layer(
+        popup,
+        kind="popup",
+        regions=[NavigationRegion(layout="rows", id="pop", rows=[[p1]])],
+    )
+    try:
+        _click_widget(label, qapp, QPoint(40, 20))
+        assert manager.click_origin() is not None
+        popup.hide()
+        qapp.processEvents()
+        before = QApplication.focusWidget()
+
+        assert manager._realign.realign_to_last_click(manager, direction="right") is False
+        assert manager._realign.realign_pending is False
+        assert manager.click_origin() is None
+        assert QApplication.focusWidget() is before
+    finally:
+        if transient in list(manager.layers):
+            manager.pop_layer(transient)
+        base_handle.unregister()
+        cleanup()
+        qapp.processEvents()
+
+
+def test_host_region_hide_show_cancels_stale_click_realign(qtbot, qapp):
+    """Hiding/replacing the clicked host surface cancels or safely resolves realign."""
+    from core.nav_surfaces import _root_state, declare_rows_surface
+
+    manager = _click_manager()
+    host, _state, cleanup = _host_with_anchor(qtbot, qapp)
+    (a, b), handle = _nav_buttons(
+        host,
+        [("a", 20, 20, 80, 28), ("b", 140, 20, 80, 28)],
+        tag="replaceable-host",
+    )
+    qapp.processEvents()
+    try:
+        _click_widget(b, qapp)
+        assert manager._realign.realign_pending is True
+        node = _root_state(host, create=False).node
+        assert manager.click_origin()[2] == node.layer_id
+
+        # Re-declaring the host surface replaces its base layer and cancels the
+        # click captured on the old layer.
+        declare_rows_surface(
+            host, [[a], [b]], tag="replaceable-host", mode="explicit"
+        )
+        qapp.processEvents()
+        assert manager._realign.realign_pending is False
+        assert manager.click_origin() is None
+
+        _press_key(QApplication.focusWidget() or host, Qt.Key.Key_Right, qapp)
+        assert QApplication.focusWidget() in (None, a, b)
+
+        # Hiding the whole host root drops its surface; a later arrow must not
+        # jump back to a stale click point.
+        _click_widget(a, qapp)
+        assert manager._realign.realign_pending is True
+        host.hide()
+        qapp.processEvents()
+        assert manager._realign.realign_pending is False
+        assert manager.click_origin() is None
+    finally:
+        host.show()
+        handle.unregister()
+        cleanup()
+        qapp.processEvents()
