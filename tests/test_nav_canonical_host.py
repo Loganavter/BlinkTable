@@ -673,3 +673,115 @@ def test_redeclare_updates_edges_and_rows_and_is_idempotent(qtbot, qapp):
     finally:
         undeclare(host)
         qapp.processEvents()
+
+
+def test_exact_leaf_wins_over_later_container_base_ancestor(qtbot):
+    """An exact leaf in host rows outranks a later container base's ancestor control."""
+    from PySide6.QtWidgets import QHBoxLayout, QPushButton
+
+    from core.nav_surfaces import (
+        _root_state,
+        declare_rows_surface,
+        undeclare,
+        widget_owner_node,
+        widget_region_id,
+    )
+
+    host = QWidget()
+    host.resize(320, 200)
+    host.setLayout(QHBoxLayout())
+    container = QWidget(host)
+    container.setObjectName("scroll-like")
+    container_layout = QHBoxLayout(container)
+    container_layout.setContentsMargins(0, 0, 0, 0)
+    leaf = QPushButton("leaf", container)
+    container_layout.addWidget(leaf)
+    host.layout().addWidget(container)
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+
+    declare_rows_surface(host, [[leaf]], tag="host-rows", mode="explicit", root=host)
+    host_node = _root_state(host, create=False).node
+    declare_rows_surface(
+        container,
+        [[container]],
+        tag="container-region",
+        mode="explicit",
+        root=container,
+    )
+    try:
+        assert widget_owner_node(leaf) is host_node
+        assert widget_region_id(leaf) == "host-rows"
+        assert widget_region_id(container) == "container-region"
+    finally:
+        undeclare(container)
+        undeclare(host)
+        QApplication.processEvents()
+
+
+def test_host_root_button_wins_over_toolkit_base_redeclaring_it(qtbot):
+    """Host root surface outranks a non-host base layer with the same exact button."""
+    from PySide6.QtWidgets import QHBoxLayout, QPushButton
+
+    from sli_ui_toolkit.managers import NavigationRegion
+
+    from core.nav_surfaces import (
+        _root_state,
+        declare_rows_surface,
+        undeclare,
+        widget_owner_node,
+        widget_region_id,
+    )
+
+    manager = NavigationManager.get_instance()
+    host = QWidget()
+    host.resize(320, 200)
+    host.setLayout(QHBoxLayout())
+    bar = QWidget(host)
+    bar_layout = QHBoxLayout(bar)
+    bar_layout.setContentsMargins(0, 0, 0, 0)
+    close = QPushButton("×", bar)
+    bar_layout.addWidget(close)
+    host.layout().addWidget(bar)
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+
+    declare_rows_surface(host, [[close]], tag="title-bar", mode="explicit", root=host)
+    host_node = _root_state(host, create=False).node
+    toolkit_layer = manager.declare_surface(
+        bar,
+        (
+            NavigationRegion(
+                layout="rows",
+                id="title-controls",
+                rows=lambda: [[close]],
+            ),
+        ),
+        kind="base",
+    )
+    try:
+        assert widget_owner_node(close) is host_node
+        assert widget_region_id(close) == "title-bar"
+        popup_owner = QWidget()
+        popup_owner.resize(100, 40)
+        popup_owner.show()
+        transient = manager.push_layer(
+            popup_owner,
+            regions=(NavigationRegion(layout="rows", id="popup-rows", rows=lambda: [[close]]),),
+            kind="popup",
+        )
+        try:
+            assert widget_owner_node(close) is transient
+            assert widget_region_id(close) == "popup-rows"
+        finally:
+            manager.pop_layer(transient)
+            popup_owner.hide()
+            popup_owner.deleteLater()
+    finally:
+        stack = getattr(manager, "_navigation_layers", None)
+        if stack is not None and toolkit_layer in stack:
+            stack.remove(toolkit_layer)
+        undeclare(host)
+        QApplication.processEvents()

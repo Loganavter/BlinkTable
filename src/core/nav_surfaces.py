@@ -1030,8 +1030,61 @@ def _entry_claiming_region(mgr, widget: QWidget) -> tuple[object, str] | None:
     return None
 
 
+def _canonical_claim(widget: QWidget, layers, reg):
+    """Best ``(node, region_id)`` claim for *widget* across canonical layers.
+
+    Exact widget matches outrank ancestor/owner matches regardless of layer
+    order. Within a pool, transient/non-base layers rank first, host root
+    surfaces second, other base layers third; ties keep topmost layer order.
+    """
+    host_nodes = {
+        getattr(state, "node", None)
+        for state in (reg.values() if isinstance(reg, dict) else ())
+    }
+    best = None
+    for order, node in enumerate(reversed(layers)):
+        kind = getattr(node, "kind", "base")
+        rank = 0 if kind != "base" else (1 if any(node is h for h in host_nodes) else 2)
+        regions = getattr(node, "regions", ()) or ()
+        for region, control in iter_node_controls(node):
+            target = control.widget
+            try:
+                exact = target is widget
+                if exact or target.isAncestorOf(widget):
+                    rid = getattr(region, "id", None)
+                    candidate = (
+                        0 if exact else 1,
+                        rank,
+                        order,
+                        node,
+                        str(rid) if rid else None,
+                    )
+                    if best is None or candidate[:3] < best[:3]:
+                        best = candidate
+            except RuntimeError:
+                continue
+        owner = getattr(node, "owner", None)
+        if owner is not None and kind != "base":
+            try:
+                exact = owner is widget
+                if exact or owner.isAncestorOf(widget):
+                    rid = next((getattr(r, "id", None) for r in regions), None)
+                    candidate = (
+                        0 if exact else 1,
+                        rank,
+                        order,
+                        node,
+                        str(rid) if rid else None,
+                    )
+                    if best is None or candidate[:3] < best[:3]:
+                        best = candidate
+            except RuntimeError:
+                continue
+    return None if best is None else (best[3], best[4])
+
+
 def widget_owner_node(widget: QWidget | None, manager: NavigationManager | None = None):
-    """First canonical node whose declared controls claim *widget*."""
+    """Canonical node whose declared controls best claim *widget*."""
     if not isinstance(widget, QWidget):
         return None
     mgr = manager if manager is not None else _manager()
@@ -1040,25 +1093,9 @@ def widget_owner_node(widget: QWidget | None, manager: NavigationManager | None 
     except Exception:
         return None
     reg = getattr(mgr, "_host_nav_surface_registry", None) or {}
-    auto_ids = set()
-    if isinstance(reg, dict):
-        for state in reg.values():
-            auto_ids |= set(getattr(state, "auto_region_ids", ()) or ())
-    for node in reversed(layers):
-        for region, control in iter_node_controls(node):
-            target = control.widget
-            try:
-                if target is widget or target.isAncestorOf(widget):
-                    return node
-            except RuntimeError:
-                continue
-        owner = getattr(node, "owner", None)
-        if owner is not None and getattr(node, "kind", "base") != "base":
-            try:
-                if owner is widget or owner.isAncestorOf(widget):
-                    return node
-            except RuntimeError:
-                continue
+    claim = _canonical_claim(widget, layers, reg)
+    if claim is not None:
+        return claim[0]
     claimed = _entry_claiming_region(mgr, widget)
     if claimed is not None:
         return claimed[0]
@@ -1066,6 +1103,7 @@ def widget_owner_node(widget: QWidget | None, manager: NavigationManager | None 
 
 
 def widget_region_id(widget: QWidget | None, manager: NavigationManager | None = None) -> str | None:
+    """Region id of the canonical node that best claims *widget*."""
     if not isinstance(widget, QWidget):
         return None
     mgr = manager if manager is not None else _manager()
@@ -1074,30 +1112,9 @@ def widget_region_id(widget: QWidget | None, manager: NavigationManager | None =
     except Exception:
         return None
     reg = getattr(mgr, "_host_nav_surface_registry", None) or {}
-    auto_ids = set()
-    if isinstance(reg, dict):
-        for state in reg.values():
-            auto_ids |= set(getattr(state, "auto_region_ids", ()) or ())
-    for node in reversed(layers):
-        for region, control in iter_node_controls(node):
-            target = control.widget
-            try:
-                if target is widget or target.isAncestorOf(widget):
-                    rid = getattr(region, "id", None)
-                    return str(rid) if rid else None
-            except RuntimeError:
-                continue
-        owner = getattr(node, "owner", None)
-        if owner is not None and getattr(node, "kind", "base") != "base":
-            try:
-                if owner is widget or owner.isAncestorOf(widget):
-                    rid = next(
-                        (getattr(r, "id", None) for r in (getattr(node, "regions", ()) or ())),
-                        None,
-                    )
-                    return str(rid) if rid else None
-            except RuntimeError:
-                continue
+    claim = _canonical_claim(widget, layers, reg)
+    if claim is not None:
+        return claim[1]
     claimed = _entry_claiming_region(mgr, widget)
     if claimed is not None:
         return claimed[1]
