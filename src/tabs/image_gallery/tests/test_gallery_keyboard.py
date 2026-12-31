@@ -278,11 +278,11 @@ def test_edge_up_hands_off_to_toolbar_via_trial_dispatch(qtbot, monkeypatch) -> 
     """Up at the grid's top edge hands focus to the toolbar region above."""
     from core.nav_surfaces import widget_owner_node
     from sli_ui_toolkit.managers import NavigationManager
-    from tabs.host_helpers import declare_toolbar_navigation
+    from tabs.host_helpers import declare_container_navigation
     from tabs.image_gallery.ui.grid_view.nav_section import declare_grid_navigation
 
     w, gv, items = _shown_widget(qtbot, 12)
-    declare_toolbar_navigation(
+    declare_container_navigation(
         w, [w.toolbar, w.stats_strip], tag="image-gallery-kbd-test"
     )
     declare_grid_navigation(gv)

@@ -615,12 +615,16 @@ class VideoEditorDialog(ThemedDialog):
         # deferred bootstrap then sees focus already inside the dialog region
         # and skips. Idempotent: re-shows (raise/unminimize) redeclare cleanly.
         declare_editor_navigation(self)
-        # The title bar region (priority -100) sits above the dialog body rows
-        # (priority 0) on the same base surface, so the bar keeps the keyboard
-        # instead of focus being reclaimed into the body. Down from the bar
-        # enters the first body row and Up from the first row returns to the
-        # bar through the declared cross-region edges (core.nav_surfaces).
+        # The title bar region sits above the dialog body rows on the same
+        # base surface. Down from the right-aligned window controls names the
+        # first body row explicitly (strict-band geometry alone would pick a
+        # wider lower row); Up at the first row stays on the modal ceiling.
         register_dialog_title_bar_navigation(self)
+        from tabs.image_compare.plugins.video_editor.dialog.nav import (
+            declare_editor_title_bar_edge,
+        )
+
+        declare_editor_title_bar_edge(self, getattr(self, "_csd_title_bar", None))
 
         # Children (the timeline) install their own window event filters during
         # *their* showEvent, i.e. before this one — keep the CSD chrome filter

@@ -6,28 +6,24 @@ root :class:`NavSurface` via :func:`declare_surface_region`; the toolkit
 ``NavigationManager`` owns geometry edges, occlusion, refresh signatures,
 focus/opener restoration, claim resolution and CSD title-bar focusability.
 
-The legacy helper names (:func:`declare_rows_surface`,
-:func:`declare_auto_surface`, :func:`declare_toolbar_navigation`,
-:func:`undeclare`, :func:`refresh_surface`, :func:`focus_owner`,
-:func:`iter_node_controls`, :func:`undeclare_all_for_root`,
-:func:`controls_for_container`, :func:`widget_owner_node`,
-:func:`widget_region_id`, :class:`NavigationSurfaceHandle`) stay available as
-thin adapters while H2 migrates the remaining ``src/tabs`` callers. They
-compose canonical ``NavSurface``/``NavRegion`` data only; priority ordering
-is declaration order and no host key-routing, claim-precedence or edge
-arithmetic remains.
+The compatibility names (:func:`declare_rows_surface`, :func:`undeclare`,
+:func:`refresh_surface`, :func:`focus_owner`, :func:`iter_node_controls`,
+:func:`undeclare_all_for_root`, :func:`controls_for_container`,
+:func:`widget_owner_node`, :func:`widget_region_id`,
+:class:`NavigationSurfaceHandle`) stay available as thin adapters for remaining
+out-of-scope test callers; they compose canonical ``NavSurface``/``NavRegion``
+data only.  No priority ordering, mixed-scope row segmentation or host shadow
+registry remains.
 
-Transitional shims and deletion owners:
-* row-shape adapters (``declare_rows_surface``/``declare_auto_surface``/
-  ``declare_toolbar_navigation``, mixed-scroll-scope legacy row segmentation
-  in ``_split_legacy_region_rows``, and ``_registry`` for
-  ``ui/widgets/unified_list_picker``) — H2, when tabs/overlays declare
-  canonical regions directly;
-* linked-extension CARET adapter (``_extension_entry_caret``) — H2/H3, when
-  linked dialogs/flyouts declare a canonical opener-entry policy;
-* legacy explicit-region claim filter (``_legacy_claim_allowed``) and hidden
-  region claim (``_hidden_declared_claim``) — H3 after Help/tabs callers use
-  canonical visible regions only.
+Transitional shims and deletion owners (all blocked on out-of-scope callers):
+* ``declare_rows_surface`` row-shape adapter — H3, still imported by
+  top-level ``tests/`` host/coverage/runtime suites;
+* linked-extension CARET adapter (``_extension_entry_caret``) — H3, used by
+  ``declare_rows_surface`` rows and out-of-scope extension-entry tests;
+* legacy explicit-region claim filters (``_legacy_claim_allowed``,
+  ``_raw_legacy_claim``) and hidden-region claim
+  (``_hidden_declared_claim``) — H3, still needed by ``claim_mode="explicit"``
+  callers in settings/help/palette/color picker/navigation_sections.
 """
 
 from __future__ import annotations
@@ -39,7 +35,7 @@ import weakref
 
 import shiboken6
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
-from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 from sli_ui_toolkit.ui.managers import (
     ControlCapability,
@@ -68,10 +64,8 @@ __all__ = [
     "claim_widget",
     "container_control_rows",
     "controls_for_container",
-    "declare_auto_surface",
     "declare_rows_surface",
     "declare_surface_region",
-    "declare_toolbar_navigation",
     "focus_first_child",
     "focus_owner",
     "iter_node_controls",
@@ -525,87 +519,6 @@ def _containers_rows(
     return out
 
 
-def _row_is_scroll_scoped(row: Any) -> bool:
-    members = list(row) if isinstance(row, (list, tuple)) else [row]
-    for member in members:
-        widget = member.widget if isinstance(member, NavigationControl) else member
-        if not isinstance(widget, QWidget) or not _valid(widget):
-            continue
-        try:
-            current = widget.parentWidget()
-        except RuntimeError:
-            continue
-        while current is not None and _valid(current):
-            if isinstance(current, QAbstractScrollArea):
-                return True
-            try:
-                current = current.parentWidget()
-            except RuntimeError:
-                break
-    return False
-
-
-def _partition_scoped_rows(raw: Any) -> list[tuple[bool, list[Any]]]:
-    rows = _rows_source(raw)
-    groups: list[tuple[bool, list[Any]]] = []
-    for row in rows:
-        if row is None:
-            continue
-        scoped = _row_is_scroll_scoped(row)
-        if not groups or groups[-1][0] != scoped:
-            groups.append((scoped, []))
-        groups[-1][1].append(row)
-    return groups
-
-
-def _split_legacy_region_rows(
-    declared: _DeclaredRegion,
-) -> list[tuple[str, Callable[[], list[Any]]]] | None:
-    """Partition a legacy mixed-scope region into contiguous scroll segments.
-
-    The toolkit canonical runtime resolves a scoped source against its scroll
-    scope first and, when an explicit edge override is present, never retries
-    the region's own rows. Legacy row declarations expect in-region row movement
-    across a scroll boundary before the region edge override applies; separate
-    adjacent regions linked up/down preserve that while H2 migrates callers.
-    Deletion owner: H2.
-    """
-    if not declared.rows_adapter:
-        return None
-    if not any(v == "consume" for v in declared.raw_edges.values()):
-        return None
-    region = declared.region
-    if not callable(region.rows):
-        return None
-    try:
-        groups = _partition_scoped_rows(region.rows())
-    except Exception:
-        return None
-    if len(groups) < 2:
-        return None
-    if not any(scoped for scoped, _ in groups):
-        return None
-    if all(scoped for scoped, _ in groups):
-        return None
-    total = len(groups)
-    source = region.rows
-    out: list[tuple[str, Callable[[], list[Any]]]] = []
-    for index, (scoped, _rows) in enumerate(groups):
-        def _segment_rows(
-            _source: Any = source, _index: int = index, _total: int = total
-        ) -> list[Any]:
-            try:
-                current = _partition_scoped_rows(_source())
-            except Exception:
-                return []
-            if len(current) == _total:
-                return list(current[_index][1])
-            return []
-        base = declared.region.id or type(region.owner).__name__
-        out.append((base if index == 0 else f"{base}-scroll", _segment_rows))
-    return out
-
-
 def _publish_surface(bp: _SurfaceBlueprint, *, force: bool = False) -> None:
     root = bp.root
     if not _valid(root):
@@ -641,91 +554,18 @@ def _publish_surface(bp: _SurfaceBlueprint, *, force: bool = False) -> None:
                 last_base_index = index
         if own_index is not None and own_index == last_base_index:
             return
-    slots: list[dict[str, Any]] = []
-    entry_groups: list[list[int]] = []
-    for entry_index, (declared, base) in enumerate(live_entries):
-        region = declared.region
-        segments = _split_legacy_region_rows(declared)
-        group_slots: list[int] = []
-        if segments:
-            for segment_index, (segment_base, rows_fn) in enumerate(segments):
-                slots.append(
-                    {
-                        "declared": declared,
-                        "region": replace(region, rows=rows_fn),
-                        "base": segment_base,
-                        "entry": entry_index,
-                        "seg": segment_index,
-                        "seg_total": len(segments),
-                    }
-                )
-                group_slots.append(len(slots) - 1)
-        else:
-            slots.append(
-                {
-                    "declared": declared,
-                    "region": region,
-                    "base": base,
-                    "entry": entry_index,
-                    "seg": 0,
-                    "seg_total": 1,
-                }
-            )
-            group_slots.append(len(slots) - 1)
-        entry_groups.append(group_slots)
     used_ids: set[str] = set()
-    slot_ids: list[str] = []
-    for slot in slots:
-        rid = str(slot["base"])
+    built: list[NavRegion] = []
+    for declared, base in live_entries:
+        region = declared.region
+        rid = base
         suffix = 2
         while rid in used_ids:
-            rid = f"{slot['base']}-{suffix}"
+            rid = f"{base}-{suffix}"
             suffix += 1
         used_ids.add(rid)
-        slot_ids.append(rid)
-    built: list[NavRegion] = []
-    for slot_index, slot in enumerate(slots):
-        declared: _DeclaredRegion = slot["declared"]
-        region: NavRegion = slot["region"]
-        seg: int = slot["seg"]
-        seg_total: int = slot["seg_total"]
-        raw_edges = (
-            declared.raw_edges
-            if declared.legacy_mode is not None
-            else dict(region.edges)
-        )
-        resolved_edges: dict[str, str] = {}
-        if seg_total > 1:
-            if seg > 0:
-                resolved_edges["up"] = slot_ids[slot_index - 1]
-            if seg < seg_total - 1:
-                resolved_edges["down"] = slot_ids[slot_index + 1]
-        if raw_edges:
-            prev_entry_slots = (
-                entry_groups[slot["entry"] - 1] if slot["entry"] > 0 else []
-            )
-            next_entry_slots = (
-                entry_groups[slot["entry"] + 1]
-                if slot["entry"] + 1 < len(entry_groups)
-                else []
-            )
-            for direction, value in raw_edges.items():
-                if direction == "up" and seg_total > 1 and seg > 0:
-                    continue
-                if direction == "down" and seg_total > 1 and seg < seg_total - 1:
-                    continue
-                if value == "prev":
-                    resolved_edges[direction] = (
-                        slot_ids[prev_entry_slots[-1]] if prev_entry_slots else "consume"
-                    )
-                elif value == "next":
-                    resolved_edges[direction] = (
-                        slot_ids[next_entry_slots[0]] if next_entry_slots else "consume"
-                    )
-                else:
-                    resolved_edges[direction] = value
-        if slot_ids[slot_index] != region.id or resolved_edges != dict(region.edges):
-            region = replace(region, id=slot_ids[slot_index], edges=resolved_edges)
+        if rid != region.id:
+            region = replace(region, id=rid)
         built.append(region)
     try:
         surface = NavSurface(
@@ -748,13 +588,13 @@ def _publish_surface(bp: _SurfaceBlueprint, *, force: bool = False) -> None:
         return
     bp.surface = surface
     bp.built_regions = live_keys
-    for runtime_region, slot in zip(
-        getattr(node, "regions", ()) or (), slots
+    for runtime_region, (declared, _base) in zip(
+        getattr(node, "regions", ()) or (), live_entries
     ):
         object.__setattr__(
             runtime_region,
             "_host_legacy_mode",
-            slot["declared"].legacy_mode,
+            declared.legacy_mode,
         )
 
 def declare_surface_region(
@@ -876,51 +716,6 @@ def declare_rows_surface(
     _watch_owner(bp, owner)
     _publish_surface(bp, force=True)
     return NavigationSurfaceHandle(owner, tag, target_root)
-
-
-def declare_auto_surface(
-    owner: QWidget,
-    *,
-    tag: str = "auto",
-    root: QWidget | None = None,
-    edges: dict[str, str] | None = None,
-    wrap: bool = False,
-    on_escape: Callable[..., object] | None = None,
-    kind: str = "base",
-    priority: int = 0,
-) -> NavigationSurfaceHandle:
-    return declare_rows_surface(
-        owner,
-        [],
-        tag=tag,
-        mode="auto",
-        root=root,
-        edges=edges,
-        wrap=wrap,
-        on_escape=on_escape,
-        kind=kind,
-        priority=priority,
-    )
-
-
-def declare_toolbar_navigation(
-    owner: QWidget,
-    rows: Sequence[Any] | Callable[[], Sequence[Any]],
-    *,
-    tag: str = "toolbar",
-    root: QWidget | None = None,
-    edges: dict[str, str] | None = None,
-    wrap: bool = False,
-) -> NavigationSurfaceHandle:
-    return declare_rows_surface(
-        owner,
-        rows,
-        tag=tag,
-        mode="containers",
-        root=root,
-        edges=edges,
-        wrap=wrap,
-    )
 
 
 def refresh_surface(root: QWidget) -> None:
@@ -1292,42 +1087,3 @@ def widget_region_id(
         return None
     claim = claim_widget(widget, manager)
     return claim.region_id if claim is not None else None
-
-
-def _registry(manager: NavigationManager) -> dict[int, Any]:
-    """Read-only compatibility view for H2's ``unified_list_picker`` seam.
-
-    Derived from the toolkit's live canonical layers on each call; no host
-    state is stored. Deletion owner: H2 (replaces ``_opener_up_edge`` there).
-    """
-    view: dict[int, Any] = {}
-
-    class _EntryView:
-        def __init__(self, region: NavigationRegion) -> None:
-            self.region_id = region.id
-            self.alive = lambda: True
-
-    class _StateView:
-        def __init__(self, node) -> None:
-            self.node = node
-            self.entries = {
-                index: _EntryView(region)
-                for index, region in enumerate(getattr(node, "regions", ()) or ())
-            }
-
-    try:
-        layers = list(manager.layers)
-    except Exception:
-        layers = []
-    for node in layers:
-        surface = getattr(node, "surface", None)
-        if surface is None:
-            continue
-        owner = getattr(node, "owner", None)
-        if isinstance(owner, QWidget):
-            view[id(owner)] = _StateView(node)
-            break
-        root = getattr(surface, "root", None)
-        if isinstance(root, QWidget):
-            view[id(root)] = _StateView(node)
-    return view

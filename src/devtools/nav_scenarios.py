@@ -96,8 +96,6 @@ def run_image_compare_canvas_scenario(app: Any, page: Any, ui: Any, Qt: Any, QTe
         ("down-top", "Down", QPoint(500, 30), ui.btn_save),
         ("down-lower", "Down", QPoint(500, 400), ui.btn_save),
         ("up", "Up", QPoint(500, 30), ui.btn_record),
-        ("left", "Left", QPoint(500, 30), ui.combo_image1),
-        ("right", "Right", QPoint(500, 30), ui.btn_record),
     )
     click_x = canvas.mapTo(win, QPoint(500, 30)).x()
     for name, key, local, expected in cases:
@@ -108,14 +106,24 @@ def run_image_compare_canvas_scenario(app: Any, page: Any, ui: Any, Qt: Any, QTe
         out.add(f"{name}/focus-changed", focused is not before and focused is not None, f"before={_label(before)} after={_label(focused)}")
         _landing_ok(out, name, probe, focused, expected, record, region=IMAGE_COMPARE_REGION)
         out.add(f"{name}/report-ok", scenario.report().ok, f"findings={scenario.report().findings}")
-        if key in ("Left", "Right"):
-            center = focused.mapTo(win, focused.rect().center()) if focused is not None else QPoint()
-            ok = center.x() < click_x if key == "Left" else center.x() > click_x
-            out.add(f"{name}/spatial", ok, f"target_x={center.x()} click_x={click_x}")
-        elif key == "Up":
+        if name == "up":
             center_y = focused.mapTo(win, focused.rect().center()).y() if focused is not None else 0
             canvas_top = canvas.mapTo(win, QPoint(0, 0)).y()
             out.add(f"{name}/spatial", center_y < canvas_top, f"target_y={center_y} canvas_top={canvas_top}")
+    # Strict directional band: a blank-canvas click above the toolbar's y-band
+    # has no Left/Right candidate on its band; the key is consumed with no
+    # focus move (never an off-axis toolbar/title-bar jump).
+    for name, key in (("left", "Left"), ("right", "Right")):
+        origin_ok, pending_ok = _click_canvas(app, canvas, QPoint(500, 30), Qt, QTest)
+        before, scenario = QApplication.focusWidget(), NavScenario(probe, geometry_checks=False)
+        record, focused = scenario.key(key), QApplication.focusWidget()
+        out.add(f"{name}/click-origin", origin_ok and pending_ok, f"origin={origin_ok} realign_pending={pending_ok}")
+        out.add(f"{name}/no-move", focused is before, f"before={_label(before)} after={_label(focused)}")
+        out.add(
+            f"{name}/outcome",
+            record.get("outcome") in ("no-move", "moved-visible"),
+            f"outcome={record.get('outcome')!r}",
+        )
     targets = NavMonkey(probe, root=win).discover_targets()
     out.add("discovery.no-pane", all(not is_scroll_pane(t) for t in targets),
             f"{len(targets)} targets, no scroll-pane targets")
@@ -159,7 +167,7 @@ def run_session_picker_scenario(app: Any, picker: Any, Qt: Any, QTest: Any) -> S
     if not out.add("cards-present", len(cards) >= 2, f"create cards={len(cards)}"):
         return out
     manager = NavigationManager.get_instance()
-    page_label, title, subtitle = _label(picker), picker._title_label, picker._subtitle_label
+    title, subtitle = picker._title_label, picker._subtitle_label
     pts = _picker_points(picker, cards)
     cases = (
         ("title", title, QPoint(10, title.height() // 2), "Down", cards[0]),
@@ -172,7 +180,7 @@ def run_session_picker_scenario(app: Any, picker: Any, Qt: Any, QTest: Any) -> S
     )
     for name, target, pos, key, expected in cases:
         prefix = f"{name}/{key.lower()}"
-        scenario = NavScenario(probe, allowed_jumps=[{"from": page_label}])
+        scenario = NavScenario(probe)
         click, origin = scenario.click(target, pos=pos), manager.click_origin()
         before, record = QApplication.focusWidget(), scenario.key(key)
         focused = QApplication.focusWidget()
@@ -241,7 +249,7 @@ def run_magnifier_scenario(app: Any, host: Any, interp_controller: Any, Qt: Any,
     if start in rows:
         out.add("interpolation.first-row-ring", _ring_on(start), f"_keyboard_focus={getattr(start, '_keyboard_focus', None)!r}")
     probe2 = _probe(app, win, Qt, QTest)
-    scenario2 = NavScenario(probe2, allowed_jumps=[{"from": _label(options_flyout)}])
+    scenario2 = NavScenario(probe2)
     start_index = list(rows).index(start) if start in rows else 0
     observed: list[Any] = []
     for i in range(start_index, len(rows)):
@@ -299,25 +307,39 @@ def _live_image_compare(call: Any, out: ScenarioOutcome) -> None:
         return
     rect = canvas.get("screen_rect") or canvas.get("rect") or [0, 0, 0, 0]
     cx = rect[0] + rect[2] // 2
-    click_id = f"point:{cx},{rect[1] + max(20, min(40, int(rect[3]) // 4))}"
+    click_y = rect[1] + max(20, min(40, int(rect[3]) // 4))
+    click_id = f"point:{cx},{click_y}"
     for key in ("Down", "Up", "Left", "Right"):
         call("ui_click", {"id": click_id})
         after, step = _focus_after(call, key)
         box = after.get("screen_rect") or [0, 0, 0, 0]
         tx, ty = _center(box)
-        ok = (bool(after) and after.get("widget") != "QScrollArea" and after.get("owned_by_section") == IMAGE_COMPARE_REGION and
-              after.get("keyboard_ring") is True and after.get("element_id") != (step.get("focus_before") or {}).get("element_id"))
-        if key == "Down":
-            ok = ok and after.get("label") == SAVE_RESULT_LABEL
-        elif key == "Up":
-            ok = ok and ty < rect[1]
-        elif key == "Left":
-            ok = ok and tx < cx
+        before_id = (step.get("focus_before") or {}).get("element_id")
+        changed = bool(after) and after.get("element_id") != before_id
+        if key in ("Down", "Up"):
+            ok = (bool(after) and after.get("widget") != "QScrollArea" and after.get("owned_by_section") == IMAGE_COMPARE_REGION and
+                  after.get("keyboard_ring") is True and changed)
+            if key == "Down":
+                ok = ok and after.get("label") == SAVE_RESULT_LABEL
+            else:
+                ok = ok and ty < rect[1]
         else:
-            ok = ok and tx > cx
+            # Strict directional band: no focus move is the correct outcome
+            # here; any move must still stay on the click's y-band inside the
+            # active tab surface (never a title-bar/tab-strip off-axis jump).
+            in_band = box[1] <= click_y < box[1] + box[3]
+            on_axis = tx < cx if key == "Left" else tx > cx
+            ok = (not changed) or (
+                after.get("widget") != "QScrollArea"
+                and after.get("owned_by_section") == IMAGE_COMPARE_REGION
+                and after.get("keyboard_ring") is True
+                and in_band
+                and on_axis
+            )
         out.add(f"live/image-compare/{key.lower()}", ok,
-                f"click={click_id} focus={after.get('label') or after.get('object_name')} widget={after.get('widget')} "
-                f"owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')}")
+                f"click={click_id} changed={changed} focus={after.get('label') or after.get('object_name')} "
+                f"widget={after.get('widget')} owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')} "
+                f"box={box}")
 
 def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
     call("open_tab", {"tab": "image_compare"})

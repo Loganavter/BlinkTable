@@ -111,25 +111,13 @@ def _inside(overlay, widget) -> bool:
     return widget is not None and (widget is overlay or overlay.isAncestorOf(widget))
 
 
-class _NeighbourSection:
-    """A stand-in page section behind the veil (registered before the panel)."""
+def _declare_standin(widget, tag: str = "stand-in-page"):
+    from core.nav_surfaces import NavRegion, declare_surface_region
 
-    def __init__(self, widget) -> None:
-        self._widget = widget
-
-    def owns(self, widget) -> bool:
-        return widget is self._widget
-
-    def navigate(self, key, widget) -> bool:
-        return False
-
-    def focus_first(self, ref_x=None, *, reason) -> bool:
-        self._widget.setFocus(reason)
-        return True
-
-    def focus_last(self, ref_x=None, *, reason) -> bool:
-        self._widget.setFocus(reason)
-        return True
+    return declare_surface_region(
+        widget.window() or widget,
+        NavRegion(id=tag, owner=widget, rows=lambda: [[widget]]),
+    )
 
 
 def test_three_rows_in_visual_order_and_every_control_owned(qtbot, tmp_path) -> None:
@@ -222,8 +210,9 @@ def test_down_up_walk_header_strip_actions_and_wrap_inside_the_veil(qtbot, tmp_p
     page = QWidget(parent)
     page.setObjectName("stand-in-page-behind")
     page.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    page.show()
     manager = NavigationManager.get_instance()
-    manager.register(page, _NeighbourSection(page))
+    standin = _declare_standin(page)
     try:
         assert _inside(overlay, QApplication.focusWidget())
         assert _in_row(overlay._strip_row, QApplication.focusWidget())
@@ -254,7 +243,7 @@ def test_down_up_walk_header_strip_actions_and_wrap_inside_the_veil(qtbot, tmp_p
         assert page.hasFocus() is False
         assert manager is not None
     finally:
-        manager.unregister(page)
+        standin.unregister()
         overlay.hide()
 
 

@@ -66,28 +66,35 @@ def grid_navigation_rows(view):
 
 
 def declare_grid_navigation(view, *, root=None):
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import declare_surface_region
+    from sli_ui_toolkit.managers import NavRegion
 
     target_root = root if root is not None else (view.window() or view)
-    handle = declare_rows_surface(
-        view,
-        lambda: grid_navigation_rows(view),
-        tag="image-gallery-grid",
-        mode="explicit",
-        root=target_root,
-        priority=10,
+    handle = declare_surface_region(
+        target_root,
+        NavRegion(
+            id="image-gallery-grid",
+            owner=view,
+            rows=lambda: grid_navigation_rows(view),
+        ),
     )
     view._nav_section = handle
     scroll = getattr(view, "scroll_area", None)
     scroll_handle = None
     if isinstance(scroll, QWidget):
-        scroll_handle = declare_rows_surface(
-            scroll,
-            lambda: [[_scroll_caret_control(view, scroll)]],
-            tag="image-gallery-grid-scroll",
-            mode="explicit",
-            root=scroll,
-            edges={"up": "consume", "down": "consume", "left": "consume", "right": "consume"},
+        scroll_handle = declare_surface_region(
+            target_root,
+            NavRegion(
+                id="image-gallery-grid-scroll",
+                owner=scroll,
+                rows=lambda: [[_scroll_caret_control(view, scroll)]],
+                edges={
+                    "up": "consume",
+                    "down": "consume",
+                    "left": "consume",
+                    "right": "consume",
+                },
+            ),
         )
     view._nav_scroll_section = scroll_handle
     return handle

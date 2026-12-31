@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.nav_surfaces import declare_rows_surface, undeclare
+from core.nav_surfaces import NavRegion, declare_surface_region, undeclare
 from devtools import nav_scenarios
 from sli_ui_toolkit.devtools.nav_monkey import NavMonkey, NavScenario
 from sli_ui_toolkit.devtools.nav_probe import NavProbe
@@ -159,8 +159,9 @@ def test_negative_controls_detect_pane_focus_and_ring_missing(qapp):
     layout.addWidget(landing)
     layout.addWidget(_Ringed("other", pane_window))
     _show_window(qapp, pane_window)
-    handle = declare_rows_surface(
-        pane_window, [[pane]], tag="pane-caret", mode="explicit", root=pane_window
+    handle = declare_surface_region(
+        pane_window,
+        NavRegion(id="pane-caret", owner=pane_window, rows=lambda: [[pane]]),
     )
     try:
         landing.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -259,6 +260,7 @@ class _LiveCallDouble:
         self.session_point = None
         self.session_focus = {"element_id": "sp.page", "widget": "SessionPickerWidget"}
         self.old_center_heuristic = False
+        self.canvas_off_band_jump = False
         self._session_cards_cache = None
         self.picker_open = False
         self._picker_opened_once = False
@@ -442,19 +444,31 @@ class _LiveCallDouble:
                 return {"focus_after": after,
                         "steps": [{"key": key, "focus_before": after, "focus_after": after}]}
             if self.context == "canvas":
-                rows = {
-                    "Down": ("ic.save", "Button", "Save Result", [8, 659, 984, 33]),
-                    "Up": ("ic.combo1", "ScrollableComboBox", "Select an image", [42, 47, 454, 33]),
-                    "Left": ("ic.color", "ColorSettingsButton", "", [390, 94, 36, 36]),
-                    "Right": ("ic.video", "Button", "Export Video", [576, 94, 36, 36]),
-                }
-                element_id, widget, label, rect = rows[key]
-                after = {
-                    "element_id": element_id, "widget": widget, "label": label,
-                    "owned_by_section": "image-compare",
-                    "keyboard_ring": not self.broken_ring, "screen_rect": rect,
-                }
                 before = {"element_id": "ic.canvas"}
+                if key in ("Left", "Right"):
+                    if self.canvas_off_band_jump:
+                        after = {
+                            "element_id": "tb.minimize", "widget": "CustomTitleBarButton",
+                            "label": "Minimize", "owned_by_section": "title-bar",
+                            "keyboard_ring": True, "screen_rect": [1500, 8, 46, 36],
+                        }
+                    else:
+                        after = {
+                            "element_id": "ic.canvas", "widget": "CanvasWidget",
+                            "label": "", "owned_by_section": None,
+                            "keyboard_ring": False, "screen_rect": [0, 150, 1000, 464],
+                        }
+                else:
+                    rows = {
+                        "Down": ("ic.save", "Button", "Save Result", [8, 659, 984, 33]),
+                        "Up": ("ic.combo1", "ScrollableComboBox", "Select an image", [42, 47, 454, 33]),
+                    }
+                    element_id, widget, label, rect = rows[key]
+                    after = {
+                        "element_id": element_id, "widget": widget, "label": label,
+                        "owned_by_section": "image-compare",
+                        "keyboard_ring": not self.broken_ring, "screen_rect": rect,
+                    }
             elif self.context == "magnifier":
                 if key == "Enter":
                     self.options_open = True
@@ -649,6 +663,16 @@ def test_live_sweep_detects_ringless_landing(tmp_path):
     failed = [check["name"] for check in result["checks"] if not check["ok"]]
     assert "live/image-compare/down" in failed
     assert "live/magnifier/down-0" not in failed
+
+
+def test_live_sweep_rejects_off_band_canvas_jump(tmp_path):
+    double = _LiveCallDouble(_layout_file(tmp_path))
+    double.canvas_off_band_jump = True
+    result = nav_scenarios.run_live_sweep(double)
+    assert result["ok"] is False
+    failed = [check["name"] for check in result["checks"] if not check["ok"]]
+    assert "live/image-compare/left" in failed
+    assert "live/image-compare/right" in failed
 
 
 def test_live_sweep_session_picker_geometry_points_and_labels(tmp_path):

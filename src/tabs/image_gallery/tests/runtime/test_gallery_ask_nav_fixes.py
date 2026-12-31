@@ -122,6 +122,11 @@ def test_flyout_canonical_layer_owns_question_field_and_escape_restores(qtbot) -
         cache_hit=False,
     )
     widget = _shown_widget(qtbot, 6)[0]
+    from tabs.host_helpers import declare_container_navigation
+
+    toolbar_handle = declare_container_navigation(
+        widget, lambda: [widget.toolbar, widget.stats_strip], tag="image-gallery"
+    )
     grid_handle = declare_grid_navigation(widget._grid_view)
     scope = AskScope(kind="selection", paths=(_SCOPE_PATH,), label="Selection")
     anchor = _anchor(qtbot)
@@ -150,7 +155,12 @@ def test_flyout_canonical_layer_owns_question_field_and_escape_restores(qtbot) -
     assert not flyout.isAncestorOf(restored)
     QTest.keyClick(restored, Qt.Key.Key_Down)
     QTest.qWait(20)
-    assert widget._grid_view.focused_card() is not None
+    landed = QApplication.focusWidget()
+    assert widget_region_id(landed) == "image-gallery-grid"
+    assert (
+        widget._grid_view.focused_card() is not None
+        or widget._grid_view.focused_header() is not None
+    )
 
     widget.set_ask_sidebar_visible(True)
     sidebar = widget._ask_ai_sidebar
@@ -162,6 +172,7 @@ def test_flyout_canonical_layer_owns_question_field_and_escape_restores(qtbot) -
     scroll_handle = getattr(widget._grid_view, "_nav_scroll_section", None)
     if scroll_handle is not None:
         scroll_handle.unregister()
+    toolbar_handle.unregister()
     grid_handle.unregister()
     undeclare(widget._grid_view)
 

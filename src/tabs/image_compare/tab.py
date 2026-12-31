@@ -318,11 +318,11 @@ class ImageCompareTab(TabContract):
     def _register_nav_section(self) -> None:
         if self._widget is None:
             return
-        from tabs.host_helpers import declare_toolbar_navigation
+        from tabs.host_helpers import declare_container_navigation
 
-        self._nav_section = declare_toolbar_navigation(
+        self._nav_section = declare_container_navigation(
             self._widget,
-            self._toolbar_rows(),
+            self._toolbar_rows,
             tag="image-compare",
         )
 

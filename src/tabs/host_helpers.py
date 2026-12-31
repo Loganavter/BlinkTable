@@ -31,11 +31,47 @@ from shared_toolkit.ui.text_input_dialog import AppTextInputDialog
 from shared_toolkit.ui.themed_dialog import ThemedDialog
 
 
-def declare_toolbar_navigation(owner, rows, *, tag: str = "toolbar"):
-    """Declare *owner*'s visual row containers as a canonical region."""
-    from core.nav_surfaces import declare_toolbar_navigation as _declare
+def declare_container_navigation(
+    owner,
+    containers,
+    *,
+    tag: str,
+    root=None,
+    edges=None,
+    kind: str = "base",
+    scroll_containers=(),
+):
+    """Declare *owner*'s canonical ``NavRegion`` over container visual rows.
 
-    return _declare(owner, rows, tag=tag)
+    ``containers`` is a sequence or zero-argument provider of widgets; each is
+    expanded live into its visible focusable rows (``container_control_rows``).
+    """
+    from core.nav_surfaces import container_control_rows, declare_surface_region
+    from sli_ui_toolkit.managers import NavRegion
+
+    target_root = root if root is not None else (owner.window() or owner)
+
+    def _rows():
+        items = containers() if callable(containers) else containers
+        out = []
+        for container in items or ():
+            if container is None:
+                continue
+            out.extend(container_control_rows(container, owner))
+        return out
+
+    region = NavRegion(
+        id=str(tag),
+        owner=owner,
+        rows=_rows,
+        edges=dict(edges or {}),
+    )
+    return declare_surface_region(
+        target_root,
+        region,
+        kind=kind,
+        scroll_containers=scroll_containers,
+    )
 
 
 def undeclare_navigation(owner) -> None:
@@ -53,7 +89,7 @@ __all__ = [
     "ModePicker",
     "ThemedDialog",
     "apply_dialog_geometry",
-    "declare_toolbar_navigation",
+    "declare_container_navigation",
     "undeclare_navigation",
     "decorate_dialog",
     "get_overlay_layer",

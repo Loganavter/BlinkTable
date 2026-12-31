@@ -299,12 +299,13 @@ def layer_regions(overlay):
                 result.append(controls)
         return result
 
-    from sli_ui_toolkit.managers import NavigationRegion
+    from sli_ui_toolkit.managers import NavRegion
 
     return (
-        NavigationRegion(
+        NavRegion(
             layout="rows",
             id="quick-look",
+            owner=overlay,
             rows=_rows,
             edges={
                 "up": "wrap",
@@ -312,7 +313,7 @@ def layer_regions(overlay):
                 "left": "consume",
                 "right": "consume",
             },
-        ),
+        ).to_navigation_region(),
     )
 
 

@@ -344,33 +344,7 @@ class RecentItemsView(QWidget):
                     return True
         except Exception:
             pass
-        # The cards live inside a QAbstractScrollArea; without this filter
-        # the scroll area swallows arrow keys before the panel sees them.
-        if event.type() == QEvent.Type.KeyPress and self._handle_key_press(event):
-            return True
         return super().eventFilter(watched, event)
-
-    def _handle_key_press(self, event) -> bool:
-        key = event.key()
-        if key in (
-            Qt.Key.Key_Left,
-            Qt.Key.Key_Right,
-            Qt.Key.Key_Up,
-            Qt.Key.Key_Down,
-        ):
-            columns = max(1, self._grid_columns)
-            if key == Qt.Key.Key_Left:
-                step = -1
-            elif key == Qt.Key.Key_Right:
-                step = 1
-            elif key == Qt.Key.Key_Up:
-                step = -columns
-            else:
-                step = columns
-            return self.navigate_focus(step)
-        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            return self.activate_focused_card()
-        return False
 
     def rebuild(
         self,

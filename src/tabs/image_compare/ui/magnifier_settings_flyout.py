@@ -420,7 +420,7 @@ class MagnifierSettingsFlyout(BaseFlyout):
             if accepts_keyboard_focus(w) and w.isVisible()
         ]
         return [
-            [NavigationControl(w, on_escape=self._on_nav_escape) for w in band]
+            [NavigationControl(w) for w in band]
             for band in group_visual_rows(widgets)
         ]
 
@@ -432,15 +432,33 @@ class MagnifierSettingsFlyout(BaseFlyout):
         return True
 
     def _declare_nav_region(self) -> None:
-        """Expose the panel's sliders/combo as a region of the host base surface."""
-        from core.nav_surfaces import declare_rows_surface
+        """Expose the panel's sliders/combo as a canonical host-base region."""
+        from core.nav_surfaces import declare_surface_region
+        from sli_ui_toolkit.managers import NavRegion
 
         root = self.window()
         if root is not None:
-            self._nav_handle = declare_rows_surface(
-                self, self._panel_nav_rows, tag="magnifier-settings",
-                mode="explicit", root=root, priority=20,
-                edges={"up": "prev", "down": "consume", "left": "consume", "right": "consume"},
+            if self._nav_return_owner is None:
+                current = QApplication.focusWidget()
+                if (
+                    current is not None
+                    and current is not self
+                    and not self.isAncestorOf(current)
+                ):
+                    self._nav_return_owner = current
+            self._nav_handle = declare_surface_region(
+                root,
+                NavRegion(
+                    id="magnifier-settings",
+                    owner=self,
+                    rows=self._panel_nav_rows,
+                    edges={
+                        "down": "consume",
+                        "left": "consume",
+                        "right": "consume",
+                    },
+                    on_escape=self._on_nav_escape,
+                ),
             )
 
     def _undeclare_nav_region(self) -> None:
