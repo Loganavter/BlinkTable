@@ -1165,3 +1165,105 @@ def test_host_region_hide_show_cancels_stale_click_realign(qtbot, qapp):
         handle.unregister()
         cleanup()
         qapp.processEvents()
+
+
+def test_first_entry_extension_arrow_sets_keyboard_modality_and_ring(qtbot, qapp):
+    """First Down into a linked extension must leave keyboard modality and ring on."""
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+
+    from sli_ui_toolkit.managers import bind_group_flyout
+    from sli_ui_toolkit.widgets import Button
+
+    from core.nav_surfaces import declare_rows_surface, undeclare
+
+    manager = _click_manager()
+    host = QWidget()
+    host.resize(420, 300)
+    outer = QVBoxLayout(host)
+    toolbar = QWidget(host)
+    bar = QHBoxLayout(toolbar)
+    bar.setContentsMargins(0, 0, 0, 0)
+    anchor = Button(parent=toolbar)
+    bar.addWidget(anchor)
+    below_row = QWidget(host)
+    below_layout = QHBoxLayout(below_row)
+    below_button = Button(parent=below_row)
+    below_layout.addWidget(below_button)
+    outer.addWidget(toolbar)
+    outer.addWidget(below_row)
+
+    ext = _LinkedExtension(host)
+    ext_child = Button(parent=ext)
+    ext._target = ext_child
+    bind_group_flyout(toolbar, ext, side="below")
+
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    QApplication.setActiveWindow(host)
+    declare_rows_surface(host, [toolbar, below_row], tag="ring-ext-host", mode="containers")
+    qapp.processEvents()
+    try:
+        _kbd_focus(anchor)
+        assert QApplication.focusWidget() is anchor
+        manager._last_input_keyboard = False
+        anchor._keyboard_focus = False
+        qapp.processEvents()
+
+        QTest.keyClick(anchor, Qt.Key.Key_Down)
+        qapp.processEvents()
+        assert ext.entered == 1
+        assert QApplication.focusWidget() is ext_child
+        assert manager.last_input_was_keyboard() is True
+        assert ext_child._keyboard_focus is True
+    finally:
+        undeclare(host)
+        ext.deleteLater()
+        qapp.processEvents()
+
+
+def test_explicit_region_owner_ancestor_claims_label_region(qtbot, qapp):
+    """An explicit entry whose owner is an ancestor of a label claims its region."""
+    from PySide6.QtWidgets import QLabel, QVBoxLayout
+
+    from sli_ui_toolkit.widgets import Button
+
+    from core.nav_surfaces import (
+        _root_state,
+        declare_rows_surface,
+        undeclare,
+        widget_owner_node,
+        widget_region_id,
+    )
+
+    host = QWidget()
+    host.resize(360, 240)
+    host.setLayout(QVBoxLayout())
+    content = QWidget(host)
+    content_layout = QVBoxLayout(content)
+    title = QLabel("Create a workspace", content)
+    title.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    subtitle = QLabel("Pick a session type to begin", content)
+    subtitle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    card = Button(parent=content)
+    content_layout.addWidget(title)
+    content_layout.addWidget(subtitle)
+    content_layout.addWidget(card)
+    host.layout().addWidget(content)
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    qapp.processEvents()
+    declare_rows_surface(content, [[card]], tag="session-picker", mode="explicit", root=host)
+    try:
+        node = _root_state(host, create=False).node
+        assert widget_region_id(card) == "session-picker"
+        assert widget_owner_node(card) is node
+        assert widget_region_id(title) == "session-picker"
+        assert widget_owner_node(title) is node
+        assert widget_region_id(subtitle) == "session-picker"
+        assert widget_owner_node(content) is node
+    finally:
+        undeclare(content)
+        qapp.processEvents()

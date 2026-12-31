@@ -912,6 +912,7 @@ class _ExtensionBridge(QObject):
             enter = getattr(extension, "focus_first_child", None)
             if not callable(enter):
                 return False
+            NavigationManager.get_instance().note_keyboard_input(int(event.key()))
             self._entering = True
             try:
                 return bool(enter())
@@ -1004,6 +1005,21 @@ def controls_for_container(row: QWidget) -> list[NavigationControl]:
     return [_control_for(w, _Entry(owner=row, tag="row", region_id="row", rows_provider=None)) for w in _row_focusables_in_container(row)]
 
 
+def _passive_descendant(widget: QWidget) -> bool:
+    """Whether *widget* is a non-interactive label/background inside a surface."""
+    try:
+        if widget.focusPolicy() in (
+            Qt.FocusPolicy.StrongFocus,
+            Qt.FocusPolicy.ClickFocus,
+        ):
+            return False
+        from sli_ui_toolkit.widgets import Button
+
+        return not isinstance(widget, Button)
+    except Exception:
+        return False
+
+
 def _entry_claiming_region(mgr, widget: QWidget) -> tuple[object, str] | None:
     reg = getattr(mgr, "_host_nav_surface_registry", None)
     if not isinstance(reg, dict):
@@ -1013,21 +1029,28 @@ def _entry_claiming_region(mgr, widget: QWidget) -> tuple[object, str] | None:
     except Exception:
         layers = []
     live_nodes = {id(node) for node in layers}
+    explicit_claim = None
     for state in reg.values():
         node = getattr(state, "node", None)
         if node is None or id(node) not in live_nodes:
             continue
         for entry in state.entries.values():
-            if entry.mode not in ("containers", "auto"):
+            if entry.mode not in ("containers", "auto", "explicit"):
+                continue
+            if entry.mode == "explicit" and not _passive_descendant(widget):
                 continue
             owner = entry.owner
             try:
                 if owner is widget or owner.isAncestorOf(widget):
                     rid = getattr(entry, "region_id", None) or entry.tag
-                    return node, str(rid)
+                    claim = (node, str(rid))
+                    if entry.mode != "explicit":
+                        return claim
+                    if explicit_claim is None:
+                        explicit_claim = claim
             except RuntimeError:
                 continue
-    return None
+    return explicit_claim
 
 
 def _canonical_claim(widget: QWidget, layers, reg):
