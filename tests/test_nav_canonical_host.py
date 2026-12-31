@@ -1123,7 +1123,7 @@ def test_host_hidden_transient_cancels_realign_on_arrow(qtbot, qapp):
 
 
 def test_host_region_hide_show_cancels_stale_click_realign(qtbot, qapp):
-    """Hiding/replacing the clicked host surface cancels or safely resolves realign."""
+    """Re-declaring host rows keeps click realign; hiding the host root cancels it."""
     from core.nav_surfaces import _root_state, declare_rows_surface
 
     manager = _click_manager()
@@ -1140,17 +1140,18 @@ def test_host_region_hide_show_cancels_stale_click_realign(qtbot, qapp):
         node = _root_state(host, create=False).node
         assert manager.click_origin()[2] == node.layer_id
 
-        # Re-declaring the host surface replaces its base layer and cancels the
-        # click captured on the old layer.
         declare_rows_surface(
             host, [[a], [b]], tag="replaceable-host", mode="explicit"
         )
         qapp.processEvents()
-        assert manager._realign.realign_pending is False
-        assert manager.click_origin() is None
+        new_node = _root_state(host, create=False).node
+        assert new_node is not node
+        assert manager._realign.realign_pending is True
+        assert manager.click_origin() is not None
+        assert manager.click_origin()[2] == new_node.layer_id
 
         _press_key(QApplication.focusWidget() or host, Qt.Key.Key_Right, qapp)
-        assert QApplication.focusWidget() in (None, a, b)
+        assert QApplication.focusWidget() == b
 
         # Hiding the whole host root drops its surface; a later arrow must not
         # jump back to a stale click point.
