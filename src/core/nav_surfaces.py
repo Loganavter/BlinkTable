@@ -1020,6 +1020,22 @@ def _passive_descendant(widget: QWidget) -> bool:
         return False
 
 
+def _explicit_content_host(owner: QWidget) -> QWidget | None:
+    """Content container of a shelf owner; shelf chrome and this host are not region landings.
+
+    Controls inside it (e.g. recents chips) claim via canonical exact control
+    matches, while passive sibling labels claim via the explicit entry.
+    """
+    getter = getattr(owner, "content_host", None)
+    if not callable(getter):
+        return None
+    try:
+        host = getter()
+    except Exception:
+        return None
+    return host if isinstance(host, QWidget) else None
+
+
 def _entry_claiming_region(mgr, widget: QWidget) -> tuple[object, str] | None:
     reg = getattr(mgr, "_host_nav_surface_registry", None)
     if not isinstance(reg, dict):
@@ -1041,7 +1057,15 @@ def _entry_claiming_region(mgr, widget: QWidget) -> tuple[object, str] | None:
                 continue
             owner = entry.owner
             try:
-                if owner is widget or owner.isAncestorOf(widget):
+                if entry.mode == "explicit":
+                    content_host = _explicit_content_host(owner)
+                    if owner is widget:
+                        matched = content_host is None
+                    else:
+                        matched = owner.isAncestorOf(widget) and widget is not content_host
+                else:
+                    matched = owner is widget or owner.isAncestorOf(widget)
+                if matched:
                     rid = getattr(entry, "region_id", None) or entry.tag
                     claim = (node, str(rid))
                     if entry.mode != "explicit":
