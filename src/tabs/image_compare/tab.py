@@ -339,7 +339,7 @@ class ImageCompareTab(TabContract):
 
             undeclare_navigation(self._widget)
         self._snapshot_into(context, self._active_session_id)
-        self._dismiss_paste_overlays()
+        self._dismiss_tab_transients()
 
     def _dismiss_paste_overlays(self) -> None:
         # W1: PasteDirection overlays (clipboard/duplicate/pending-insert)
@@ -504,3 +504,12 @@ class ImageCompareTab(TabContract):
 
             undeclare_navigation(self._widget)
         self._widget = None
+
+    def _dismiss_tab_transients(self) -> None:
+        self._dismiss_paste_overlays()
+        if self._widget is not None:
+            from tabs.image_compare.ui.popup_closing import (
+                hide_magnifier_settings_flyout,
+            )
+
+            hide_magnifier_settings_flyout(self._widget, clear_focus=True)

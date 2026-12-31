@@ -80,7 +80,7 @@ def declare_grid_navigation(view, *, root=None):
     view._nav_section = handle
     scroll = getattr(view, "scroll_area", None)
     scroll_handle = None
-    if isinstance(scroll, QWidget) and scroll.isVisible():
+    if isinstance(scroll, QWidget):
         scroll_handle = declare_rows_surface(
             scroll,
             lambda: [[_scroll_caret_control(view, scroll)]],

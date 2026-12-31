@@ -24,7 +24,12 @@ from sli_ui_toolkit.widgets import Button, ButtonGroup, ComboBox, Slider
 
 import tabs.image_compare.ui.transient_magnifier as transient_magnifier
 import tabs.image_compare.ui.transient_magnifier_settings as transient_settings
-from core.nav_surfaces import declare_rows_surface, iter_node_controls, undeclare
+from core.nav_surfaces import (
+    declare_rows_surface,
+    iter_node_controls,
+    undeclare,
+    widget_owner_node,
+)
 from shared_toolkit.ui.overlay_layer import OverlayLayer, get_overlay_layer
 from tabs.image_compare.ui.magnifier_settings_flyout import MagnifierSettingsFlyout
 from ui.widgets.panel_visibility_flyout import PanelVisibilityFlyout
@@ -377,3 +382,103 @@ def test_visibility_event_filter_without_flyout_returns_false(qapp, monkeypatch)
         assert controller.event_filter(btn, QEvent(QEvent.Type.Wheel)) is False
     finally:
         controller.teardown()
+
+
+def _settings_region_active() -> bool:
+    manager = NavigationManager.get_instance()
+    return any(
+        getattr(region, "id", None) == "magnifier-settings"
+        for layer in manager.layers
+        for region, _control in iter_node_controls(layer)
+    )
+
+
+def _gallery_like_last_card(host, qtbot):
+    last_card = Button("last gallery card", parent=host)
+    host.layout().insertWidget(2, last_card)
+    qtbot.addWidget(last_card)
+    handle = declare_rows_surface(
+        last_card,
+        [[last_card]],
+        tag="gallery-like-grid",
+        mode="explicit",
+        root=host,
+        edges={"up": "consume", "down": "consume", "left": "consume", "right": "consume"},
+    )
+    return last_card, handle
+
+
+def test_settings_flyout_dismissed_on_tab_deactivation(qapp, qtbot, magnifier_host, monkeypatch):
+    """A tab switch must not leave the magnifier settings region in the window."""
+    from tabs.contract import TabContext
+    from tabs.image_compare.tab import ImageCompareTab
+
+    host, controller = magnifier_host
+    host._magnifier_settings_hover = controller
+    last_card, gallery_handle = _gallery_like_last_card(host, qtbot)
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+
+    tab = ImageCompareTab()
+    tab._widget = host
+    try:
+        _kbd_focus(host.btn_guides)
+        qapp.processEvents()
+        assert host.magnifier_settings_flyout.isVisible()
+        assert _settings_region_active()
+        assert widget_owner_node(host.combo_interpolation) is not None
+
+        tab.on_deactivated(TabContext())
+        qapp.processEvents()
+
+        assert not host.magnifier_settings_flyout.isVisible()
+        assert not _settings_region_active()
+        focused = QApplication.focusWidget()
+        assert focused is None or not host.isAncestorOf(focused)
+
+        _kbd_focus(last_card)
+        qapp.processEvents()
+        QTest.keyClick(last_card, Qt.Key.Key_Down)
+        qapp.processEvents()
+        assert QApplication.focusWidget() is last_card
+    finally:
+        gallery_handle.unregister()
+
+
+def test_settings_flyout_dismissed_by_popup_closing_hide_same_window(
+    qapp, qtbot, magnifier_host, monkeypatch
+):
+    """The same-window transient hide sweep also dismisses the settings panel."""
+    from tabs.image_compare.ui.popup_closing import ImageComparePopupClosing
+
+    host, controller = magnifier_host
+    host._magnifier_settings_hover = controller
+    last_card, gallery_handle = _gallery_like_last_card(host, qtbot)
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+
+    closing_host = SimpleNamespace(
+        unified_flyout=None,
+        _magn_popup_open=False,
+        _magn_instances_popup_open=False,
+    )
+    closing = ImageComparePopupClosing(SimpleNamespace(host=closing_host), host)
+    try:
+        _kbd_focus(host.btn_magnifier)
+        qapp.processEvents()
+        assert host.magnifier_settings_flyout.isVisible()
+        assert _settings_region_active()
+
+        closing.hide_same_window()
+        qapp.processEvents()
+
+        assert not host.magnifier_settings_flyout.isVisible()
+        assert not _settings_region_active()
+
+        _kbd_focus(last_card)
+        qapp.processEvents()
+        QTest.keyClick(last_card, Qt.Key.Key_Down)
+        qapp.processEvents()
+        assert QApplication.focusWidget() is last_card
+    finally:
+        gallery_handle.unregister()
