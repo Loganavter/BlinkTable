@@ -669,12 +669,15 @@ class ColorPickerDialog(ThemedDialog):
         # arrows stay the section's until Enter enters its value-edit mode —
         # see ``_SVSquare.is_editing``. The chips are StrongFocus too
         # (recents.py). See the module docstring.
-        from core.nav_surfaces import declare_rows_surface, controls_for_container
+        from core.nav_surfaces import declare_surface_region, controls_for_container
+        from sli_ui_toolkit.managers import (
+            ControlCapability,
+            NavRegion,
+            NavigationControl,
+        )
 
         def _picker_rows():
             rows = []
-            from sli_ui_toolkit.managers import ControlCapability, NavigationControl
-
             controls = [
                 NavigationControl(
                     control.widget,
@@ -693,31 +696,34 @@ class ColorPickerDialog(ThemedDialog):
             controls = controls_for_container(self._actions_container)
             if controls:
                 rows.append(controls)
-            return rows
+            return self._attach_row_walk(rows)
 
-        self._picker_nav_handle = declare_rows_surface(
-            self,
-            _picker_rows,
-            tag="color-picker",
-            mode="explicit",
-            root=self,
-            priority=0,
+        picker_region = NavRegion(
+            id="color-picker",
+            owner=self,
+            rows=_picker_rows,
             edges={"up": "consume"},
         )
+        self._picker_nav_handle = declare_surface_region(
+            self,
+            picker_region,
+            opener=self._opener,
+            on_escape=self.reject,
+            claim_mode="explicit",
+        )
         self._picker_nav_section = self._picker_nav_handle
-        # The other half of the picker's keyboard navigation: registering the
-        # row section only makes the dialog walkable once focus is INSIDE it.
-        # A non-modal dialog owns the keyboard through the manager's extension
-        # mechanism — the host toolbar's section asks
-        # ``extension_for(focused, "below")`` for a linked continuation on
-        # Down and enters it through ``focus_first_child()``. Without this
-        # link the opener's Down is a dead key (the host stays on its last
-        # row), which is the live "the ring never enters the picker" report.
-        # ``link`` is a static pairing filtered on visibility at lookup time,
-        # so a closed/hidden picker is never entered and nothing has to be
-        # unlinked on every hide (both sides auto-drop on destruction).
-        self._nav_opener: QWidget | None = None
-        self._bind_opener_navigation()
+        # The opener enters this non-modal dialog through the manager's
+        # retained side metadata (the toolkit host adapter consumes it as a
+        # canonical CARET pre-action; the picker implements
+        # ``focus_first_child()``); focus return is the canonical surface
+        # ``opener`` declared above.
+        opener = self._opener
+        if opener is not None:
+            try:
+                if shiboken6.isValid(opener):
+                    NavigationManager.get_instance().link(opener, self, "below")
+            except Exception:
+                pass
         self.set_show_alpha(show_alpha)
         self._preview.set_before(self._color)
         self._sync_from_color()
@@ -735,6 +741,78 @@ class ColorPickerDialog(ThemedDialog):
         )
 
         self.mark_theme_ui_ready()
+
+    def _attach_row_walk(self, rows):
+        """Keep declared row order walkable across non-aligned x bands.
+
+        Declared as a canonical ``CARET`` capability on each row control: Up/Down
+        step to the nearest-x control of the adjacent declared row (window-local
+        coordinates), Left/Right stay with the toolkit geometry. Deletion owner:
+        H2 once the toolkit row layout handles non-overlapping row bands itself.
+        """
+        from dataclasses import replace
+
+        from sli_ui_toolkit.managers import (
+            ControlCapability,
+            NavigationManager,
+        )
+
+        row_count = len(rows)
+
+        def _center_x(widget: QWidget) -> float:
+            try:
+                return float(widget.mapTo(self, widget.rect().center()).x())
+            except Exception:
+                return 0.0
+
+        def _make_caret(row_index: int, source: NavigationControl):
+            def _on_caret(key: int) -> bool:
+                key_int = int(key)
+                if key_int == int(Qt.Key.Key_Down):
+                    step = 1
+                elif key_int == int(Qt.Key.Key_Up):
+                    step = -1
+                else:
+                    return False
+                target_row_index = row_index + step
+                if target_row_index < 0 or target_row_index >= row_count:
+                    return True
+                target_row = rows[target_row_index]
+                if not target_row:
+                    return True
+                source_x = _center_x(source.widget)
+                target = min(
+                    target_row,
+                    key=lambda control: abs(_center_x(control.widget) - source_x),
+                )
+                try:
+                    reason = NavigationManager.get_instance().current_focus_reason()
+                except Exception:
+                    reason = Qt.FocusReason.OtherFocusReason
+                try:
+                    target.widget.setFocus(reason)
+                except Exception:
+                    return False
+                return True
+
+            return _on_caret
+
+        built_rows = []
+        for row_index, row in enumerate(rows):
+            built_row = []
+            for control in row:
+                caret = _make_caret(row_index, control)
+                built_row.append(
+                    replace(
+                        control,
+                        capabilities=frozenset(control.capabilities)
+                        | {ControlCapability.CARET},
+                        on_caret=caret,
+                    )
+                )
+            if built_row:
+                built_rows.append(built_row)
+        return built_rows
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -761,40 +839,10 @@ class ColorPickerDialog(ThemedDialog):
 
     def done(self, result: int) -> None:  # noqa: N802
         # Every close path (Esc → reject, OK → accept, Cancel, window close)
-        # funnels through QDialog.done — drop the recents-grid section swap
-        # (the dialog may be reused) and hand the keyboard back to the widget
-        # that opened the picker instead of leaving focus nowhere.
+        # funnels through QDialog.done — drop the title-bar region; the
+        # canonical surface's opener restores the keyboard on hide.
         unregister_dialog_title_bar_navigation(self)
         super().done(result)
-        self._restore_opener_focus()
-
-    def _bind_opener_navigation(self) -> None:
-        """Link the opener to this dialog as its ``"below"`` continuation.
-
-        A non-modal dialog that owns the keyboard must be *entered* through
-        ``NavigationManager``'s extension registry: the opener's section
-        (canonical picker region) looks up
-        ``extension_for(focused, "below")`` on Down and calls
-        ``focus_first_child()`` on the linked widget. The pairing is
-        registered by the dialog itself because the dialog is the only side
-        that knows both ends — every open path passes (or implies) the
-        opener, and there are six call sites (image_compare settings, export,
-        onboarding, multi_compare, ``ColorSwatch``) that would otherwise each
-        need their own binding.
-        """
-        opener = self._opener
-        if opener is None:
-            return
-        try:
-            if not shiboken6.isValid(opener):
-                return
-        except Exception:
-            return
-        try:
-            NavigationManager.get_instance().link(opener, self, "below")
-        except Exception:
-            return
-        self._nav_opener = opener
 
     def focus_first_child(self) -> bool:
         """Enter the picker (extension contract) at its first row's first control.
@@ -811,7 +859,8 @@ class ColorPickerDialog(ThemedDialog):
         setting focus inside a visible-but-inactive dialog would paint a ring
         in the picker while every arrow kept walking the toolbar behind it.
         The user's own key gesture is entering the dialog; the close path
-        stays ``setFocus``-only on purpose (see ``_restore_opener_focus``).
+        stays ``setFocus``-only on purpose (the canonical surface opener
+        restores focus on hide without ``activateWindow``).
         """
         try:
             if not self.isActiveWindow():
@@ -832,37 +881,6 @@ class ColorPickerDialog(ThemedDialog):
         except Exception:
             return False
         return True
-
-    def _restore_opener_focus(self) -> None:
-        """Give the keyboard back to the widget that opened the picker.
-
-        Widget-level ``setFocus`` only — never ``activateWindow``: on Wayland
-        an activation request issued while the host is not the active window
-        carries a stale xdg-activation token and gets denied (same rule the
-        toolkit's flyout focus-restore follows). The parent usually regains
-        activation right after the dialog hides; until then Qt simply records
-        the window's focus widget, so the opener has the keyboard as soon as
-        the window is active again.
-        """
-        opener = self._opener
-        self._opener = None
-        if opener is None:
-            return
-        try:
-            if not shiboken6.isValid(opener) or not opener.isVisible():
-                return
-        except Exception:
-            return
-        try:
-            from sli_ui_toolkit.managers import NavigationManager
-
-            reason = NavigationManager.get_instance().current_focus_reason()
-        except Exception:
-            reason = Qt.FocusReason.OtherFocusReason
-        try:
-            opener.setFocus(reason)
-        except Exception:
-            pass
 
     def _on_metrics_changed(self, _axes: frozenset[str] | None = None) -> None:
         """Appearance bus (font / interface scale) changed — re-derive the dialog.

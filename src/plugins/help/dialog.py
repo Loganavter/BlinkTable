@@ -382,48 +382,66 @@ class HelpDialog(ThemedDialog):
     def _setup_help_navigation(self) -> None:
         """Declare Help regions: back bar -> sidebar (search+list) <-> content."""
         try:
-            from core.nav_surfaces import (
-                declare_auto_surface,
-                declare_rows_surface,
-            )
+            from core.nav_surfaces import declare_surface_region
+            from sli_ui_toolkit.managers import NavRegion
 
             if getattr(self, "_help_navigation_installed", None):
                 return
             self._help_navigation_installed = True
 
-            back_handle = declare_rows_surface(
-                self._back_bar,
-                lambda: [self._back_bar] if self._back_bar.isVisible() else [],
-                tag="help-backbar",
-                mode="containers",
-                root=self,
-                priority=-90,
+            title_bar = getattr(self, "_csd_title_bar", None)
+            if title_bar is not None:
+                from ui.main_window.title_bar_navigation import (
+                    declare_title_bar_surface,
+                )
+
+                declare_title_bar_surface(
+                    title_bar,
+                    root=self,
+                    tag="title-bar",
+                    on_escape=self.reject,
+                    edges={"down": "help-backbar"},
+                )
+
+            back_handle = declare_surface_region(
+                self,
+                NavRegion(
+                    id="help-backbar",
+                    owner=self._back_bar,
+                    edges={"up": "title-bar"},
+                ),
             )
 
             sidebar_column = getattr(self.shell, "sidebar_column", None)
             sidebar_owner = sidebar_column if sidebar_column is not None else self.nav_widget
-            sidebar_handle = declare_auto_surface(
-                sidebar_owner,
-                tag="help-sidebar",
-                root=self,
-                edges={"right": "help-content", "up": "help-backbar", "down": "consume"},
-                priority=-80,
+            sidebar_handle = declare_surface_region(
+                self,
+                NavRegion(
+                    id="help-sidebar",
+                    owner=sidebar_owner,
+                    edges={
+                        "right": "help-content",
+                        "up": "help-backbar",
+                        "down": "consume",
+                    },
+                ),
             )
 
             content_host = getattr(self, "_content_host", None)
             content_handle = None
             if content_host is not None:
-                content_handle = declare_auto_surface(
-                    content_host,
-                    tag="help-content",
-                    root=self,
-                    edges={
-                        "left": "help-sidebar",
-                        "right": "consume",
-                        "up": "consume",
-                        "down": "consume",
-                    },
-                    priority=-70,
+                content_handle = declare_surface_region(
+                    self,
+                    NavRegion(
+                        id="help-content",
+                        owner=content_host,
+                        edges={
+                            "left": "help-sidebar",
+                            "right": "consume",
+                            "up": "consume",
+                            "down": "consume",
+                        },
+                    ),
                 )
 
             self._help_back_section = back_handle
