@@ -33,6 +33,22 @@ def _home_end_control(view, widget) -> NavigationControl:
     )
 
 
+def _scroll_caret_control(view, scroll):
+    def _caret(key: int) -> bool:
+        key_int = int(key)
+        if key_int == int(Qt.Key.Key_Up):
+            return bool(view.focus_first_card())
+        if key_int == int(Qt.Key.Key_Down):
+            return bool(view.focus_last_card())
+        return False
+
+    return NavigationControl(
+        scroll,
+        capabilities={ControlCapability.CARET},
+        on_caret=_caret,
+    )
+
+
 def grid_navigation_rows(view):
     cards = list(view._live_cards_in_order())
     headers = list(view._live_headers_in_order())
@@ -46,24 +62,7 @@ def grid_navigation_rows(view):
         # Bootstrap row: first card or header even before layout settles.
         fallback = cards[:1] or headers[:1]
         rows = [[fallback[0]]] if fallback else []
-    result = [[_home_end_control(view, w) for w in row] for row in rows]
-    scroll = getattr(view, "scroll_area", None)
-    if isinstance(scroll, QWidget) and scroll.isVisible():
-        def _scroll_caret(key: int) -> bool:
-            if int(key) in (int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)):
-                return bool(view.focus_first_card())
-            return False
-
-        result.append(
-            [
-                NavigationControl(
-                    scroll,
-                    capabilities={ControlCapability.CARET},
-                    on_caret=_scroll_caret,
-                )
-            ]
-        )
-    return result
+    return [[_home_end_control(view, w) for w in row] for row in rows]
 
 
 def declare_grid_navigation(view, *, root=None):
@@ -79,4 +78,16 @@ def declare_grid_navigation(view, *, root=None):
         priority=10,
     )
     view._nav_section = handle
+    scroll = getattr(view, "scroll_area", None)
+    scroll_handle = None
+    if isinstance(scroll, QWidget) and scroll.isVisible():
+        scroll_handle = declare_rows_surface(
+            scroll,
+            lambda: [[_scroll_caret_control(view, scroll)]],
+            tag="image-gallery-grid-scroll",
+            mode="explicit",
+            root=scroll,
+            edges={"up": "consume", "down": "consume", "left": "consume", "right": "consume"},
+        )
+    view._nav_scroll_section = scroll_handle
     return handle
