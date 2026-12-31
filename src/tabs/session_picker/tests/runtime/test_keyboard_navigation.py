@@ -14,7 +14,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -311,3 +311,132 @@ def test_down_from_last_header_enters_recent_items(qapp, qtbot, tmp_path, monkey
         lambda: widget.focusWidget() is first_recent, timeout=1000
     )
     widget.deleteLater()
+
+
+# --- click-origin on title/subtitle Text and blank background ------------
+
+
+def _click_point(widget, local):
+    from PySide6.QtCore import QPoint
+
+    QTest.mouseClick(
+        widget,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        local,
+    )
+    QApplication.processEvents()
+    return local
+
+
+def test_title_text_click_then_arrow_reaches_create_card(qapp):
+    from core.control.nav_state import owner_of
+    from core.nav_surfaces import undeclare, widget_region_id
+    from core.navigation_sections import register_picker_page_surface
+    from sli_ui_toolkit.managers import NavigationManager
+
+    widget = SessionPickerWidget(context=_Context())
+    widget.resize(1040, 784)
+    widget.show()
+    QTest.qWait(60)
+    QApplication.setActiveWindow(widget)
+    manager = NavigationManager.get_instance()
+    register_picker_page_surface(widget, root=widget.window() or widget)
+    cards = [card for _type, card in widget._card_entries()]
+    try:
+        title = widget._title_label
+        assert title.focusPolicy() == Qt.FocusPolicy.NoFocus
+        _click_point(title, QPoint(10, title.height() // 2))
+        assert manager.click_origin() is not None
+        assert manager._realign.realign_pending is True
+
+        QTest.keyClick(QApplication.focusWidget() or widget, Qt.Key.Key_Down)
+        qapp.processEvents()
+        focused = QApplication.focusWidget()
+        assert focused in cards, (
+            "Down after clicking title Text must reach a create card, "
+            f"got {focused!r}"
+        )
+        assert widget_region_id(focused) == "session-picker"
+        assert owner_of(manager, focused) == "session-picker"
+    finally:
+        undeclare(widget)
+        if widget._recent_panel is not None:
+            undeclare(widget._recent_panel._header)
+            undeclare(widget._recent_panel._items)
+        NavigationManager._instance = None
+        widget.deleteLater()
+
+
+def test_subtitle_text_click_then_right_reaches_create_card(qapp):
+    from core.control.nav_state import owner_of
+    from core.nav_surfaces import undeclare, widget_region_id
+    from core.navigation_sections import register_picker_page_surface
+    from sli_ui_toolkit.managers import NavigationManager
+
+    widget = SessionPickerWidget(context=_Context())
+    widget.resize(1040, 784)
+    widget.show()
+    QTest.qWait(60)
+    QApplication.setActiveWindow(widget)
+    manager = NavigationManager.get_instance()
+    register_picker_page_surface(widget, root=widget.window() or widget)
+    cards = [card for _type, card in widget._card_entries()]
+    try:
+        subtitle = widget._subtitle_label
+        assert subtitle.focusPolicy() == Qt.FocusPolicy.NoFocus
+        _click_point(subtitle, QPoint(10, subtitle.height() // 2))
+        assert manager.click_origin() is not None
+        assert manager._realign.realign_pending is True
+
+        QTest.keyClick(QApplication.focusWidget() or widget, Qt.Key.Key_Right)
+        qapp.processEvents()
+        focused = QApplication.focusWidget()
+        assert focused in cards, (
+            "Right after clicking subtitle Text must reach a create card, "
+            f"got {focused!r}"
+        )
+        assert widget_region_id(focused) == "session-picker"
+        assert owner_of(manager, focused) == "session-picker"
+    finally:
+        undeclare(widget)
+        if widget._recent_panel is not None:
+            undeclare(widget._recent_panel._header)
+            undeclare(widget._recent_panel._items)
+        NavigationManager._instance = None
+        widget.deleteLater()
+
+
+def test_blank_background_click_then_arrow_reaches_create_card(qapp):
+    from core.control.nav_state import owner_of
+    from core.nav_surfaces import undeclare, widget_region_id
+    from core.navigation_sections import register_picker_page_surface
+    from sli_ui_toolkit.managers import NavigationManager
+
+    widget = SessionPickerWidget(context=_Context())
+    widget.resize(1040, 784)
+    widget.show()
+    QTest.qWait(60)
+    QApplication.setActiveWindow(widget)
+    manager = NavigationManager.get_instance()
+    register_picker_page_surface(widget, root=widget.window() or widget)
+    cards = [card for _type, card in widget._card_entries()]
+    try:
+        content = widget._page_content
+        _click_point(content, QPoint(22, 602))
+        assert manager.click_origin() is not None
+        assert manager._realign.realign_pending is True
+
+        QTest.keyClick(QApplication.focusWidget() or widget, Qt.Key.Key_Down)
+        qapp.processEvents()
+        focused = QApplication.focusWidget()
+        assert focused is not None and focused is not widget
+        assert widget_region_id(focused) is not None
+        assert owner_of(manager, focused) is not None
+    finally:
+        undeclare(widget)
+        if widget._recent_panel is not None:
+            undeclare(widget._recent_panel._header)
+            undeclare(widget._recent_panel._items)
+        NavigationManager._instance = None
+        widget.deleteLater()

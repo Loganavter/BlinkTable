@@ -66,7 +66,7 @@ from typing import Callable
 import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from sli_ui_toolkit.widgets import Button
 
@@ -734,6 +734,77 @@ def test_whole_window_exemption_ratchets_once_a_section_appears() -> None:
                 for line in after.violations
             ), after.violations
             assert key not in after.live_keys
+        finally:
+            handle.unregister()
+    finally:
+        _close(window)
+
+
+def test_nonfocusable_text_and_label_are_not_orphan_controls() -> None:
+    """Non-selectable toolkit Text and QLabel labels are not interactive orphans."""
+    from sli_ui_toolkit.ui.managers.nav_rows import accepts_navigation_focus
+    from sli_ui_toolkit.widgets import Text
+
+    window = _SyntheticWindow()
+    window.resize(320, 160)
+    text = Text("Create a workspace", window, mode="plain")
+    label = QLabel("Pick a session type to begin", window)
+    control = Button(parent=window)
+    control.setObjectName("declared_control")
+    text.setGeometry(10, 10, 240, 30)
+    label.setGeometry(10, 50, 240, 24)
+    control.setGeometry(10, 90, 120, 34)
+    window.show()
+    _pump()
+    handle = _declare_owned_control(window, control)
+    try:
+        assert text.focusPolicy() == Qt.FocusPolicy.NoFocus
+        assert label.focusPolicy() == Qt.FocusPolicy.NoFocus
+        assert accepts_navigation_focus(text) is False
+        assert _is_interactive(window, text) is False
+        assert _is_interactive(window, label) is False
+        audit = audit_window(window, {})
+        assert not audit.violations, audit.violations
+        assert audit.interactive == 1
+        assert audit.owned == 1
+    finally:
+        handle.unregister()
+        _close(window)
+
+
+def test_undeclared_strongfocus_scroll_area_is_flagged_and_excluded_from_nav_targets() -> None:
+    """A default-StrongFocus QScrollArea cannot steal focus unowned nor be a nav target."""
+    from PySide6.QtWidgets import QScrollArea
+
+    from core.nav_surfaces import declare_rows_surface, iter_node_controls
+    from sli_ui_toolkit.ui.managers.nav_rows import accepts_navigation_focus
+
+    window = _SyntheticWindow()
+    window.resize(320, 200)
+    scroll = QScrollArea(window)
+    scroll.setObjectName("undeclared_scroll")
+    scroll.setGeometry(10, 10, 280, 120)
+    control = Button(parent=window)
+    control.setObjectName("declared_control")
+    control.setGeometry(10, 140, 120, 34)
+    window.show()
+    _pump()
+    try:
+        assert scroll.focusPolicy() == Qt.FocusPolicy.StrongFocus
+        assert _is_interactive(window, scroll) is True
+        assert accepts_navigation_focus(scroll) is False
+        audit = audit_window(window, {})
+        assert any("undeclared_scroll" in line for line in audit.violations), (
+            "an undeclared StrongFocus QScrollArea must be flagged until owned "
+            f"(or removed): {audit.violations}"
+        )
+        handle = declare_rows_surface(
+            window, [[control]], tag="scroll-page", mode="explicit", root=window
+        )
+        try:
+            node = _manager().layers[-1]
+            assert [c.widget for _r, c in iter_node_controls(node)] == [control]
+            assert scroll not in [c.widget for _r, c in iter_node_controls(node)]
         finally:
             handle.unregister()
     finally:
