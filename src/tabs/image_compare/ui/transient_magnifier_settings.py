@@ -539,6 +539,9 @@ class MagnifierSettingsHoverController(QObject):
         # mouse-hover open -- instead of being stolen onto the panel's own
         # first slider, so arrow-key/Tab navigation across the whole group
         # keeps working while this panel is open.
+        focused = QApplication.focusWidget()
+        if focused in self._group_buttons:
+            flyout._nav_return_owner = focused
         flyout.show_for_group(group)
         flyout.cancel_auto_hide()
         self._note("show", "")

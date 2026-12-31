@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import shiboken6
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QBrush, QFontMetrics, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QGraphicsEffect, QWidget
+from PySide6.QtWidgets import QApplication, QGraphicsEffect, QWidget
 
 from sli_ui_toolkit.managers import AnchoredFlyoutAutoHide, UiScale, scaled_px
 from sli_ui_toolkit.ui.in_window_surface import surface_anchor_rect
+from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus, group_visual_rows
+from sli_ui_toolkit.ui.managers.navigation_model import NavigationControl
+from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
 from sli_ui_toolkit.ui.managers.ui_font import ui_font
 from sli_ui_toolkit.ui.widgets.buttons.layers.background import rounded_rect_path
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
@@ -115,6 +119,10 @@ class _MonolithClipEffect(QGraphicsEffect):
         super().__init__(parent)
         self._radius = float(radius)
 
+    def set_radius(self, radius: float) -> None:
+        self._radius = float(radius)
+        self.update()
+
     def draw(self, painter: QPainter) -> None:
         src = self.sourceBoundingRect()
         if src.isEmpty():
@@ -160,6 +168,8 @@ class MagnifierSettingsFlyout(BaseFlyout):
         super().__init__(parent_widget, pinned=True)
         self._anchor_group: QWidget | None = None
         self._anchor_original_radii: tuple[int, int, int, int] | None = None
+        self._nav_handle = None
+        self._nav_return_owner: QWidget | None = None
         self._label = ""
         self.content_layout.addWidget(content)
         # Room below the container for the mirrored group caption capsule
@@ -345,18 +355,12 @@ class MagnifierSettingsFlyout(BaseFlyout):
         # user must be free to keep arrow-key/Tab-navigating every button in
         # the group while it's open, so opening it must not steal focus onto
         # the panel's own first slider the instant it appears.
-        # register_nav_section=False is deliberate, not an oversight. This
-        # surface is a transient hover preview, not a
-        # popover the user navigates into: the canonical keyboard guide
-        # documents preview openings as grab_focus=False plus
-        # register_nav_section=False, and the toolkit turns an explicit
-        # False into a skip of section registration. Staying outside the
-        # section graph is the point -- Down/Enter from a group button must
-        # keep walking the parent toolbar rows instead of diving into
-        # sliders that vanish as soon as the pointer leaves the group, so
-        # the group's own section keeps ownership of the arrows while the
-        # panel is open. Only an interactive (Enter/click) opening registers
-        # a flyout section, and this surface is never opened that way.
+        # register_nav_section=False keeps the toolkit's transient flyout
+        # *layer* out of the canonical stack: a top transient layer would
+        # swallow Left/Right across the toolbar while the focus ring is still
+        # on a group button. Instead _declare_nav_region adds the panel's
+        # own rows to the host base surface, so arrows walk the toolbar until
+        # the user enters the panel and then walk its sliders/combo.
         self.show_aligned(
             anchor_group,
             "bottom-center",
@@ -366,6 +370,7 @@ class MagnifierSettingsFlyout(BaseFlyout):
             grab_focus=False,
             register_nav_section=False,
         )
+        self._declare_nav_region()
         # show_aligned centers this flyout's box on the group *widget*
         # center, which only puts the box's left edge exactly on the
         # group's painted border-box left edge (scaled_px(MARGIN_H)) when
@@ -404,6 +409,71 @@ class MagnifierSettingsFlyout(BaseFlyout):
         if callable(set_radii):
             set_radii(original)
 
+    def _panel_nav_rows(self) -> list[list[NavigationControl]]:
+        content = self.content_layout.itemAt(0)
+        root = content.widget() if content is not None else None
+        if root is None:
+            return []
+        widgets = [
+            w for w in root.findChildren(QWidget)
+            if accepts_keyboard_focus(w) and w.isVisible()
+        ]
+        return [
+            [NavigationControl(w, on_escape=self._on_nav_escape) for w in band]
+            for band in group_visual_rows(widgets)
+        ]
+
+    def _on_nav_escape(self) -> bool:
+        owner = self._nav_return_owner
+        self.hide()
+        if owner is not None and shiboken6.isValid(owner):
+            owner.setFocus(NavigationManager.get_instance().current_focus_reason())
+        return True
+
+    def _declare_nav_region(self) -> None:
+        """Expose the panel's sliders/combo as a region of the host base surface."""
+        from core.nav_surfaces import declare_rows_surface
+
+        root = self.window()
+        if root is not None:
+            self._nav_handle = declare_rows_surface(
+                self, self._panel_nav_rows, tag="magnifier-settings",
+                mode="explicit", root=root, priority=20,
+                edges={"up": "prev", "down": "consume", "left": "consume", "right": "consume"},
+            )
+
+    def _undeclare_nav_region(self) -> None:
+        handle = getattr(self, "_nav_handle", None)
+        if handle is not None:
+            self._nav_handle = None
+            handle.unregister()
+
+    def focus_first_child(self, ref_x: float | None = None) -> bool:
+        owner = NavigationManager.get_instance().extension_owner(self)
+        if isinstance(owner, QWidget):
+            self._nav_return_owner = owner
+        return super().focus_first_child(ref_x)
+
+    def _restore_focus_policies(self) -> None:
+        owner, self._nav_return_owner = self._nav_return_owner, None
+        anchor = getattr(self, "_anchor_widget", None)
+        nofocus = anchor is not None and not (anchor.focusPolicy() & Qt.FocusPolicy.TabFocus)
+        focused = QApplication.focusWidget()
+        inside = focused is None or self.isAncestorOf(focused)
+        usable = owner is not None and shiboken6.isValid(owner) and owner.isEnabled()
+        if not (inside and usable and nofocus):
+            if not nofocus:
+                super()._restore_focus_policies()
+            return
+        # The group anchor (ButtonGroup) is NoFocus; restoring onto it parks
+        # focus on a widget that cannot show a ring. Point the toolkit's
+        # focus restore at the actual group button the user entered from.
+        self._anchor_widget = owner
+        try:
+            super()._restore_focus_policies()
+        finally:
+            self._anchor_widget = anchor
+
     def schedule_auto_hide(self, ms: int) -> None:
         self._auto_hide.schedule(ms)
 
@@ -418,4 +488,5 @@ class MagnifierSettingsFlyout(BaseFlyout):
             auto_hide.cancel()
         if getattr(self, "_anchor_original_radii", None) is not None:
             self._restore_anchor_group()
+        self._undeclare_nav_region()
         super().hide()
