@@ -2,7 +2,43 @@ from __future__ import annotations
 
 import shiboken6 as sip
 from PySide6.QtCore import QPoint, QPointF, QRect
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QWidget
+
+
+def hide_magnifier_settings_flyout(widget, *, clear_focus: bool = False) -> None:
+    """Dismiss the tab's magnifier settings flyout and its declared nav region."""
+    try:
+        flyout = getattr(widget, "magnifier_settings_flyout", None)
+        if flyout is None:
+            return
+        try:
+            visible = bool(flyout.isVisible())
+        except RuntimeError:
+            return
+        if not visible and getattr(flyout, "_nav_handle", None) is None:
+            return
+        controller = getattr(widget, "_magnifier_settings_hover", None)
+        hide_now = getattr(controller, "_hide_immediately", None)
+        if callable(hide_now):
+            hide_now()
+        try:
+            visible = bool(flyout.isVisible())
+        except RuntimeError:
+            return
+        if visible or getattr(flyout, "_nav_handle", None) is not None:
+            flyout.hide()
+        if clear_focus:
+            focused = QApplication.focusWidget()
+            if isinstance(focused, QWidget) and widget is not None:
+                try:
+                    if focused is widget or widget.isAncestorOf(focused):
+                        focused.clearFocus()
+                except RuntimeError:
+                    pass
+    except RuntimeError:
+        pass
+    except Exception:
+        pass
 
 
 class ImageComparePopupClosing:
@@ -39,6 +75,7 @@ class ImageComparePopupClosing:
                 self.manager.panel_instances.hide()
         except Exception:
             pass
+        hide_magnifier_settings_flyout(self.widget)
 
     def has_focus_inside(self, new_widget) -> bool:
         host = self.manager.host

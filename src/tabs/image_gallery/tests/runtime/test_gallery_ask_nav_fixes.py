@@ -164,3 +164,53 @@ def test_flyout_canonical_layer_owns_question_field_and_escape_restores(qtbot) -
         scroll_handle.unregister()
     grid_handle.unregister()
     undeclare(widget._grid_view)
+
+
+def test_scroll_region_declared_before_page_is_shown(qtbot) -> None:
+    """Real activation order declares nav regions before the page is visible.
+
+    ``ImageGalleryTab.on_activated`` calls ``_register_nav_section`` on the
+    page switch before ``scroll_area.isVisible()`` becomes True, so gating the
+    scroll region on visibility dropped it for the whole session.
+    """
+    w = ImageGalleryWidget()
+    qtbot.addWidget(w)
+    w.resize(1000, 700)
+    items = [
+        GalleryItem(path=Path(f"/gallery/late_show{i}.png"), mtime_ns=i + 1)
+        for i in range(20)
+    ]
+    w.rebuild_grid(items)
+    gv = w._grid_view
+    assert not gv.scroll_area.isVisible()
+
+    handle = declare_grid_navigation(gv)
+    try:
+        assert gv._nav_scroll_section is not None
+
+        w.show()
+        qtbot.waitExposed(w)
+        QTest.qWait(20)
+        assert widget_owner_node(gv.scroll_area) is not None
+        assert widget_region_id(gv.scroll_area) == "image-gallery-grid-scroll"
+        first = gv.card_for(items[0].path)
+        last = gv.card_for(items[-1].path)
+        assert first is not None and last is not None
+
+        gv.scroll_area.setFocus(Qt.FocusReason.MouseFocusReason)
+        QTest.qWait(10)
+        QTest.keyClick(gv.scroll_area, Qt.Key.Key_Down)
+        QTest.qWait(20)
+        assert gv.focused_card() is last
+
+        gv.scroll_area.setFocus(Qt.FocusReason.MouseFocusReason)
+        QTest.qWait(10)
+        QTest.keyClick(gv.scroll_area, Qt.Key.Key_Up)
+        QTest.qWait(20)
+        assert gv.focused_card() is first
+    finally:
+        scroll_handle = getattr(gv, "_nav_scroll_section", None)
+        if scroll_handle is not None:
+            scroll_handle.unregister()
+        handle.unregister()
+        undeclare(gv)
