@@ -21,7 +21,6 @@ from PySide6.QtWidgets import QWidget
 from sli_ui_toolkit.managers import scaled_px
 from sli_ui_toolkit.widgets import BaseFlyout
 
-from tabs.image_gallery.ui import ask_nav
 from tabs.image_gallery.ui.ask_ai_grip import AskAiResizeGrip
 from tabs.image_gallery.ui.ask_surface import (
     HISTORY_LIMIT,
@@ -59,6 +58,7 @@ class AskAiFlyout(BaseFlyout):
         surface = self._surface
         if surface is None:
             return super()._navigation_layer_regions()
+        ask_nav.mark_layer_owner(self)
         return ask_nav.layer_regions(self, surface)
 
     def __init__(self, parent: QWidget) -> None:
@@ -349,8 +349,6 @@ class AskAiFlyout(BaseFlyout):
                 self.show_aligned(anchor)
             except Exception:
                 pass
-        # Register the surface's rows as a navigation section while visible.
-        ask_nav.register(self, surface)
         self._relayout()
 
     def reshow(self, anchor: QWidget) -> None:
@@ -376,9 +374,6 @@ class AskAiFlyout(BaseFlyout):
                 self.show_aligned(anchor, grab_focus=False)
             except Exception:
                 pass
-        surface = self._surface
-        if surface is not None:
-            ask_nav.register(self, surface)
 
     def restore_focus_on_hide(self) -> bool:
         return False
@@ -517,6 +512,8 @@ class AskAiFlyout(BaseFlyout):
         surface = getattr(self, "_surface", None)
         if surface is not None:
             surface.persist_draft()
+        from tabs.image_gallery.ui import ask_nav
+
         ask_nav.unregister(self)
         try:
             self.closed.emit()
