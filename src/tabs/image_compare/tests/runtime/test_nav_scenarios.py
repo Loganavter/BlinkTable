@@ -89,6 +89,7 @@ def _build_ic_page(qtbot, qapp):
 def test_image_compare_canvas_click_arrows_scenario(qtbot, qapp):
     page, ui, handle = _build_ic_page(qtbot, qapp)
     try:
+        assert ui.edit_layout_widget.isHidden()
         outcome = nav_scenarios.run_image_compare_canvas_scenario(
             qapp, page, ui, Qt, QTest
         )
