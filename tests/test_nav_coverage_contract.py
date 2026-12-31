@@ -108,38 +108,36 @@ def _manager():
     return NavigationManager.get_instance()
 
 
-def _section_pairs() -> list[tuple[object, object]]:
-    """Live ``(owner, section)`` pairs, preferring a public accessor if added."""
+def registered_sections_of(window: QWidget) -> list[object]:
+    """Canonical layers whose controls claim widgets in *window*'s subtree."""
+    from core.nav_surfaces import iter_node_controls
+
     manager = _manager()
-    accessor = getattr(manager, "sections", None)
-    if callable(accessor):
-        try:
-            return list(accessor())
-        except Exception:
-            return []
+    out: list[object] = []
     try:
-        return list(getattr(manager, "_sections", None) or ())
+        layers = list(manager.layers)
     except Exception:
         return []
-
-
-def registered_sections_of(window: QWidget) -> list[object]:
-    """Sections registered for *window*'s own subtree.
-
-    A section belongs to the window when its owner is the window itself or a
-    descendant of it (dialog rows, overlay sections, a dialog title bar). A
-    section registered on an ancestor belongs to that ancestor's window and is
-    deliberately not borrowed here.
-    """
-    out: list[object] = []
-    for owner, spec in _section_pairs():
+    for node in layers:
+        owner = getattr(node, "owner", None)
         try:
             if owner is window or (
                 isinstance(owner, QWidget) and window.isAncestorOf(owner)
             ):
-                out.append(spec)
-        except RuntimeError:  # C++ owner already destroyed mid-iteration
+                out.append(node)
+                continue
+        except RuntimeError:
             continue
+        for _region, control in iter_node_controls(node):
+            target = control.widget
+            try:
+                if target is window or (
+                    isinstance(target, QWidget) and window.isAncestorOf(target)
+                ):
+                    out.append(node)
+                    break
+            except RuntimeError:
+                continue
     return out
 
 
@@ -159,12 +157,20 @@ def _is_interactive(window: QWidget, widget: QWidget) -> bool:
 
 
 def _owned(sections: list[object], widget: QWidget) -> bool:
-    for spec in sections:
-        try:
-            if callable(getattr(spec, "owns", None)) and spec.owns(widget):
-                return True
-        except Exception:
-            continue
+    from core.nav_surfaces import widget_owner_node
+
+    if widget_owner_node(widget) is not None:
+        return True
+    from core.nav_surfaces import iter_node_controls
+
+    for node in sections:
+        for _region, control in iter_node_controls(node):
+            target = control.widget
+            try:
+                if target is widget or target.isAncestorOf(widget):
+                    return True
+            except RuntimeError:
+                continue
     return False
 
 
@@ -622,25 +628,17 @@ class _SyntheticWindow(QWidget):
     """A registered window with no production sections of its own."""
 
 
-class _OwnsOne:
-    """Minimal NavigationSection double owning exactly one widget."""
+def _declare_owned_control(window: QWidget, target: QWidget):
+    """Declare a canonical region owning exactly *target*."""
+    from core.nav_surfaces import declare_rows_surface
 
-    def __init__(self, target: QWidget) -> None:
-        self._target = target
-
-    def owns(self, widget: QWidget) -> bool:
-        return widget is self._target
-
-    def navigate(self, key: int, widget: QWidget) -> bool:
-        return False
-
-    def focus_first(self, ref_x=None, *, reason: Qt.FocusReason) -> bool:
-        self._target.setFocus(reason)
-        return True
-
-    def focus_last(self, ref_x=None, *, reason: Qt.FocusReason) -> bool:
-        self._target.setFocus(reason)
-        return True
+    return declare_rows_surface(
+        window,
+        [[target]],
+        tag="synthetic-rows",
+        mode="explicit",
+        root=window,
+    )
 
 
 def _synthetic_window() -> tuple[_SyntheticWindow, QWidget]:
@@ -674,18 +672,16 @@ def test_contract_flags_and_names_a_synthetic_orphan() -> None:
 def test_contract_accepts_the_same_window_when_a_section_owns_the_control() -> None:
     """The identical widget tree passes once a section claims the control."""
     window, child = _synthetic_window()
-    section = _OwnsOne(child)
-    manager = _manager()
-    manager.register(window, section)
+    handle = _declare_owned_control(window, child)
     try:
         audit = audit_window(window, {})
         assert not audit.violations, (
-            "a section owning the control must make the audit pass: "
+            "a canonical region owning the control must make the audit pass: "
             f"{audit.violations}"
         )
         assert audit.owned == 1
     finally:
-        manager.unregister(window)
+        handle.unregister()
         _close(window)
 
 
@@ -726,14 +722,12 @@ def test_whole_window_exemption_ratchets_once_a_section_appears() -> None:
         assert not audit.violations
         assert key in audit.live_keys
 
-        manager = _manager()
-        section = _OwnsOne(child)
-        manager.register(window, section)
+        handle = _declare_owned_control(window, child)
         try:
             after = audit_window(window, allowlist)
             assert after.violations, (
                 "a whole-window exemption must stop applying once the window "
-                "registers a section (the ratchet)"
+                "declares a navigation region (the ratchet)"
             )
             assert any(
                 "synthetic_unowned_after_section" in line
@@ -741,6 +735,6 @@ def test_whole_window_exemption_ratchets_once_a_section_appears() -> None:
             ), after.violations
             assert key not in after.live_keys
         finally:
-            manager.unregister(window)
+            handle.unregister()
     finally:
         _close(window)

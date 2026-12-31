@@ -109,6 +109,9 @@
     "src/ui/focus_debug.py": {
       "justification": "Dev-only window-state debug filter (focus-debug tooling)."
     },
+    "src/core/nav_surfaces.py": {
+      "justification": "Canonical navigation extension bridge: single idempotent app filter installed last so boundary Up/Down enters a visible linked side-extension (colour picker / value pill) after the legacy section graph was removed."
+    },
     "src/ui/main_window/startup.py": {
       "justification": "Main-window EventHandler on app + window (host shell input routing)."
     },

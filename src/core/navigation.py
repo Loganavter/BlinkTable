@@ -1,9 +1,19 @@
-"""Re-export ``NavigationManager`` and ``NavigationSection`` from the toolkit.
+"""Re-export the canonical toolkit navigation API."""
 
-Application-specific section implementations live in
-``navigation_sections``.
-"""
+from sli_ui_toolkit.managers import (
+    ControlCapability,
+    NavigationControl,
+    NavigationManager,
+    NavigationNode,
+    NavigationRegion,
+    declare_control_capabilities,
+)
 
-from sli_ui_toolkit.managers import NavigationManager, NavigationSection
-
-__all__ = ["NavigationManager", "NavigationSection"]
+__all__ = [
+    "ControlCapability",
+    "NavigationControl",
+    "NavigationManager",
+    "NavigationNode",
+    "NavigationRegion",
+    "declare_control_capabilities",
+]

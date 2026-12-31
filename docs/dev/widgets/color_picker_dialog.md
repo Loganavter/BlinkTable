@@ -35,18 +35,17 @@ clicks, `finished` on close.
 
 ## Keyboard
 
-The dialog registers one `ToolbarRowsSection` (`tag="color-picker"`) over four
-rows in visual order: SV/hue/alpha picker, value fields, recents chips, action
-buttons. Chips are `StrongFocus` and paint the toolkit focus ring;
+The dialog declares one canonical rows region (`tag="color-picker"`) over
+four visual groups: SV/hue/alpha picker, value fields, recents chip grid,
+action buttons. Chips are `StrongFocus` and paint the toolkit focus ring;
 `Enter`/`Space` on a chip applies that colour (the same signal a click
 emits), and `Enter` on OK accepts. `Esc` (or OK / Cancel / close) returns
 focus to the opener — `opener=` when the caller passes it (e.g.
 `ColorSwatch`), otherwise the widget that was focused when the dialog opened.
 
-The SV square is `StrongFocus` (so the row walk reaches it) but, being a 2D
-surface with no single row/column axis, it does not consume bare arrows: the
-section keeps them for the ring walk and the colour never changes. `Enter`
-enters its explicit value-edit mode (`is_editing()` — the toolkit's value-edit
+The SV square is `StrongFocus` (so the row walk reaches it) and declares the
+canonical `VALUE_EDIT` capability: bare arrows walk the picker rows and never
+change the colour, while `Enter` enters its explicit value-edit mode (`is_editing()` — the toolkit's value-edit
 contract): arrows and `W`/`A`/`S`/`D` move the crosshair (`W`/`S` = value,
 `A`/`D` = saturation), `Enter` commits and leaves the mode, `Esc` reverts to
 the saturation/value captured on entry. The keyboard-focus ring is the

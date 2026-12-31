@@ -404,13 +404,15 @@ def test_manager_applies_its_surface_policy_over_the_global_popup_default(
 
     Falsification (live report 2026-10-22): ``ContextMenuManager`` computed
     ``rmb_context_menu_surface()`` (``in_window``) and dropped it on the floor —
-    ``ContextMenu(...)`` used the toolkit global default, which the app
-    bootstrap sets to ``popup`` (``ui/icon_manager.py``). Every manager menu —
-    including the help text menu — therefore became a native ``Qt.Popup``
-    parented to its top-level, the documented Wayland compositing break
-    (``inv-2026-10-06-ql-rhi-menu-first``): the host window's frame/alpha
-    degrades and resizing slows down after the first menu. Before the fix this
-    test sees ``_surface == "popup"`` and ``isWindow() is True``.
+    ``ContextMenu(...)`` fell through to the toolkit global surface. With an
+    explicit ``popup`` global override, every manager menu — including the help
+    text menu — became a native ``Qt.Popup`` parented to its top-level, the
+    documented Wayland compositing break (``inv-2026-10-06-ql-rhi-menu-first``):
+    the host window's frame/alpha degrades and resizing slows down after the
+    first menu. Before the fix this test sees ``_surface == "popup"`` and
+    ``isWindow() is True``. Production bootstrap now leaves the canonical
+    ``in_window`` default untouched; this test forces the override explicitly
+    to keep proving manager precedence.
     """
     from PySide6.QtCore import QPoint
 
@@ -418,26 +420,61 @@ def test_manager_applies_its_surface_policy_over_the_global_popup_default(
 
     from ui.context_menu.manager import ContextMenuManager, rmb_context_menu_surface
 
-    # The app bootstrap value (ui/icon_manager.py::configure_toolkit).
-    tk_config.configure_toolkit(context_menu_surface="popup")
-    assert tk_config.get_context_menu_surface() == "popup"
-    assert rmb_context_menu_surface() == "in_window"
+    previous_surface = tk_config.get_context_menu_surface()
+    try:
+        tk_config.configure_toolkit(context_menu_surface="popup")
+        assert tk_config.get_context_menu_surface() == "popup"
+        assert rmb_context_menu_surface() == "in_window"
 
-    parent = QWidget()
-    parent.resize(500, 400)
-    qtbot.addWidget(parent)
-    parent.show()
-    qtbot.waitExposed(parent)
+        parent = QWidget()
+        parent.resize(500, 400)
+        qtbot.addWidget(parent)
+        parent.show()
+        qtbot.waitExposed(parent)
 
-    manager = ContextMenuManager()
-    menu = manager.open_entries(
-        source_widget=parent,
-        global_pos=QPoint(40, 40),
-        entries=(ContextMenuAction("a", "A"),),
-        key="surface-policy",
-    )
-    assert menu is not None
-    assert menu._surface == "in_window"
-    assert menu.isWindow() is False
-    assert menu._logical_parent is parent
-    menu.hide()
+        manager = ContextMenuManager()
+        menu = manager.open_entries(
+            source_widget=parent,
+            global_pos=QPoint(40, 40),
+            entries=(ContextMenuAction("a", "A"),),
+            key="surface-policy",
+        )
+        assert menu is not None
+        assert menu._surface == "in_window"
+        assert menu.isWindow() is False
+        assert menu._logical_parent is parent
+        menu.hide()
+    finally:
+        tk_config.configure_toolkit(context_menu_surface=previous_surface)
+
+
+def test_production_bootstrap_keeps_canonical_in_window_surface(qapp):
+    """Host bootstrap must not opt into the obsolete global ``popup`` surface."""
+    import ast
+    import importlib
+    from pathlib import Path
+
+    from sli_ui_toolkit import config as tk_config
+
+    src_root = Path(__file__).resolve().parents[1] / "src"
+    offenders: list[str] = []
+    for path in src_root.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = getattr(func, "attr", getattr(func, "id", ""))
+            if name != "configure_toolkit":
+                continue
+            for kw in node.keywords:
+                if kw.arg == "context_menu_surface" and isinstance(
+                    kw.value, ast.Constant
+                ) and kw.value.value == "popup":
+                    offenders.append(f"{path.relative_to(src_root)}:{node.lineno}")
+    assert not offenders, f"production global popup opt-ins remain: {offenders}"
+
+    import ui.icon_manager
+
+    importlib.reload(ui.icon_manager)
+    assert tk_config.get_context_menu_surface() == "in_window"

@@ -4,10 +4,12 @@ Symptom (owner, live 2026-10-19): with the colour button focused and the
 non-modal picker open, Down left the ring in the host toolbar. The picker's own
 row section was registered and fully walkable once entered
 (``test_color_picker_navigation.py``) — that half was never broken. What was
-missing is the handoff: ``ToolbarRowsSection`` only enters a *linked*
-continuation (``NavigationManager.extension_for(focused, "below")`` →
-``extension.focus_first_child()``), so an opener with no link and a dialog with
-no ``focus_first_child`` left Down declining on the toolbar's last row.
+missing is the handoff: entering a *linked* continuation requires
+``NavigationManager.extension_for(focused, "below")`` →
+``extension.focus_first_child()`` at the opener's boundary row, so an opener with
+no link and a dialog with no ``focus_first_child`` left Down declining on the
+toolbar's last row. Canonical layers no longer walk that link themselves; the
+host's ``core.nav_surfaces._ExtensionBridge`` restores the boundary hand-off.
 
 Falsification (run during this change, recorded): against the pre-change graph
 — ``NavigationManager.link(opener, dialog, "below")`` removed and
@@ -18,10 +20,10 @@ opener and the dialog's focus widget untouched. The same run keeps every
 dialog-row test in ``test_color_picker_navigation.py`` green (16/16), which is
 the proof the failure is the entry seam and not the rows.
 
-Real widgets, a real host-window section graph and real ``QTest`` presses
+Real widgets, a canonical host navigation region and real ``QTest`` presses
 throughout, so the app-wide ``NavigationManager`` filter decides — the same
 idiom ``test_scroll_value_button_keyboard_flyout.py`` uses for the
-anchor→pill handoff. No bespoke key filter exists on either side.
+anchor→pill handoff.
 """
 
 from __future__ import annotations
@@ -36,7 +38,9 @@ from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget
 
-from sli_ui_toolkit.managers import NavigationManager, declare_navigation_rows
+from sli_ui_toolkit.managers import NavigationManager
+
+from core.nav_surfaces import declare_rows_surface, undeclare
 from ui.widgets.color import ColorPickerDialog, ColorSwatch, RecentColorsStore
 
 
@@ -75,11 +79,11 @@ def picker_host(qtbot):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    declare_navigation_rows(host, [row], tag="picker-entry-test")
+    declare_rows_surface(host, ([swatch],), tag="picker-entry-test", mode="explicit")
     try:
         yield host, row, swatch
     finally:
-        NavigationManager.get_instance().unregister(host)
+        undeclare(host)
 
 
 def _kbd_focus(widget: QWidget) -> None:
@@ -135,7 +139,7 @@ def test_picker_is_linked_below_its_opener(qapp, picker_host, store):
             "(a linked dialog without it is skipped)"
         )
     finally:
-        NavigationManager.get_instance().unregister(dialog)
+        undeclare(dialog)
         dialog.deleteLater()
 
 
@@ -162,7 +166,7 @@ def test_down_from_the_opener_enters_the_picker(qapp, picker_host, store):
         )
         assert dialog._picker_container.isAncestorOf(dialog.focusWidget())
     finally:
-        NavigationManager.get_instance().unregister(dialog)
+        undeclare(dialog)
         dialog.deleteLater()
 
 
@@ -188,7 +192,7 @@ def test_entered_picker_owns_the_keyboard(qapp, picker_host, store):
             "the next Down must walk the picker's own rows, not the host's"
         )
     finally:
-        NavigationManager.get_instance().unregister(dialog)
+        undeclare(dialog)
         dialog.deleteLater()
 
 
@@ -223,5 +227,5 @@ def test_escape_from_the_entered_picker_returns_to_the_opener(
             "a closed picker must not stay enterable"
         )
     finally:
-        manager.unregister(dialog)
+        undeclare(dialog)
         dialog.deleteLater()

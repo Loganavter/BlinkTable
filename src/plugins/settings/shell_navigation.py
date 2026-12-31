@@ -1,58 +1,62 @@
-"""Keyboard navigation for the Settings dialog shell (search + action bar).
+"""Canonical navigation declarations for the Settings dialog shell.
 
-Each settings *page* registers its own row section (``nav_rows.py``) and the
-sidebar list registers an ``IconListNavSection``.  Two shell regions were
-owned by no section, so arrows pressed on them did nothing and the controls
-had no keyboard entry:
+Regions on the dialog's base surface in visual order:
 
-* the **search field** — in the sidebar header host, above the sidebar list;
-* the **action bar** (OK / Cancel) — below the content pages.
+* search field (priority -90) — above the sidebar and pages;
+* sidebar list and the active page (priority -20 / -10);
+* action bar OK / Cancel (priority 100) — below the content pages.
 
-The shell registers one small row section per region.  Registration order is
-the order ``NavigationManager`` walks sections along (its neighbour hand-off
-on an Up/Down edge), so the search section is registered before the pages and
-the action bar after them: Up from the first sidebar row lands on the search
-field, Down from the last page row lands on OK/Cancel.
-
-The dialog's CSD title bar (the Help-menu trigger) is owned by a
-``TitleBarNavigationSection`` author: the toolkit ``CustomTitleBar`` keeps its
-own Left/Right focus handling; this section only adds the Up/Down hand-off.
+Title bar is declared by ``register_dialog_title_bar_navigation``.
 """
 
 from __future__ import annotations
 
 from PySide6.QtWidgets import QWidget
 
-from sli_ui_toolkit.managers import NavigationManager, ToolbarRowsSection
-
 
 def register_title_bar_navigation(dialog) -> None:
-    """Own the CSD title bar (idempotent)."""
+    """Declare the CSD title bar region (idempotent)."""
     title_bar = getattr(dialog, "_csd_title_bar", None)
-    if title_bar is None or getattr(dialog, "_title_bar_nav_section", None) is not None:
+    if title_bar is None or getattr(dialog, "_title_bar_nav_handle", None) is not None:
         return
-    from ui.main_window.title_bar_navigation import TitleBarNavigationSection
+    from shared_toolkit.ui.decorate_dialog import register_dialog_title_bar_navigation
 
-    section = TitleBarNavigationSection(title_bar)
-    dialog._title_bar_nav_section = section
-    NavigationManager.get_instance().register(title_bar, section)
+    register_dialog_title_bar_navigation(dialog)
 
 
 def register_search_navigation(dialog) -> None:
-    """Own the search field (idempotent). Registered before the pages."""
+    """Declare the search field region (idempotent)."""
     host = getattr(dialog, "search_header_host", None)
-    if host is None or getattr(dialog, "_search_nav_section", None) is not None:
+    if host is None or getattr(dialog, "_search_nav_handle", None) is not None:
         return
-    section = ToolbarRowsSection(lambda: [host], tag="settings-search")
-    dialog._search_nav_section = section
-    NavigationManager.get_instance().register(host, section)
+    from core.nav_surfaces import declare_rows_surface
+
+    handle = declare_rows_surface(
+        host,
+        lambda: [host],
+        tag="settings-search",
+        mode="containers",
+        root=dialog,
+        priority=-90,
+    )
+    dialog._search_nav_handle = handle
+    dialog._search_nav_section = handle
 
 
 def register_action_bar_navigation(dialog) -> None:
-    """Own the OK/Cancel action bar (idempotent). Registered after the pages."""
+    """Declare the OK/Cancel action bar region (idempotent)."""
     bar = getattr(dialog, "action_bar", None)
-    if bar is None or getattr(dialog, "_action_bar_nav_section", None) is not None:
+    if bar is None or getattr(dialog, "_action_bar_nav_handle", None) is not None:
         return
-    section = ToolbarRowsSection(lambda: [bar], tag="settings-actions")
-    dialog._action_bar_nav_section = section
-    NavigationManager.get_instance().register(bar, section)
+    from core.nav_surfaces import declare_rows_surface
+
+    handle = declare_rows_surface(
+        bar,
+        lambda: [bar],
+        tag="settings-actions",
+        mode="containers",
+        root=dialog,
+        priority=100,
+    )
+    dialog._action_bar_nav_handle = handle
+    dialog._action_bar_nav_section = handle

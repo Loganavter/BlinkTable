@@ -73,6 +73,11 @@ from tabs.image_gallery.ui.quick_look.overlay_parts import (
 class QuickLookOverlay(TopLevelInWindowOverlay):
     """S4 quick look overlay — two-panel layout. Thin owner."""
 
+    def _navigation_layer_regions(self):
+        from tabs.image_gallery.ui.quick_look import nav_section as _nav
+
+        return _nav.layer_regions(self)
+
     compareRequested = Signal(object)
     rejectToggled = Signal(object)
     setSource = Signal(object)
@@ -288,7 +293,7 @@ class QuickLookOverlay(TopLevelInWindowOverlay):
         _populate_parts._walk(self, delta)
 
     # -- strip navigation (toolkit rows section; quick_look/nav_section.py) --
-    # The section is a plain ToolbarRowsSection over [strip_row, action_bar]:
+    # The canonical layer rows are [close, strip_row, action_bar]:
     # no cursor index, no zone memory, no painted marker, no keyPressEvent
     # fallback here (the focused Button activates itself).
 

@@ -544,6 +544,12 @@ class CleanReviewOverlay(TopLevelInWindowOverlay):
     cleaned = Signal(list)
     dismissed = Signal()  # shadow TopLevelInWindowOverlay.dismissed for compat
 
+
+    def _navigation_layer_regions(self):
+        from tabs.image_gallery.ui.clean_review import nav_section as _nav
+
+        return _nav.layer_regions(self)
+
     def __init__(self, parent: QWidget, owner=None, *, translate=None) -> None:
         # Quick Look parity: veil click + Esc close, minimize/deactivate
         # stays pinned (WindowDeactivate fires on minimize — with True the
@@ -1249,21 +1255,7 @@ class CleanReviewOverlay(TopLevelInWindowOverlay):
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         try:
-            key = event.key()
-            # The navigation manager leaves horizontal arrows to the focused
-            # widget (clean_review/nav_section.py keeps ``extra_keys`` empty);
-            # re-deliver them to the row section so ←/→ still walk the strip
-            # and the action bar. The section stays the single row owner.
-            if key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
-                from tabs.image_gallery.ui.clean_review import nav_section
-
-                section = nav_section.section_of(self)
-                if section is not None:
-                    focused = nav_section.focused_widget(self) or self
-                    if section.navigate(key, focused):
-                        event.accept()
-                        return
-            if key == Qt.Key.Key_Escape:
+            if event.key() == Qt.Key.Key_Escape:
                 self.hide()
                 event.accept()
                 return

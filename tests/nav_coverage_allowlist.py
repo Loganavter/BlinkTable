@@ -39,45 +39,6 @@ from __future__ import annotations
 WINDOW_PREFIX = "window:"
 
 #: ``key -> written reason``. Keep entries sorted by key.
-NAV_COVERAGE_ALLOWLIST: dict[str, str] = {
-    "QuickLookOverlay:quicklook_next": (
-        "deliberately NoFocus click-only duplicate of the strip's keyboard "
-        "cursor: the › circle (src/tabs/image_gallery/ui/quick_look/"
-        "overlay_build/build.py:360) moves the same filmstrip cursor as "
-        "Right-arrow, which QuickLookNavSection already owns. It is a pointer "
-        "affordance, not a keyboard-reachable control."
-    ),
-    "QuickLookOverlay:quicklook_prev": (
-        "deliberately NoFocus click-only duplicate of the strip's keyboard "
-        "cursor: the ‹ circle (src/tabs/image_gallery/ui/quick_look/"
-        "overlay_build/build.py:191) moves the same filmstrip cursor as "
-        "Left-arrow, which QuickLookNavSection already owns. It is a pointer "
-        "affordance, not a keyboard-reachable control."
-    ),
-    "QuickLookOverlay:quicklook_source_inset_pix": (
-        "deliberately NoFocus informational caption thumbnail with no "
-        "activation action (setFocusPolicy(NoFocus) at "
-        "src/tabs/image_gallery/ui/quick_look/overlay_build/build.py:345); the "
-        "SOURCE image itself is the preview, so the inset has no keyboard "
-        "contract of its own."
-    ),
-    "UnifiedListPicker:ListPanel": (
-        "deliberately outside the app section graph: since toolkit 1fdd998 "
-        "ListPanel is a keyboard-owning container (StrongFocus) whose own "
-        "keyPressEvent walks its live rows with Up/Down/Home/End/PageUp/PageDown "
-        "and Enter/Space. UnifiedListNavSection deliberately owns only live row "
-        "cells for the 2D cross-panel model, so NavigationManager leaves arrow "
-        "keys to the panel's native handler."
-    ),
-    "UnifiedListPicker:OverlayScrollArea": (
-        "the two list panels' scroll viewports inherit QAbstractScrollArea's "
-        "StrongFocus but are containers, not controls: UnifiedListNavSection "
-        "deliberately owns only live row cells "
-        "(src/ui/widgets/unified_list_picker/nav.py:234) and scrolls the "
-        "viewport itself while walking rows. New finding F1 — a focus stop "
-        "outside the row model; a follow-up should pin NoFocus or teach the "
-        "section to own the viewport."
-    ),
-}
+NAV_COVERAGE_ALLOWLIST: dict[str, str] = {}
 
 __all__ = ["NAV_COVERAGE_ALLOWLIST", "WINDOW_PREFIX"]

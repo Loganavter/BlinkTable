@@ -53,7 +53,7 @@ edit mode.
 
 This is a deliberate exception to the app-wide Enter-to-edit contract
 (the internal keyboard-navigation notes, §15): `is_editing()` always returns `False`, so
-`ToolbarRowsSection` keeps handing every arrow to ring navigation. The
+the canonical navigation rows keep handing every arrow to ring navigation. The
 keyboard value path is the wheel and `Left`/`Right` inside the `Up` pill. The
 contract registry (`tests/runtime/test_value_control_edit_contract.py`) marks
 this control `enter_edit=False` with the reason, and a guard keeps that

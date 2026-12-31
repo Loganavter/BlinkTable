@@ -1,26 +1,37 @@
-"""Keyboard navigation for the Image-properties dialog.
+"""Canonical keyboard navigation for the Image-properties dialog.
 
-The dialog had **no** navigation section: arrow keys did nothing and the
-``NavigationManager`` had no owner for the window.  It is a read-only document
-canvas plus one action row (Copy all / Close), so registering the toolkit's
-zero-config ``AutoNavigationSection`` over the whole dialog owns every
-``StrongFocus`` control — the action row, the document surface and the CSD
-title bar's Help-menu trigger.  Same shape as the Help dialog, which treats
-its document view as an owned content target.
-
-Registered once on construction; the manager's own ``destroyed`` hook drops
-the section when the dialog is torn down.
+The dialog is a read-only document canvas plus one action row.  Its whole
+dialog subtree is declared as one canonical auto-scan region on the dialog's
+base surface; the toolkit owns key routing and focus reveal.
 """
 
 from __future__ import annotations
 
-from sli_ui_toolkit.managers import AutoNavigationSection, NavigationManager
+from PySide6.QtWidgets import QDialog
 
 
 def register_image_properties_navigation(dialog) -> None:
-    """Register the dialog's auto row section (idempotent)."""
-    if getattr(dialog, "_image_properties_nav_section", None) is not None:
+    """Declare the dialog's auto-scan region (idempotent)."""
+    if getattr(dialog, "_image_properties_nav_handle", None) is not None:
         return
-    section = AutoNavigationSection(dialog, tag="image-properties")
-    dialog._image_properties_nav_section = section
-    NavigationManager.get_instance().register(dialog, section)
+    from core.nav_surfaces import declare_auto_surface
+
+    on_escape = None
+    if isinstance(dialog, QDialog):
+        def _escape() -> bool:
+            try:
+                if dialog.isVisible():
+                    dialog.reject()
+                    return True
+            except RuntimeError:
+                return False
+            return False
+        on_escape = _escape
+    handle = declare_auto_surface(
+        dialog,
+        tag="image-properties",
+        root=dialog,
+        on_escape=on_escape,
+    )
+    dialog._image_properties_nav_handle = handle
+    dialog._image_properties_nav_section = handle

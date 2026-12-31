@@ -1,31 +1,9 @@
 """The live keyboard-navigation model for the control channel (read side).
 
-The app's keyboard cursor is **not** ``QApplication.focusWidget()``. Arrow keys
-belong to ``sli_ui_toolkit``'s ``NavigationManager``, which keeps an ordered list
-of *sections* (title bar → tab strip → session picker → a tab's toolbar/grid
-rows) and hands a key to the section whose ``owns()`` accepts the focused
-widget, delegating across section boundaries on a boundary key. Whole surfaces
-(the Quick Look overlay, flyouts) instead handle keys in their own
-``keyPressEvent`` and belong to no section at all — invisible to every Qt-level
-read of focus.
-
-``press_keys`` therefore cannot judge that model, and neither can
-``ui_elements``: this module is the read half that can. It reports what the
-model *is* over the live app:
-
-* the ordered ``sections`` (section class + owner class + ``extra_keys``);
-* the focus widget — the window's own, not only the app-wide one, because the
-  control channel drives an app that may be in the background;
-* the last keyboard-granted widget and the input modality;
-* every open in-window overlay with the children Qt *could* focus, each
-  carrying ``owned_by_section`` (``null`` = no section drives it: the honest
-  "a keyboard cannot reach this" signal) and ``keyboard_ring`` (the toolkit's
-  own cursor-visibility flag).
-
-Key *delivery* lives in :mod:`core.control.nav_keys` — reads and writes are
-separate tools, here and on the wire.
-
-Live-only, GUI-thread only (the control server dispatches there).
+Reports the canonical toolkit ``NavigationManager`` stack: ``layers`` ->
+``regions`` -> ``controls`` declared by the host and toolkit widgets.  Focus
+attribution walks canonical declared controls rather than any private legacy
+section registry.
 """
 
 from __future__ import annotations
@@ -37,7 +15,6 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from .elements.inventory import Element, collect_elements, rect_list, screen_rect_of
 
-#: Overlay children reported in one call (a Quick Look overlay owns dozens).
 MAX_OVERLAY_CHILDREN = 80
 
 
@@ -51,37 +28,58 @@ def nav_manager():
         return None
 
 
-def _sections_of(manager) -> list[tuple[Any, Any]]:
-    """Ordered ``(owner, section)`` pairs.
-
-    Prefers a public ``sections()`` accessor when the toolkit grows one and
-    falls back to the manager's own list, so the control channel never guesses
-    the navigation graph from widget types.
-    """
+def _layers(manager) -> list[Any]:
     if manager is None:
         return []
-    accessor = getattr(manager, "sections", None)
-    if callable(accessor):
-        try:
-            return [(owner, spec) for owner, spec in accessor()]
-        except Exception:
-            pass
     try:
-        return [(owner, spec) for owner, spec in (getattr(manager, "_sections", None) or ())]
+        return list(manager.layers)
     except Exception:
         return []
 
 
+def _region_controls(region) -> list[Any]:
+    from core.nav_surfaces import iter_node_controls
+
+    class _Node:
+        regions = (region,)
+
+    return [control for _region, control in iter_node_controls(_Node())]
+
+
+def _layer_controls(node) -> list[tuple[Any, Any]]:
+    from core.nav_surfaces import iter_node_controls
+
+    return iter_node_controls(node)
+
+
 def owner_of(manager, widget: QWidget | None) -> str | None:
-    """Class name of the section that owns *widget*, or ``None``."""
+    """Canonical region id whose declared controls claim *widget*, or ``None``."""
     if widget is None or manager is None:
         return None
-    for owner, spec in _sections_of(manager):
-        try:
-            if callable(getattr(spec, "owns", None)) and spec.owns(widget):
-                return type(spec).__name__
-        except Exception:
-            continue
+    for node in reversed(_layers(manager)):
+        for region, control in _layer_controls(node):
+            target = control.widget
+            try:
+                if target is widget or target.isAncestorOf(widget):
+                    rid = getattr(region, "id", None)
+                    return str(rid) if rid else str(getattr(node, "layer_id", ""))
+            except RuntimeError:
+                continue
+    return None
+
+
+def owner_layer_of(manager, widget: QWidget | None) -> str | None:
+    """Canonical layer id whose declared controls claim *widget*, or ``None``."""
+    if widget is None or manager is None:
+        return None
+    for node in reversed(_layers(manager)):
+        for _region, control in _layer_controls(node):
+            target = control.widget
+            try:
+                if target is widget or target.isAncestorOf(widget):
+                    return str(getattr(node, "layer_id", "") or getattr(node, "kind", ""))
+            except RuntimeError:
+                continue
     return None
 
 
@@ -97,12 +95,6 @@ def _focus_policy_name(widget: QWidget) -> str:
 
 
 def _keyboard_ring(widget: QWidget) -> bool | None:
-    """The toolkit's own keyboard-ring flag (``None``: not a toolkit widget).
-
-    The app draws the keyboard cursor from ``_keyboard_focus`` (see
-    ``NavigationManager``), not from Qt's ``hasFocus()`` — so this is the
-    honest "the user can see the cursor here" bit.
-    """
     try:
         flag = getattr(widget, "_keyboard_focus", None)
     except Exception:
@@ -111,7 +103,6 @@ def _keyboard_ring(widget: QWidget) -> bool | None:
 
 
 def element_map(registry: Any) -> dict[int, Element]:
-    """``id(widget)`` → its inventory element (so rows can carry element ids)."""
     try:
         collected = collect_elements(registry=registry, include_disabled=True)
     except Exception:
@@ -127,7 +118,6 @@ def widget_row(
     elements: dict[int, Element],
     manager,
 ) -> dict[str, Any] | None:
-    """One widget's honest description, or ``None`` for "nothing focused"."""
     if widget is None:
         return None
     element = elements.get(id(widget))
@@ -143,6 +133,7 @@ def widget_row(
         "element_id": element.id if element is not None else None,
         "focus_policy": _focus_policy_name(widget),
         "keyboard_ring": _keyboard_ring(widget),
+        "owned_by_layer": owner_layer_of(manager, widget),
         "owned_by_section": owner_of(manager, widget),
         "enabled": bool(element.enabled) if element is not None else None,
         "visible": bool(element.visible) if element is not None else None,
@@ -151,13 +142,6 @@ def widget_row(
 
 
 def focus_widget(window: Any) -> QWidget | None:
-    """The focus widget the app itself would act on.
-
-    The window's own ``focusWidget()`` comes first, even while that window is
-    not the compositor's active one — the control channel drives an app that may
-    be in the background, where ``QApplication.focusWidget()`` reports ``None``
-    while the app's navigation still works off the in-window focus.
-    """
     if isinstance(window, QWidget):
         try:
             child = window.focusWidget()
@@ -169,7 +153,6 @@ def focus_widget(window: Any) -> QWidget | None:
 
 
 def _focusables(root: QWidget) -> list[QWidget]:
-    """Widgets under *root* that Qt would let a Tab reach (any area, visible)."""
     out: list[QWidget] = []
     try:
         children = root.findChildren(QWidget)
@@ -195,8 +178,6 @@ def _overlays(
     manager,
     focused: QWidget | None,
 ) -> list[dict[str, Any]]:
-    """Visible in-window overlays (Quick Look, clean review, flyouts) with their
-    focusable children and whether any navigation section owns them."""
     if window is None:
         return []
     rows: list[dict[str, Any]] = []
@@ -247,36 +228,78 @@ def _modality(manager) -> dict[str, Any]:
     return payload
 
 
-def _key_names(keys) -> list[str]:
-    out: list[str] = []
-    for key in keys or ():
+def _region_row_count(region) -> int:
+    source = getattr(region, "rows", None)
+    try:
+        raw = source() if callable(source) else (source or ())
+        return len(list(raw or ()))
+    except Exception:
+        return 0
+
+
+def _layers_payload(manager, elements: dict[int, Element]) -> tuple[list[dict[str, Any]], int]:
+    out: list[dict[str, Any]] = []
+    total_controls = 0
+    for index, node in enumerate(_layers(manager)):
+        owner = getattr(node, "owner", None)
         try:
-            out.append(Qt.Key(key).name)
+            visible = bool(owner.isVisible()) if isinstance(owner, QWidget) else True
         except Exception:
-            out.append(str(key))
-    return out
+            visible = False
+        regions_payload: list[dict[str, Any]] = []
+        for region in getattr(node, "regions", ()) or ():
+            controls_payload: list[dict[str, Any]] = []
+            for control in _region_controls(region):
+                widget = getattr(control, "widget", None)
+                if not isinstance(widget, QWidget):
+                    continue
+                total_controls += 1
+                controls_payload.append(
+                    {
+                        "widget": type(widget).__name__,
+                        "object_name": widget.objectName(),
+                        "name": getattr(control, "name", None),
+                        "capabilities": sorted(
+                            str(getattr(cap, "value", cap))
+                            for cap in (getattr(control, "capabilities", ()) or ())
+                        ),
+                        "visible": bool(widget.isVisible()) if _safe(widget) else False,
+                        "enabled": bool(widget.isEnabled()) if _safe(widget) else False,
+                    }
+                )
+            regions_payload.append(
+                {
+                    "id": getattr(region, "id", None),
+                    "layout": getattr(region, "layout", "rows"),
+                    "edges": dict(getattr(region, "edges", {}) or {}),
+                    "rows": _region_row_count(region),
+                    "controls": controls_payload,
+                }
+            )
+        out.append(
+            {
+                "index": index,
+                "kind": getattr(node, "kind", "base"),
+                "layer_id": getattr(node, "layer_id", ""),
+                "owner": type(owner).__name__ if owner is not None else None,
+                "visible": visible,
+                "regions": regions_payload,
+            }
+        )
+    return out, total_controls
 
 
-def extra_keys_of(spec) -> list[str]:
-    """A section's claimed extra keys, names sorted.
+def _safe(widget: QWidget) -> bool:
+    try:
+        import shiboken6
 
-    ``NavigationSection.extra_keys`` is a *method* (the toolkit's protocol and
-    the flyout sections implement it; app sections often omit it entirely), so
-    this calls it when callable — reading it as an attribute crashed
-    ``ui_nav_state`` the first time a section that declares it was registered
-    (the Quick Look section, 2026-10-17).
-    """
-    raw = getattr(spec, "extra_keys", None)
-    if callable(raw):
-        try:
-            raw = raw()
-        except Exception:
-            raw = None
-    return sorted(_key_names(raw or ()))
+        return bool(shiboken6.isValid(widget))
+    except Exception:
+        return True
 
 
 def nav_state_payload(*, registry: Any, app: Any, window: Any) -> dict[str, Any]:
-    """The live navigation model: sections, focus, modality, open overlays."""
+    """The live canonical navigation model: layers/regions/controls, focus, modality."""
     manager = nav_manager()
     elements = element_map(registry)
     focused = focus_widget(window)
@@ -285,23 +308,19 @@ def nav_state_payload(*, registry: Any, app: Any, window: Any) -> dict[str, Any]
         last_keyboard = manager.last_keyboard_focus() if manager is not None else None
     except Exception:
         last_keyboard = None
-    sections = [
-        {
-            "index": index,
-            "section": type(spec).__name__,
-            "owner": type(owner).__name__,
-            "extra_keys": extra_keys_of(spec),
-        }
-        for index, (owner, spec) in enumerate(_sections_of(manager))
-    ]
+    layers, controls_count = _layers_payload(manager, elements)
+    owner = owner_of(manager, focused)
+    owner_layer = owner_layer_of(manager, focused)
     return {
         "source": "live",
         "modality": _modality(manager),
         "focus": widget_row(focused, elements, manager),
         "last_keyboard_focus": widget_row(last_keyboard, elements, manager),
-        "owner_section": owner_of(manager, focused),
-        "sections": sections,
-        "sections_count": len(sections),
+        "owner_layer": owner_layer,
+        "owner_section": owner,
+        "layers": layers,
+        "layers_count": len(layers),
+        "controls_count": controls_count,
         "overlays": _overlays(window, elements, manager, focused),
     }
 
@@ -309,10 +328,10 @@ def nav_state_payload(*, registry: Any, app: Any, window: Any) -> dict[str, Any]
 __all__ = [
     "MAX_OVERLAY_CHILDREN",
     "element_map",
-    "extra_keys_of",
     "focus_widget",
     "nav_manager",
     "nav_state_payload",
+    "owner_layer_of",
     "owner_of",
     "widget_row",
 ]

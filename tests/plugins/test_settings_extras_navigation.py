@@ -1,10 +1,10 @@
 """Regression: tab-contributed settings extras are reachable by keyboard.
 
-Before the NavRowBuilder migration (Phase 4 of plan_navigation_descriptor_unification),
-``build_image_perf_extras`` added widgets straight to the layout via
-``add_layout()`` — they never entered the page's nav-row list and were
-permanently unreachable by Up/Down.  This test asserts the fix: extras now
-return nav-row widgets that integrate with ``NavRowBuilder.extend()``.
+``build_image_perf_extras`` used to add widgets straight to the layout via
+``add_layout()`` — they never entered the page's navigation rows and were
+permanently unreachable by Up/Down.  Extras now return nav-row widgets that
+integrate with the canonical ``NavigationRegion``/``NavigationControl``
+declaration of the settings surface.
 """
 
 from __future__ import annotations
@@ -14,7 +14,11 @@ from unittest.mock import MagicMock
 
 from PySide6.QtWidgets import QWidget
 
-from sli_ui_toolkit.managers import NavRowBuilder
+from sli_ui_toolkit.managers import (
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+)
 from tabs.image_compare.ui.settings_performance import build_image_perf_extras
 
 
@@ -55,22 +59,37 @@ def test_extras_return_nav_rows(qtbot):
         assert isinstance(row, QWidget), f"expected QWidget, got {type(row)}"
 
 
-def test_extras_rows_integrate_with_nav_row_builder(qtbot):
-    """Rows from extras, fed into NavRowBuilder.extend(), appear in the section."""
+def test_extras_rows_integrate_with_canonical_navigation_region(qtbot):
+    """Rows from extras, declared in a canonical region, stay in visual order."""
     dialog = _make_dialog()
     p = _make_prefs()
     extra_rows = build_image_perf_extras(dialog, p)
 
-    builder = NavRowBuilder(tag="test-extras")
-    before = builder.row(QWidget())  # one row before extras
-    builder.extend(extra_rows)
-    after = builder.row(QWidget())   # one row after extras
-    section = builder.build()
-
-    section_rows = section._rows_provider()
-    # The extras rows must be sandwiched between `before` and `after`.
-    assert section_rows[0] is before
-    assert section_rows[-1] is after
-    # All extras rows appear in the section, in their original order.
-    extras_in_section = section_rows[1:-1]
-    assert extras_in_section == extra_rows
+    host = QWidget()
+    qtbot.addWidget(host)
+    before = QWidget(host)
+    after = QWidget(host)
+    row_widgets = [before, *extra_rows, after]
+    region = NavigationRegion(
+        layout="rows",
+        rows=tuple((NavigationControl(widget),) for widget in row_widgets),
+        id="test-extras",
+    )
+    manager = NavigationManager.get_instance()
+    node = manager.declare_surface(host, (region,), kind="base")
+    try:
+        declared = [
+            control.widget
+            for row in node.regions[0].rows
+            for control in (row if isinstance(row, (list, tuple)) else (row,))
+            if isinstance(control, NavigationControl)
+        ]
+        # The extras rows must be sandwiched between `before` and `after`.
+        assert declared[0] is before
+        assert declared[-1] is after
+        # All extras rows appear in the region, in their original order.
+        assert declared[1:-1] == extra_rows
+    finally:
+        host.hide()
+        host.deleteLater()
+        qtbot.wait(10)

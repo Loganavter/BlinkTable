@@ -28,7 +28,7 @@ real window).
 the app-wide value-edit contract (plan-nav-coverage-2026-10-19) unchanged —
 arrows navigate while the section focus ring is merely moving, `Enter` enters
 edit mode, arrows/WASD adjust, `Enter` commits, `Esc` reverts to the entry
-value, and `is_editing()` reports the state so `ToolbarRowsSection` only hands
+value, and `is_editing()` reports the state so the canonical navigation rows only hand
 the arrows over while editing. `tests/runtime/test_value_control_edit_contract.py`
 drives every registered app value control through these keys.
 

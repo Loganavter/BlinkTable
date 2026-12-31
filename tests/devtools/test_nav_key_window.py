@@ -120,8 +120,15 @@ class _Harness:
         for button in self.row:
             layout.addWidget(button)
         self.window.show()
-        self.section = _MainRowSection(self.row, self.window)
-        self.manager.register(self.window, self.section)
+        from core.nav_surfaces import declare_rows_surface
+
+        self.handle = declare_rows_surface(
+            self.window,
+            lambda: [[self.row[0]], [self.row[1]]],
+            tag="main-rows",
+            mode="explicit",
+            root=self.window,
+        )
         self.row[0].setFocus(Qt.FocusReason.OtherFocusReason)
 
         self.dialog: QDialog | None = None
@@ -137,17 +144,30 @@ class _Harness:
             for button in self.dialog_row:
                 dialog_layout.addWidget(button)
             self.dialog.show()
-            self.dialog_section = _DialogRowSection(self.dialog_row, self.dialog)
-            self.manager.register(self.dialog, self.dialog_section)
+            self.dialog_handle = declare_rows_surface(
+                self.dialog,
+                lambda: [[self.dialog_row[0]], [self.dialog_row[1]]],
+                tag="dialog-rows",
+                mode="explicit",
+                root=self.dialog,
+            )
             self.dialog_row[0].setFocus(Qt.FocusReason.OtherFocusReason)
         _pump(app)
 
     def close(self) -> None:
-        for surface in (self.dialog, self.window):
+        from core.nav_surfaces import undeclare
+
+        for surface, handle in (
+            (self.dialog, getattr(self, "dialog_handle", None)),
+            (self.window, self.handle),
+        ):
             if surface is None:
                 continue
             try:
-                self.manager.unregister(surface)
+                if handle is not None:
+                    handle.unregister()
+                else:
+                    undeclare(surface)
             except Exception:
                 pass
             surface.close()
@@ -173,7 +193,7 @@ def test_dialog_anchor_drives_the_dialog_window() -> None:
         assert result["window_source"] == "anchor", result["window_source"]
         assert result["window"]["widget"] == "QDialog", result["window"]
         step = result["steps"][0]
-        assert step["handled"] == "section:_DialogRowSection", step["handled"]
+        assert step["handled"] == "section:dialog-rows", step["handled"]
         assert step["focus_after"]["element_id"] == second, step["focus_after"]
         # The dialog's own cursor moved; the main window's did not.
         assert harness.dialog.focusWidget() is harness.dialog_row[1]
@@ -196,7 +216,7 @@ def test_main_window_anchor_still_reports_main_sections() -> None:
         assert result["window_source"] == "anchor", result["window_source"]
         assert result["window"]["widget"] == "QWidget", result["window"]
         step = result["steps"][0]
-        assert step["handled"] == "section:_MainRowSection", step["handled"]
+        assert step["handled"] == "section:main-rows", step["handled"]
         assert step["focus_after"]["element_id"] == second, step["focus_after"]
     finally:
         harness.close()
@@ -214,7 +234,7 @@ def test_no_anchor_keeps_the_main_window_delivery() -> None:
 
         assert result["window_source"] == "main", result["window_source"]
         assert result["window"]["widget"] == "QWidget", result["window"]
-        assert result["steps"][0]["handled"] == "section:_MainRowSection"
+        assert result["steps"][0]["handled"] == "section:main-rows"
         assert result["steps"][0]["focus_after"]["element_id"] == second
     finally:
         harness.close()

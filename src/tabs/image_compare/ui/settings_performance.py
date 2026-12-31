@@ -40,7 +40,7 @@ def build_image_perf_extras(dialog, p) -> list:
 
     The caller (``plugins/settings/pages/analysis.py`` /
     ``performance.py``) feeds the returned rows into its page's
-    ``NavRowBuilder`` so they participate in keyboard navigation — these
+    the settings row builder so they participate in keyboard navigation — these
     used to be added straight to the layout via ``add_layout()``, which
     made them permanently unreachable by Up/Down (see
     docs/legacy/plan_navigation_descriptor_unification.md §2.2).

@@ -178,12 +178,13 @@ class EventHandler(QObject):
             return True
 
         # Close visible in-window ContextMenus on Escape before the global
-        # keyboard handler consumes it — but only if no flyout section owns
-        # the focused widget (flyout sections route Escape through
-        # NavigationManager → extra_keys → keyPressEvent).
+        # keyboard handler consumes it — unless a canonical transient/modal
+        # layer is the top layer (it owns Escape).
         if event_type == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
             from sli_ui_toolkit.managers import NavigationManager
-            if not NavigationManager.get_instance().should_intercept(Qt.Key.Key_Escape):
+            _top = NavigationManager.get_instance().top_layer
+            _top_owns_escape = _top is not None and getattr(_top, "kind", "base") != "base"
+            if not _top_owns_escape:
                 from sli_ui_toolkit.ui.widgets.composite.context_menu.menu import (
                     ContextMenu,
                 )

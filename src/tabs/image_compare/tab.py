@@ -335,9 +335,9 @@ class ImageCompareTab(TabContract):
 
     def on_deactivated(self, context: TabContext) -> None:
         if self._widget is not None:
-            from core.navigation import NavigationManager
+            from tabs.host_helpers import undeclare_navigation
 
-            NavigationManager.get_instance().unregister(self._widget)
+            undeclare_navigation(self._widget)
         self._snapshot_into(context, self._active_session_id)
         self._dismiss_paste_overlays()
 
@@ -500,7 +500,7 @@ class ImageCompareTab(TabContract):
 
     def dispose(self) -> None:
         if self._widget is not None:
-            from core.navigation import NavigationManager
+            from tabs.host_helpers import undeclare_navigation
 
-            NavigationManager.get_instance().unregister(self._widget)
+            undeclare_navigation(self._widget)
         self._widget = None

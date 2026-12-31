@@ -48,12 +48,13 @@ def _run_deactivate(
             ran.append(fn)
             fn()
 
-    # Patch the manager module's local binding, not the shared QTimer class:
-    # a global singleShot patch can swallow unrelated zero-timers such as the
-    # toolkit UiMetrics coalesced flush.
-    import sli_ui_toolkit.ui.managers.flyout_manager as flyout_manager_mod
+    # S3 moved deactivate-close scheduling into canonical SurfaceManager.
+    # Patch that module's QTimer binding, not the shared QTimer class: a global
+    # singleShot patch can swallow unrelated zero-timers such as the toolkit
+    # UiMetrics coalesced flush.
+    import sli_ui_toolkit.ui.surfaces.manager as surfaces_manager_mod
 
-    monkeypatch.setattr(flyout_manager_mod, "QTimer", _StubQTimer)
+    monkeypatch.setattr(surfaces_manager_mod, "QTimer", _StubQTimer, raising=False)
 
     event = QEvent(QEvent.Type.WindowDeactivate)
     manager.eventFilter(qapp, event)

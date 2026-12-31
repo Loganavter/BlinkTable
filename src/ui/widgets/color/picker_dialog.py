@@ -11,18 +11,13 @@ representations (see ``value_format``), RGB ``SpinBox`` fields, a
 before/after preview chip and a recent-colors chip row
 (``RecentColorsRow``). Return/Enter accepts.
 
-Keyboard navigation: ``declare_navigation_rows`` registers the dialog's
-four interaction rows *by container* (``ToolbarRowsSection``), visual
-top→bottom — the SV/hue/alpha picker row (``_picker_container``), the
-value-fields row (``_fields_container``: field + format button + R/G/B/A
-spin boxes), the recent-color chips row (``_recents_row``) and the action
-buttons (``_actions_container``). Declared rows (not the zero-config
-``AutoNavigationSection``) are deliberate: the auto section claims *any*
-descendant (``owns`` is an ancestor fallback) and derives its rows from
-on-screen pixel clustering rather than the layout containers — so "every
-control is owned" was vacuous, and the walk was not tied to the dialog's
-rows. A declared row is owned iff it is one of the four, and the walk
-follows container order, not pixel clustering. The chips
+Keyboard navigation: the dialog declares one canonical rows region over
+its four interaction groups in visual top→bottom order — the SV/hue/alpha
+picker row (``_picker_container``), the value-fields row
+(``_fields_container``: field + format button + R/G/B/A spin boxes), the
+recent-color chip grid (``_recents_row`` visual rows) and the action
+buttons (``_actions_container``). The SV square declares ``VALUE_EDIT``
+and Enter enters its edit mode; the toolkit manager owns the row walk. The chips
 themselves are ``StrongFocus`` + ``FocusLayer`` ring (so Left/Right steps
 within the row); the SV square is ``StrongFocus`` too, but it stays a
 navigation stop until ``Enter`` explicitly enters its value-edit mode.
@@ -80,7 +75,7 @@ from shared_toolkit.ui.decorate_dialog import (
 )
 from shared_toolkit.ui.layout_sizing import GeometryApplyPolicy, apply_dialog_geometry
 from shared_toolkit.ui.themed_dialog import ThemedDialog
-from sli_ui_toolkit.managers import NavigationManager, declare_navigation_rows, scaled_px
+from sli_ui_toolkit.managers import NavigationManager, scaled_px
 from sli_ui_toolkit.theme import ThemeManager
 from sli_ui_toolkit.ui.managers import connect_ui_metrics
 from sli_ui_toolkit.ui.managers.ui_metrics import AXIS_FONT, AXIS_SCALE
@@ -93,10 +88,7 @@ from ui.widgets.color.recents import (
     RecentColorsStore,
     checkerboard_brush,
 )
-from ui.widgets.color.recents_nav import (
-    register_recents_grid,
-    unregister_recents_grid,
-)
+from ui.widgets.color.recents_nav import recents_rows
 from ui.widgets.color.sv_movement import KeyHoldStepper
 from ui.widgets.color.value_format import (
     ValueFormat,
@@ -293,14 +285,29 @@ class _SVSquare(QWidget):
         self.update()
 
     def is_editing(self) -> bool:
-        """Value-edit contract, duck-typed by the toolkit's navigation sections.
-
-        The section hands arrows to a control only while this returns True;
-        while False the picker row's section keeps them for the ring walk
-        (Up/Down rows, Left/Right columns). Controls without the method keep
-        the legacy always-open gate — this one deliberately closes it.
-        """
+        """Value-edit contract state (True only while Enter edit mode is active)."""
         return self._editing
+
+    def beginEdit(self) -> None:  # noqa: N802 - canonical value-edit hook
+        self._enter_edit_mode()
+
+    def commitEdit(self) -> None:  # noqa: N802 - canonical value-edit hook
+        self._leave_edit_mode(commit=True)
+
+    def revertEdit(self) -> None:  # noqa: N802 - canonical value-edit hook
+        self._leave_edit_mode(commit=False)
+
+    def adjust(self, direction: str) -> None:
+        key = {
+            "left": Qt.Key.Key_Left,
+            "right": Qt.Key.Key_Right,
+            "up": Qt.Key.Key_Up,
+            "down": Qt.Key.Key_Down,
+        }.get(str(direction))
+        if key is None:
+            return
+        self._stepper.press(key)
+        self._stepper.release(key)
 
     def _enter_edit_mode(self) -> None:
         self._editing = True
@@ -662,23 +669,42 @@ class ColorPickerDialog(ThemedDialog):
         # arrows stay the section's until Enter enters its value-edit mode —
         # see ``_SVSquare.is_editing``. The chips are StrongFocus too
         # (recents.py). See the module docstring.
-        declare_navigation_rows(
+        from core.nav_surfaces import declare_rows_surface, controls_for_container
+
+        def _picker_rows():
+            rows = []
+            from sli_ui_toolkit.managers import ControlCapability, NavigationControl
+
+            controls = [
+                NavigationControl(
+                    control.widget,
+                    capabilities={ControlCapability.VALUE_EDIT},
+                )
+                if control.widget is self._sv
+                else control
+                for control in controls_for_container(self._picker_container)
+            ]
+            if controls:
+                rows.append(controls)
+            controls = controls_for_container(self._fields_container)
+            if controls:
+                rows.append(controls)
+            rows.extend(recents_rows(self._recents_row))
+            controls = controls_for_container(self._actions_container)
+            if controls:
+                rows.append(controls)
+            return rows
+
+        self._picker_nav_handle = declare_rows_surface(
             self,
-            [
-                self._picker_container,
-                self._fields_container,
-                self._recents_row,
-                self._actions_container,
-            ],
+            _picker_rows,
             tag="color-picker",
+            mode="explicit",
+            root=self,
+            priority=0,
+            edges={"up": "consume"},
         )
-        # The recents shelf wraps its chips onto several visual rows, so the
-        # whole shelf cannot stay one linear row: swap the declared-rows
-        # section for a recents-aware one (Left/Right stay row-local, Up/Down
-        # walk the visual rows, block edges decline to the row above/below).
-        # See ``recents_nav`` for why this is a section swap and not a second
-        # registration; it is unregistered in ``done()`` below.
-        register_recents_grid(self, self._recents_row)
+        self._picker_nav_section = self._picker_nav_handle
         # The other half of the picker's keyboard navigation: registering the
         # row section only makes the dialog walkable once focus is INSIDE it.
         # A non-modal dialog owns the keyboard through the manager's extension
@@ -738,7 +764,6 @@ class ColorPickerDialog(ThemedDialog):
         # funnels through QDialog.done — drop the recents-grid section swap
         # (the dialog may be reused) and hand the keyboard back to the widget
         # that opened the picker instead of leaving focus nowhere.
-        unregister_recents_grid(self)
         unregister_dialog_title_bar_navigation(self)
         super().done(result)
         self._restore_opener_focus()
@@ -748,7 +773,7 @@ class ColorPickerDialog(ThemedDialog):
 
         A non-modal dialog that owns the keyboard must be *entered* through
         ``NavigationManager``'s extension registry: the opener's section
-        (``ToolbarRowsSection`` / ``AutoNavigationSection``) looks up
+        (canonical picker region) looks up
         ``extension_for(focused, "below")`` on Down and calls
         ``focus_first_child()`` on the linked widget. The pairing is
         registered by the dialog itself because the dialog is the only side
@@ -794,7 +819,9 @@ class ColorPickerDialog(ThemedDialog):
         except Exception:
             pass
         try:
-            if NavigationManager.get_instance().focus_section_for_owner(self):
+            from core.nav_surfaces import focus_owner
+
+            if focus_owner(self):
                 return True
         except Exception:
             pass
@@ -939,8 +966,8 @@ class ColorPickerDialog(ThemedDialog):
         root.setSpacing(0)
 
         # Row containers (not bare layouts) so each interaction band is one
-        # widget: ``declare_navigation_rows`` in __init__ registers these four
-        # containers as the picker's navigation rows, in this order.
+        # widget: the canonical picker rows region declared in __init__ walks
+        # these four groups in this order.
         self._picker_container = QWidget(self)
         self._actions_container = QWidget(self)
 

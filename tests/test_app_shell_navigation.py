@@ -1,55 +1,42 @@
-"""Smoke test: app-shell navigation sections register in the right order.
+"""Smoke test: app-shell navigation regions declare in visual order.
 
-``core.app_shell_navigation.register_app_shell_navigation`` is the single
-source of truth for the top-to-bottom section ordering that
-``_neighbor()`` relies on.  This test asserts the three registrations
-happen in order (title bar → tab strip → session picker) so a future
-edit can't silently reorder them without breaking vertical section
-traversal.
+``core.app_shell_navigation.register_app_shell_navigation`` declares the three
+fixed app-shell regions (title bar -> tab strip -> session picker) on the main
+window's canonical base surface in top-to-bottom priority order.
 """
 
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from PySide6.QtWidgets import QWidget
 
-
-def test_app_shell_navigation_registers_in_order(qtbot):
-    """Title bar, tab strip, session picker — in that order."""
+def test_app_shell_navigation_declares_in_order(qtbot):
     from core.app_shell_navigation import register_app_shell_navigation
 
     window = MagicMock()
     window.ui.workspace_tabs = MagicMock()
 
-    calls: list[str] = []
+    calls: list[tuple[str, int]] = []
 
-    def _track_register(owner, section):
-        calls.append(getattr(section, "_name", type(section).__name__))
-
-    mock_nav = MagicMock()
-    mock_nav.register.side_effect = _track_register
+    def _track(name):
+        def _fn(*args, **kwargs):
+            calls.append((name, kwargs.get("priority", 0)))
+            return MagicMock()
+        return _fn
 
     with patch(
-        "sli_ui_toolkit.managers.NavigationManager"
-    ) as MockNavManager, patch(
-        "ui.main_window.title_bar_navigation.TitleBarNavigationSection",
-        side_effect=lambda tb: MagicMock(_name="title_bar"),
+        "ui.main_window.title_bar_navigation.declare_title_bar_surface",
+        side_effect=_track("title_bar"),
     ), patch(
-        "core.navigation_sections.TabStripSection",
-        side_effect=lambda ts: MagicMock(_name="tab_strip"),
+        "core.navigation_sections.register_tab_strip_surface",
+        side_effect=_track("tab_strip"),
     ), patch(
-        "core.navigation_sections.SessionPickerSection",
-        side_effect=lambda pg: MagicMock(_name="session_picker"),
-    ), patch(
-        "tabs.registry.TabRegistry"
-    ) as MockTabRegistry:
-        MockNavManager.get_instance.return_value = mock_nav
-        # TabRegistry().get_page() must return something for session picker.
+        "core.navigation_sections.register_picker_page_surface",
+        side_effect=_track("session_picker"),
+    ), patch("tabs.registry.TabRegistry") as MockTabRegistry:
         MockTabRegistry.return_value.get_page.return_value = MagicMock()
-
         register_app_shell_navigation(window)
 
-    assert calls == ["title_bar", "tab_strip", "session_picker"], (
-        f"sections must register top-to-bottom; got {calls}"
+    assert calls == [("title_bar", -100), ("tab_strip", -50), ("session_picker", 0)], (
+        f"regions must declare top-to-bottom by priority; got {calls}"
     )

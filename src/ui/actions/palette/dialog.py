@@ -211,26 +211,59 @@ class FindActionDialog(ThemedDialog):
         self._maybe_auto_pulse()
 
     def _setup_find_action_navigation(self) -> None:
-        """Нормальный мапинг навигации через NavigationManager (как в Help/Settings)."""
+        """Declare search + materialized result rows as one canonical region."""
         try:
-            from sli_ui_toolkit.managers import NavigationManager
-            from sli_ui_toolkit.ui.managers.navigation_sections import AutoNavigationSection
+            from core.nav_surfaces import declare_rows_surface
+            from sli_ui_toolkit.managers import ControlCapability, NavigationControl
 
             if self._find_action_nav_section is not None:
                 return
-            # Dialog как Auto-контейнер: поиск StrongFocus (search + ряды) → Up/Down/Left/Right
-            section = AutoNavigationSection(self, tag="find-action")
-            NavigationManager.get_instance().register(self, section)
-            self._find_action_nav_section = section
+
+            def _search_caret(key: int) -> bool:
+                key_int = int(key)
+                if key_int == int(Qt.Key.Key_Down):
+                    self._move_selection(1)
+                    return True
+                if key_int == int(Qt.Key.Key_Up):
+                    self._move_selection(-1)
+                    return True
+                return bool(self._search.navigation_caret_command(key))
+
+            def _rows():
+                rows = [
+                    [
+                        NavigationControl(
+                            self._search,
+                            capabilities={ControlCapability.CARET},
+                            on_caret=_search_caret,
+                        )
+                    ]
+                ]
+                for row in list(self._rows):
+                    try:
+                        if row.isVisible():
+                            rows.append([NavigationControl(row)])
+                    except RuntimeError:
+                        continue
+                return rows
+
+            self._find_action_nav_section = declare_rows_surface(
+                self,
+                _rows,
+                tag="find-action",
+                mode="explicit",
+                root=self,
+                on_escape=lambda: (self.close(), True)[1],
+            )
         except Exception:
             pass
 
     def _teardown_find_action_navigation(self) -> None:
         try:
-            from sli_ui_toolkit.managers import NavigationManager
+            from core.nav_surfaces import undeclare
 
             if self._find_action_nav_section is not None:
-                NavigationManager.get_instance().unregister(self)
+                undeclare(self)
                 self._find_action_nav_section = None
         except Exception:
             pass
@@ -760,27 +793,6 @@ class FindActionDialog(ThemedDialog):
                 return super().eventFilter(obj, event)
             key = event.key()
             mods = event.modifiers()
-            if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
-                # Нормальный мапинг через NavigationManager: даём менеджеру шанс обработать Down/Up
-                try:
-                    from sli_ui_toolkit.managers import NavigationManager
-
-                    mgr = NavigationManager.get_instance()
-                    focused = QApplication.focusWidget()
-                    # Если менеджер владеет фокусом (наш Auto-секция), пусть он двигает
-                    if focused is not None and mgr.should_intercept(key, focused):
-                        return False
-                    # Если фокус на поиске или в списке — отдаём менеджеру
-                    if self.isAncestorOf(focused) if focused is not None else False:
-                        # Проверяем что наш Auto-секция владеет фокусом — без обращения к приватному _sections (C6)
-                        sec = getattr(self, "_find_action_nav_section", None)
-                        if sec is not None and sec.owns(focused):
-                            return False
-                except Exception:
-                    pass
-                # Фолбек — старый список
-                self._move_selection(1 if key == Qt.Key.Key_Down else -1)
-                return True
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 if mods & Qt.KeyboardModifier.ControlModifier:
                     self._learn_more_selected()

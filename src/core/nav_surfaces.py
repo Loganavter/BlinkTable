@@ -1,0 +1,923 @@
+# Audit-Meta: pattern=nav-surface-registry reason="one canonical host region registry/rebuilder shared by shell, dialogs, settings, tabs and overlays; splitting it would fork row/edge semantics"
+"""Host-side canonical navigation surface declarations.
+
+Every host surface (shell, tabs, dialogs, overlays) declares itself here as a
+canonical :class:`NavigationRegion` inside one base surface per window.  The
+toolkit owns key routing, edge policy, capabilities and focus restore; this
+module only builds region/control data from widgets and row containers and
+keeps the per-window base surface ordered like the host's visual layout.
+"""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from typing import Any, Callable, Iterable, Sequence
+
+import shiboken6
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtWidgets import QApplication, QDialog, QLayout, QMainWindow, QWidget
+
+from sli_ui_toolkit.managers import (
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+)
+from sli_ui_toolkit.ui.managers.nav_rows import (
+    accepts_keyboard_focus,
+    group_visual_rows,
+    is_scroll_pane,
+)
+
+__all__ = [
+    "NavigationSurfaceHandle",
+    "declare_auto_surface",
+    "declare_rows_surface",
+    "declare_toolbar_navigation",
+    "controls_for_container",
+    "focus_owner",
+    "iter_node_controls",
+    "refresh_surface",
+    "undeclare",
+    "undeclare_all_for_root",
+    "widget_owner_node",
+    "widget_region_id",
+]
+
+
+@dataclass
+class _Entry:
+    owner: QWidget
+    tag: str
+    region_id: str
+    rows_provider: Callable[[], Any] | None
+    mode: str = "containers"  # containers | explicit | auto
+    layout: str = "rows"
+    edges: dict[str, str] = field(default_factory=dict)
+    wrap: bool = False
+    on_escape: Callable[[], object] | None = None
+    single_control: bool = True
+    priority: int = 0
+    handle: "NavigationSurfaceHandle | None" = None
+
+    def alive(self) -> bool:
+        owner = self.owner
+        if not _valid(owner):
+            return False
+        try:
+            return bool(owner.isVisible())
+        except RuntimeError:
+            return False
+
+
+@dataclass
+class _RootState:
+    root: QWidget
+    entries: "OrderedDict[int, _Entry]" = field(default_factory=OrderedDict)
+    node: Any = None
+    kind: str = "base"
+    filter: QObject | None = None
+    surface_owner: QWidget | None = None
+    auto_region_ids: set[str] = field(default_factory=set)
+
+
+class NavigationSurfaceHandle:
+    """Handle for one declared host region owner (idempotent unregister)."""
+
+    def __init__(self, owner: QWidget, tag: str, root: QWidget) -> None:
+        self.owner = owner
+        self.tag = tag
+        self.root = root
+
+    def unregister(self) -> None:
+        undeclare(self.owner)
+
+    def refresh(self) -> None:
+        refresh_surface(self.root)
+
+
+class _RootFilter(QObject):
+    def __init__(self, root: QWidget) -> None:
+        super().__init__(root)
+        self._root_ref = root
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        try:
+            et = event.type()
+        except Exception:
+            return False
+        if et in (
+            QEvent.Type.Show,
+            QEvent.Type.Hide,
+            QEvent.Type.ShowToParent,
+            QEvent.Type.HideToParent,
+        ):
+            root = self._root_ref
+            refresh_surface(root)
+            _schedule_refresh(root)
+        return False
+
+
+def _valid(widget: object) -> bool:
+    if not isinstance(widget, QWidget):
+        return False
+    try:
+        return bool(shiboken6.isValid(widget))
+    except Exception:
+        return True
+
+
+def _manager() -> NavigationManager:
+    return NavigationManager.get_instance()
+
+
+def _registry(manager: NavigationManager) -> dict[int, _RootState]:
+    reg = getattr(manager, "_host_nav_surface_registry", None)
+    if not isinstance(reg, dict):
+        reg = {}
+        setattr(manager, "_host_nav_surface_registry", reg)
+    return reg
+
+
+def _make_surface_owner(root: QWidget) -> QWidget:
+    if isinstance(root, QDialog):
+        return root
+    anchor = QWidget(root)
+    anchor.setObjectName("_HostNavSurfaceAnchor")
+    anchor.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    anchor.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+    anchor.setFixedSize(1, 1)
+    anchor.move(-4, -4)
+    anchor.show()
+    return anchor
+
+
+def _root_state(
+    root: QWidget, *, create: bool = True, surface_owner: QWidget | None = None
+) -> _RootState | None:
+    manager = _manager()
+    reg = _registry(manager)
+    key = id(root)
+    state = reg.get(key)
+    if state is not None:
+        if not _valid(state.root):
+            reg.pop(key, None)
+            state = None
+        elif state.root is not root:
+            reg.pop(key, None)
+            state = None
+    if state is None and create:
+        state = _RootState(
+            root=root,
+            surface_owner=surface_owner if surface_owner is not None else _make_surface_owner(root),
+        )
+        filt = _RootFilter(root)
+        root.installEventFilter(filt)
+        state.filter = filt
+        reg[key] = state
+        manager_ref = manager
+
+        def _forget_root(_obj=None, k=key, m=manager_ref, r=reg):
+            gone = r.pop(k, None)
+            if gone is not None:
+                gone.entries.clear()
+                gone.node = None
+            try:
+                # Force the toolkit's stale-layer prune now that the owner's
+                # C++ side is gone, so no dead base layer lingers until a read.
+                m.layers
+            except Exception:
+                pass
+
+        try:
+            root.destroyed.connect(_forget_root)
+        except Exception:
+            pass
+    elif surface_owner is not None and state is not None:
+        state.surface_owner = surface_owner
+    return state
+
+
+def _schedule_refresh(root: QWidget) -> None:
+    try:
+        if not _valid(root):
+            return
+    except Exception:
+        return
+    QTimer.singleShot(0, lambda r=root: (refresh_surface(r), None)[1])
+
+
+def _center_x(widget: QWidget) -> float:
+    try:
+        point = widget.mapToGlobal(widget.rect().center())
+        return float(point.x())
+    except Exception:
+        return 0.0
+
+
+def _row_focusables_in_container(row: QWidget) -> list[QWidget]:
+    try:
+        items = [
+            child
+            for child in row.findChildren(QWidget)
+            if accepts_keyboard_focus(child) and not is_scroll_pane(child)
+        ]
+    except RuntimeError:
+        return []
+    if not items and accepts_keyboard_focus(row):
+        items = [row]
+    try:
+        items.sort(key=_center_x)
+    except Exception:
+        pass
+    return items
+
+
+def _coerce_member(item: object) -> QWidget | None:
+    if isinstance(item, NavigationControl):
+        return item.widget
+    if isinstance(item, QWidget):
+        return item
+    return None
+
+
+def _control_for(widget: QWidget, entry: _Entry) -> NavigationControl:
+    return NavigationControl(
+        widget,
+        on_escape=entry.on_escape,
+    )
+
+
+def _entry_rows(entry: _Entry) -> list[list[NavigationControl]]:
+    if not entry.alive():
+        return []
+    owner = entry.owner
+    try:
+        if entry.mode == "auto":
+            widgets = [
+                w
+                for w in owner.findChildren(QWidget)
+                if w is not owner
+                and accepts_keyboard_focus(w)
+                and not is_scroll_pane(w)
+                and w.isVisible()
+                and w.isEnabled()
+            ]
+            rows: list[list[NavigationControl]] = []
+            for band in group_visual_rows(widgets):
+                if band:
+                    rows.append([_control_for(w, entry) for w in band])
+            return rows
+    except RuntimeError:
+        return []
+
+    provider = entry.rows_provider
+    if provider is None:
+        return []
+    try:
+        raw = provider() or []
+    except Exception:
+        return []
+    rows = []
+    if entry.mode == "explicit":
+        for item in raw:
+            if item is None:
+                continue
+            if isinstance(item, (list, tuple)):
+                controls = []
+                for member in item:
+                    if isinstance(member, NavigationControl):
+                        controls.append(member)
+                        continue
+                    w = _coerce_member(member)
+                    if w is not None:
+                        controls.append(_control_for(w, entry))
+            else:
+                if isinstance(item, NavigationControl):
+                    controls = [item]
+                else:
+                    w = _coerce_member(item)
+                    controls = [_control_for(w, entry)] if w is not None else []
+            if controls:
+                rows.append(controls)
+        return rows
+
+    for item in raw:
+        if item is None:
+            continue
+        if isinstance(item, NavigationControl):
+            rows.append([item])
+            continue
+        if isinstance(item, (list, tuple)):
+            controls = []
+            for member in item:
+                if isinstance(member, NavigationControl):
+                    controls.append(member)
+                    continue
+                w = _coerce_member(member)
+                if w is None:
+                    continue
+                if not _valid(w):
+                    continue
+                controls.extend(
+                    _control_for(child, entry)
+                    for child in _row_focusables_in_container(w)
+                )
+            if controls:
+                rows.append(controls)
+            continue
+        if isinstance(item, QWidget):
+            if not _valid(item):
+                continue
+            focusables = _row_focusables_in_container(item)
+            if focusables:
+                rows.append([_control_for(w, entry) for w in focusables])
+    return rows
+
+
+def _entry_edges(
+    state: _RootState,
+    active: list[_Entry],
+    index: int,
+    entry: _Entry,
+) -> dict[str, str]:
+    edges = {"left": "consume", "right": "consume", "tab": "yield", "backtab": "yield"}
+    if entry.wrap:
+        edges["up"] = "wrap"
+        edges["down"] = "wrap"
+    else:
+        edges["up"] = active[index - 1].region_id if index > 0 else "consume"
+        edges["down"] = (
+            active[index + 1].region_id if index + 1 < len(active) else "consume"
+        )
+    if entry.edges:
+        for key, value in entry.edges.items():
+            if value == "prev":
+                edges[key] = active[index - 1].region_id if index > 0 else "consume"
+            elif value == "next":
+                edges[key] = (
+                    active[index + 1].region_id
+                    if index + 1 < len(active)
+                    else "consume"
+                )
+            else:
+                edges[key] = value
+    return edges
+
+
+def refresh_surface(root: QWidget) -> None:
+    if not _valid(root):
+        return
+    state = _root_state(root, create=False)
+    if state is None:
+        return
+    manager = _manager()
+    for key, entry in list(state.entries.items()):
+        if not _valid(entry.owner):
+            state.entries.pop(key, None)
+    entries_in_order = list(state.entries.values())
+    active = [
+        entry
+        for _idx, entry in sorted(
+            enumerate(entries_in_order),
+            key=lambda pair: (pair[1].priority, pair[0]),
+        )
+        if entry.alive()
+    ]
+    used_ids: set[str] = set()
+    for entry in active:
+        base = entry.region_id or entry.tag or type(entry.owner).__name__
+        rid = base
+        suffix = 2
+        while rid in used_ids:
+            rid = f"{base}-{suffix}"
+            suffix += 1
+        entry.region_id = rid
+        used_ids.add(rid)
+    regions: list[NavigationRegion] = []
+    state.auto_region_ids = {
+        entry.region_id for entry in active if entry.mode == "auto"
+    }
+    for index, entry in enumerate(active):
+        edges = _entry_edges(state, active, index, entry)
+        regions.append(
+            NavigationRegion(
+                layout=entry.layout,
+                id=entry.region_id,
+                rows=lambda e=entry: _entry_rows(e),
+                edges=edges,
+            )
+        )
+    try:
+        owner = state.surface_owner if state.surface_owner is not None else root
+        node = manager.declare_surface(owner, regions, kind=state.kind)
+    except Exception:
+        return
+    state.node = node
+    _ensure_extension_bridge()
+
+
+def _ensure_entry_visible(owner: QWidget, root: QWidget) -> None:
+    try:
+        if owner is root or hasattr(owner, "_nav_surface_watch"):
+            return
+        owner._nav_surface_watch = True  # type: ignore[attr-defined]
+        filt = root.findChild(_RootFilter)
+        if filt is not None:
+            owner.installEventFilter(filt)
+    except Exception:
+        pass
+
+
+def _drop_entry(owner_key: int, root: QWidget) -> None:
+    """Forget one destroyed region owner and refresh its root surface."""
+    try:
+        manager = _manager()
+        reg = getattr(manager, "_host_nav_surface_registry", None)
+        if not isinstance(reg, dict):
+            return
+        state = reg.get(id(root))
+        if state is None or state.entries.pop(owner_key, None) is None:
+            return
+        if _valid(root):
+            refresh_surface(root)
+    except Exception:
+        pass
+
+
+def declare_rows_surface(
+    owner: QWidget,
+    rows: Sequence[Any] | Callable[[], Sequence[Any]],
+    *,
+    tag: str = "rows",
+    mode: str = "containers",
+    root: QWidget | None = None,
+    layout: str = "rows",
+    edges: dict[str, str] | None = None,
+    wrap: bool = False,
+    on_escape: Callable[[], object] | None = None,
+    kind: str = "base",
+    surface_owner: QWidget | None = None,
+    priority: int = 0,
+) -> NavigationSurfaceHandle:
+    _ensure_bridge()
+    target_root = root if root is not None else owner.window()
+    if target_root is None:
+        target_root = owner
+    state = _root_state(target_root, surface_owner=surface_owner)
+    assert state is not None
+    state.kind = kind
+    provider = rows if callable(rows) else (lambda rows=rows: rows)
+    key = id(owner)
+    existing = state.entries.get(key)
+    if existing is not None and existing.owner is owner:
+        entry = existing
+        entry.tag = tag
+        entry.rows_provider = provider
+        entry.mode = mode
+        entry.layout = layout
+        entry.edges = dict(edges or {})
+        entry.wrap = wrap
+        entry.on_escape = on_escape
+        entry.priority = priority
+    else:
+        entry = _Entry(
+            owner=owner,
+            tag=tag,
+            region_id=tag,
+            rows_provider=provider,
+            mode=mode,
+            layout=layout,
+            edges=dict(edges or {}),
+            wrap=wrap,
+            on_escape=on_escape,
+            priority=priority,
+        )
+        state.entries[key] = entry
+        if owner is not target_root:
+            try:
+                owner.destroyed.connect(
+                    lambda _obj=None, k=key, r=target_root: _drop_entry(k, r)
+                )
+            except Exception:
+                pass
+    handle = NavigationSurfaceHandle(owner, tag, target_root)
+    entry.handle = handle
+    _ensure_entry_visible(owner, target_root)
+    refresh_surface(target_root)
+    _reassert_surfaces()
+    return handle
+
+
+def declare_auto_surface(
+    owner: QWidget,
+    *,
+    tag: str = "auto",
+    root: QWidget | None = None,
+    edges: dict[str, str] | None = None,
+    wrap: bool = False,
+    on_escape: Callable[[], object] | None = None,
+    kind: str = "base",
+    priority: int = 0,
+) -> NavigationSurfaceHandle:
+    return declare_rows_surface(
+        owner,
+        [],
+        tag=tag,
+        mode="auto",
+        root=root,
+        edges=edges,
+        wrap=wrap,
+        on_escape=on_escape,
+        kind=kind,
+        priority=priority,
+    )
+
+
+# Toolkit-compatible helper name used by tab code; canonical implementation.
+def declare_toolbar_navigation(
+    owner: QWidget,
+    rows: Sequence[Any] | Callable[[], Sequence[Any]],
+    *,
+    tag: str = "toolbar",
+    root: QWidget | None = None,
+    edges: dict[str, str] | None = None,
+    wrap: bool = False,
+) -> NavigationSurfaceHandle:
+    return declare_rows_surface(
+        owner,
+        rows,
+        tag=tag,
+        mode="containers",
+        root=root,
+        edges=edges,
+        wrap=wrap,
+    )
+
+
+def undeclare(owner: QWidget) -> None:
+    if not isinstance(owner, QWidget):
+        return
+    try:
+        manager = _manager()
+    except Exception:
+        return
+    reg = getattr(manager, "_host_nav_surface_registry", None)
+    if not isinstance(reg, dict):
+        return
+    roots: list[QWidget] = []
+    for state in list(reg.values()):
+        entry = state.entries.pop(id(owner), None)
+        if entry is not None:
+            roots.append(state.root)
+    for root in roots:
+        refresh_surface(root)
+
+
+def undeclare_all_for_root(root: QWidget) -> None:
+    state = _root_state(root, create=False)
+    if state is None:
+        return
+    state.entries.clear()
+    refresh_surface(root)
+
+
+def focus_owner(owner: QWidget, *, reason: Qt.FocusReason | None = None) -> bool:
+    if not _valid(owner):
+        return False
+    try:
+        manager = _manager()
+    except Exception:
+        return False
+    if reason is None:
+        reason = manager.current_focus_reason()
+    reg = getattr(manager, "_host_nav_surface_registry", None)
+    if not isinstance(reg, dict):
+        return False
+    for state in reg.values():
+        entry = state.entries.get(id(owner))
+        if entry is None:
+            continue
+        for row in _entry_rows(entry):
+            for control in row:
+                widget = control.widget
+                try:
+                    if widget.isVisible() and widget.isEnabled():
+                        widget.setFocus(reason)
+                        return True
+                except RuntimeError:
+                    continue
+    return False
+
+
+def _reassert_surfaces() -> None:
+    """Keep each host root surface above toolkit-owned nested base surfaces."""
+    try:
+        manager = _manager()
+    except Exception:
+        return
+    reg = getattr(manager, "_host_nav_surface_registry", None)
+    if not isinstance(reg, dict):
+        return
+    layers = list(manager.layers)
+    base_layers = [layer for layer in layers if getattr(layer, "kind", "") == "base"]
+    if not base_layers:
+        return
+    focused = QApplication.focusWidget()
+    for state in list(reg.values()):
+        root = state.root
+        if not _valid(root) or not state.entries:
+            continue
+        node = state.node
+        if node is not None and base_layers and base_layers[-1] is node:
+            continue
+        refresh_surface(root)
+
+
+_BRIDGE: QObject | None = None
+_BRIDGE_APP: object | None = None
+
+
+class _FocusBridge(QObject):
+    def __init__(self, app) -> None:
+        super().__init__()
+        try:
+            app.focusChanged.connect(self._on_focus_changed)
+        except Exception:
+            pass
+
+    def _on_focus_changed(self, _old, new) -> None:  # noqa: ANN001
+        if not isinstance(new, QWidget):
+            return
+        try:
+            manager_ns = __import__(
+                "sli_ui_toolkit.ui.managers.navigation_manager", fromlist=["NavigationManager"]
+            )
+            mgr_cls = manager_ns.NavigationManager
+            manager = mgr_cls._instance
+        except Exception:
+            return
+        if manager is None:
+            return
+        reg = getattr(manager, "_host_nav_surface_registry", None)
+        if not isinstance(reg, dict):
+            return
+        for state in list(reg.values()):
+            root = state.root
+            if not _valid(root):
+                continue
+            try:
+                inside = new is root or root.isAncestorOf(new)
+            except RuntimeError:
+                continue
+            if not inside:
+                continue
+            try:
+                layers = list(manager.layers)
+            except Exception:
+                return
+            base = [layer for layer in layers if getattr(layer, "kind", "") == "base"]
+            node = state.node
+            if node is not None and base and base[-1] is node:
+                continue
+            refresh_surface(root)
+            return
+
+
+class _ExtensionBridge(QObject):
+    """Enter a linked side-extension at a canonical boundary row.
+
+    The legacy section graph walked ``NavigationManager.extension_for`` on
+    Up/Down and called ``focus_first_child`` on the visible linked surface
+    (colour picker below its swatch, value pill above its button). Canonical
+    layers own normal row movement; this bridge only handles the boundary
+    hand-off that the section graph used to own. Installed last on the app so
+    it runs before ``NavigationManager``'s own event filter.
+    """
+
+    def __init__(self, app) -> None:
+        super().__init__()
+        self._installed_app = app
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() != QEvent.Type.KeyPress:
+            return False
+        key = event.key()
+        if key not in (int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)):
+            return False
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_model import _ControlIndex
+
+            manager = _manager()
+            focused = QApplication.focusWidget()
+            if not isinstance(focused, QWidget) or not _valid(focused):
+                return False
+            node = widget_owner_node(focused, manager)
+            if node is None or getattr(node, "kind", "") != "base":
+                return False
+            index = _ControlIndex(node)
+            located = index.locate(focused)
+            if located is None:
+                return False
+            region_idx, row_idx, _col_idx, _control = located
+            rows = index.regions[region_idx].rows
+            up = key == int(Qt.Key.Key_Up)
+            if up and row_idx != 0:
+                return False
+            if not up and row_idx != len(rows) - 1:
+                return False
+            side = "above" if up else "below"
+            extension = manager.extension_for(focused, side)
+            if extension is None:
+                return False
+            enter = getattr(extension, "focus_first_child", None)
+            if not callable(enter):
+                return False
+            if enter():
+                return True
+        except Exception:
+            return False
+        return False
+
+    def ensure_installed(self, app) -> None:
+        if self._installed_app is not app:
+            try:
+                self._installed_app.removeEventFilter(self)
+            except Exception:
+                pass
+            self._installed_app = app
+        app.removeEventFilter(self)
+        app.installEventFilter(self)
+
+
+_EXTENSION_BRIDGE: _ExtensionBridge | None = None
+
+
+def _ensure_extension_bridge() -> None:
+    global _EXTENSION_BRIDGE
+    app = QApplication.instance()
+    if app is None:
+        return
+    if _EXTENSION_BRIDGE is None:
+        _EXTENSION_BRIDGE = _ExtensionBridge(app)
+    _EXTENSION_BRIDGE.ensure_installed(app)
+
+
+def _ensure_bridge() -> None:
+    global _BRIDGE, _BRIDGE_APP
+    app = QApplication.instance()
+    if app is None:
+        return
+    if _BRIDGE is not None and _BRIDGE_APP is app:
+        return
+    if _BRIDGE is not None:
+        try:
+            _BRIDGE_APP.focusChanged.disconnect(_BRIDGE._on_focus_changed)
+        except Exception:
+            pass
+    _BRIDGE = _FocusBridge(app)
+    _BRIDGE_APP = app
+
+
+def _init_bridge_on_import() -> None:
+    try:
+        _ensure_bridge()
+    except Exception:
+        pass
+
+
+_init_bridge_on_import()
+
+
+def iter_node_controls(node) -> list[tuple[Any, Any]]:
+    """``(region, control)`` pairs resolved live for one canonical node."""
+    out: list[tuple[Any, Any]] = []
+    for region in getattr(node, "regions", ()) or ():
+        source = getattr(region, "rows", ())
+        if callable(source):
+            try:
+                raw = source() or ()
+            except Exception:
+                raw = ()
+        else:
+            raw = source or ()
+        for item in raw:
+            if item is None:
+                continue
+            if isinstance(item, (list, tuple)):
+                members = list(item)
+            else:
+                members = [item]
+            for member in members:
+                if isinstance(member, NavigationControl):
+                    out.append((region, member))
+                elif isinstance(member, QWidget):
+                    out.append((region, NavigationControl(member)))
+    return out
+
+
+def controls_for_container(row: QWidget) -> list[NavigationControl]:
+    """Canonical controls for one row container (same focus rules as rows)."""
+    if not _valid(row):
+        return []
+    return [_control_for(w, _Entry(owner=row, tag="row", region_id="row", rows_provider=None)) for w in _row_focusables_in_container(row)]
+
+
+def _entry_claiming_region(mgr, widget: QWidget) -> tuple[object, str] | None:
+    reg = getattr(mgr, "_host_nav_surface_registry", None)
+    if not isinstance(reg, dict):
+        return None
+    try:
+        layers = list(mgr.layers)
+    except Exception:
+        layers = []
+    live_nodes = {id(node) for node in layers}
+    for state in reg.values():
+        node = getattr(state, "node", None)
+        if node is None or id(node) not in live_nodes:
+            continue
+        for entry in state.entries.values():
+            if entry.mode not in ("containers", "auto"):
+                continue
+            owner = entry.owner
+            try:
+                if owner is widget or owner.isAncestorOf(widget):
+                    rid = getattr(entry, "region_id", None) or entry.tag
+                    return node, str(rid)
+            except RuntimeError:
+                continue
+    return None
+
+
+def widget_owner_node(widget: QWidget | None, manager: NavigationManager | None = None):
+    """First canonical node whose declared controls claim *widget*."""
+    if not isinstance(widget, QWidget):
+        return None
+    mgr = manager if manager is not None else _manager()
+    try:
+        layers = mgr.layers
+    except Exception:
+        return None
+    reg = getattr(mgr, "_host_nav_surface_registry", None) or {}
+    auto_ids = set()
+    if isinstance(reg, dict):
+        for state in reg.values():
+            auto_ids |= set(getattr(state, "auto_region_ids", ()) or ())
+    for node in reversed(layers):
+        for region, control in iter_node_controls(node):
+            target = control.widget
+            try:
+                if target is widget or target.isAncestorOf(widget):
+                    return node
+            except RuntimeError:
+                continue
+        owner = getattr(node, "owner", None)
+        if owner is not None and getattr(node, "kind", "base") != "base":
+            try:
+                if owner is widget or owner.isAncestorOf(widget):
+                    return node
+            except RuntimeError:
+                continue
+    claimed = _entry_claiming_region(mgr, widget)
+    if claimed is not None:
+        return claimed[0]
+    return None
+
+
+def widget_region_id(widget: QWidget | None, manager: NavigationManager | None = None) -> str | None:
+    if not isinstance(widget, QWidget):
+        return None
+    mgr = manager if manager is not None else _manager()
+    try:
+        layers = mgr.layers
+    except Exception:
+        return None
+    reg = getattr(mgr, "_host_nav_surface_registry", None) or {}
+    auto_ids = set()
+    if isinstance(reg, dict):
+        for state in reg.values():
+            auto_ids |= set(getattr(state, "auto_region_ids", ()) or ())
+    for node in reversed(layers):
+        for region, control in iter_node_controls(node):
+            target = control.widget
+            try:
+                if target is widget or target.isAncestorOf(widget):
+                    rid = getattr(region, "id", None)
+                    return str(rid) if rid else None
+            except RuntimeError:
+                continue
+        owner = getattr(node, "owner", None)
+        if owner is not None and getattr(node, "kind", "base") != "base":
+            try:
+                if owner is widget or owner.isAncestorOf(widget):
+                    rid = next(
+                        (getattr(r, "id", None) for r in (getattr(node, "regions", ()) or ())),
+                        None,
+                    )
+                    return str(rid) if rid else None
+            except RuntimeError:
+                continue
+    claimed = _entry_claiming_region(mgr, widget)
+    if claimed is not None:
+        return claimed[1]
+    return None

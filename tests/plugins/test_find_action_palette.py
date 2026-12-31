@@ -267,6 +267,8 @@ def test_find_action_dialog_arrow_keys_move_selection(qtbot):
     )
     dialog = FindActionDialog(None, query="")
     qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
     assert dialog._current_index == 0
     qtbot.keyClick(dialog._search, Qt.Key.Key_Down)
     assert dialog._current_index == 1

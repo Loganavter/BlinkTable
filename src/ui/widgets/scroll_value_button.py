@@ -16,8 +16,8 @@ onboarding ``b_expert``). This is a reasoned exception to the app-wide
 value-edit contract (plan-nav-coverage-2026-10-19): there is no Enter edit
 mode here, the keyboard value path is the wheel and the Up-pill's
 Left/Right, and ``is_editing()`` always reports ``False`` so
-``ToolbarRowsSection`` keeps handing every arrow to ring navigation instead
-of the control.
+the canonical navigation rows keep handing every arrow to ring navigation
+instead of the control.
 
 The value pill is a separate preview, entered with Up; inside it only
 Left/Right change the value, a second Up leaves it upward to the control above,
@@ -201,15 +201,64 @@ class _ScrollValueFlyout(BaseFlyout):
     # naming it, or DISMISS_ALL). Same shape as "slider_hint" below.
     flyout_group = "scroll_value"
 
-    # Declarative flyout navigation (guide §9): the pill sits ABOVE its
-    # anchor, so Up out of the button enters it and Down hands the keyboard
-    # back to the anchor. Declared as class metadata — the same attributes
-    # PanelVisibility/ColorOptions flyouts use — instead of ad-hoc key
-    # routing, so ToolbarRowsSection reads side/exit from the same registry
-    # it reads them from for everyone else.
-    _nav_side = "above"
-    _nav_mode = "preview"
-    _nav_exit = "down"
+    # The pill sits above its anchor: Up enters it, Down returns to the
+    # anchor (the side is declared on the canonical flyout binding).
+
+    def _navigation_layer_kind(self) -> str:
+        # A non-modal preview must not guard keyboard focus like a popup/modal:
+        # focus is allowed to move to another base control without being pulled
+        # back into the pill, and arrows from the anchor keep walking the base
+        # row. The pill's own control declaration still covers Left/Right/Down.
+        return "base"
+
+    def _navigation_layer_regions(self):
+        """Declare the pill shell as its own canonical navigation control.
+
+        The pill's only child is a NoFocus QLabel, so it has no discoverable
+        controls: Up from the anchor had nothing to focus, and canonical
+        dispatch swallowed Left/Right/Down while the pill held focus. Declaring
+        the shell with IDLE_ARROWS for Left/Right and ``opener`` edges for
+        Up/Down keeps the value-step and return-to-anchor contract on the
+        canonical layer stack.
+        """
+        from sli_ui_toolkit.managers import (
+            ControlCapability,
+            NavigationControl,
+            NavigationRegion,
+        )
+
+        def _idle_key(key: int) -> None:
+            anchor = getattr(self, "_anchor_widget", None)
+            if anchor is not None and hasattr(anchor, "_step_value"):
+                anchor._step_value(1 if key == int(Qt.Key.Key_Right) else -1)
+
+        def _rows():
+            return (
+                (
+                    NavigationControl(
+                        self,
+                        capabilities={ControlCapability.IDLE_ARROWS},
+                        idle_keys=frozenset(
+                            {int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)}
+                        ),
+                        on_idle_key=_idle_key,
+                    ),
+                ),
+            )
+
+        return (
+            NavigationRegion(
+                layout="rows",
+                id="scroll-value-pill",
+                rows=_rows,
+                edges={"up": "opener", "down": "opener", "left": "yield", "right": "yield"},
+            ),
+        )
+
+    def _navigation_layer_on_close(self):
+        # Popping the layer on Up/Down hands focus back to the anchor but must
+        # not dismiss the preview (Up can re-enter it).
+        return None
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -234,12 +283,11 @@ class _ScrollValueFlyout(BaseFlyout):
         The pill's only content is a bare ``QLabel`` (``NoFocus``), so the
         toolkit's ``BaseFlyout.focus_first_child`` — which looks for a
         ``StrongFocus`` *descendant* — reports ``False``, and
-        ``ToolbarRowsSection``'s Up-into-flyout hand-off
-        (``extension_below(...).focus_first_child()``) silently fell back to
-        row navigation. That is exactly why Up could not enter the preview.
+        the canonical Up-into-flyout hand-off silently fell back to row
+        navigation. That is exactly why Up could not enter the preview.
         Focusing the shell keeps the toolkit's own ring paint
         (``BaseFlyout.paintEvent`` → ``_keyboard_focus`` + ``hasFocus``) and
-        ``_FlyoutNavigationSection.owns`` (flyout or descendant) intact.
+        the flyout layer's ownership intact.
         """
         from sli_ui_toolkit.managers import NavigationManager
 
@@ -333,7 +381,7 @@ class _ScrollValueFlyout(BaseFlyout):
             event.accept()
             return
         # Only Left/Right change the value inside the pill (owner rule): Up must
-        # not step it, Down is the declarative way out (_nav_exit="down").
+        # not step it, Down is the declared way out to the anchor.
         if event.key() == Qt.Key.Key_Down:
             self._exit_to_anchor()
             event.accept()
@@ -381,8 +429,7 @@ class _ScrollValueFlyout(BaseFlyout):
         if anchor is not None:
             # The pill is always a preview: it never steals focus, so the ring
             # stays on the button and Up moves the keyboard into the pill.
-            # Декларативный side/mode/exit заданы на классе _ScrollValueFlyout
-            # (_nav_side/_nav_mode/_nav_exit, guide §9).
+            # Side is declared by the canonical flyout binding.
             self.show_aligned(
                 anchor,
                 anchor_point="top-center",
@@ -991,9 +1038,8 @@ class ScrollValueButton(Button):
             pass
         if self._flyout is None:
             self._flyout = _ScrollValueFlyout(self.window())
-            # Навигация: Up входит в флайаут сверху (bind_flyout side="above"),
-            # Down возвращается к якорю (_nav_exit="down" на _ScrollValueFlyout);
-            # Left/Right шагуют значение в самом флайауте.
+            # Up enters the flyout above; Down returns to the anchor;
+            # Left/Right step the value inside the flyout.
             try:
                 from sli_ui_toolkit.managers import bind_flyout
 

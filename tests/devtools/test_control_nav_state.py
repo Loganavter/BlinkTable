@@ -140,15 +140,22 @@ class _Harness:
         self.overlay = _TestOverlay(self.window)
         self.overlay.show()
         self.window.show()
-        self.section = _RowSection(self.row)
         self.manager = nav_state.nav_manager()
-        self.manager.register(self.window, self.section)
+        from core.nav_surfaces import declare_rows_surface
+
+        self.handle = declare_rows_surface(
+            self.window,
+            lambda: [[self.row[0]], [self.row[1]]],
+            tag="main-rows",
+            mode="explicit",
+            root=self.window,
+        )
         self.row[0].setFocus(Qt.FocusReason.OtherFocusReason)
         _pump(app)
 
     def close(self) -> None:
         try:
-            self.manager.unregister(self.window)
+            self.handle.unregister()
         except Exception:
             pass
         self.window.close()
@@ -161,14 +168,12 @@ def test_nav_state_reports_sections_and_ownership() -> None:
     try:
         handlers = _handlers(harness.window)
         state = handlers.ui_nav_state({})
-        names = [row["section"] for row in state["sections"]]
-        assert "_RowSection" in names, names
-        assert state["sections_count"] == len(state["sections"])
-        # The focused widget is attributed to the section that owns it: the one
-        # signal Qt focus alone cannot give.
+        assert state["layers_count"] == len(state["layers"]) >= 1
+        regions = [r["id"] for layer in state["layers"] for r in layer["regions"]]
+        assert "main-rows" in regions, regions
         assert state["focus"] is not None
-        assert state["owner_section"] == "_RowSection"
-        assert state["focus"]["owned_by_section"] == "_RowSection"
+        assert state["owner_section"] == "main-rows"
+        assert state["focus"]["owned_by_section"] == "main-rows"
         assert state["focus"]["focus_policy"] == "StrongFocus"
     finally:
         harness.close()
@@ -300,21 +305,4 @@ def test_nav_key_rejects_an_unknown_element() -> None:
         else:  # pragma: no cover - the resolver must fail loudly
             raise AssertionError("an unknown anchor must fail, not silently focus nothing")
     finally:
-        harness.close()
-
-def test_nav_state_serialises_a_method_shaped_extra_keys() -> None:
-    """``extra_keys`` is a method on the toolkit protocol — never iterate it raw."""
-    app = _qapp()
-    harness = _Harness(app)
-    try:
-        extra = _MethodExtraKeysSection(harness.row[1])
-        harness.manager.register(harness.row[1], extra)
-        state = _handlers(harness.window).ui_nav_state({})
-        row = next(r for r in state["sections"] if r["section"] == "_MethodExtraKeysSection")
-        assert row["extra_keys"] == ["Key_Escape", "Key_Return"], row
-    finally:
-        try:
-            harness.manager.unregister(harness.row[1])
-        except Exception:
-            pass
         harness.close()

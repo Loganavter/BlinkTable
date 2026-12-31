@@ -44,14 +44,10 @@ def _manager() -> NavigationManager:
 
 
 def _owns(widget: QWidget) -> bool:
-    """True when some registered section claims *widget* (live registry)."""
-    for _owner, spec in list(_manager()._sections):
-        try:
-            if spec.owns(widget):
-                return True
-        except Exception:
-            continue
-    return False
+    """True when a live canonical navigation region claims *widget*."""
+    from core.nav_surfaces import widget_owner_node
+
+    return widget_owner_node(widget) is not None
 
 
 def _interactive(root: QWidget) -> list[QWidget]:
