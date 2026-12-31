@@ -17,9 +17,8 @@ Falsification (recorded in DONE.md): with the pre-change binding — the preview
 path force-unregistering the pill's nav section, and ``_ScrollValueFlyout``
 inheriting the toolkit's descendant-only ``focus_first_child`` — the pill's
 only content is a ``NoFocus`` label, so
-``ToolbarRowsSection``'s ``extension_below(...).focus_first_child()`` returns
-False and Up falls back to row navigation. ``test_up_enters_pill...`` is red
-under that binding.
+the linked-extension hand-off returns False and Up falls back to row
+navigation. ``test_up_enters_pill...`` is red under that binding.
 
 Real ``QTest.keyClick`` presses are used throughout so the app-wide
 ``NavigationManager`` filter decides, exactly as in the running app (guide §11).
@@ -33,7 +32,7 @@ from PySide6.QtGui import QEnterEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
-from sli_ui_toolkit.managers import NavigationManager, declare_navigation_rows
+from core.nav_surfaces import declare_rows_surface, undeclare
 from ui.widgets.scroll_value_button import ScrollValueButton
 
 
@@ -50,11 +49,11 @@ def host_button(qtbot):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    declare_navigation_rows(host, [host], tag="svb-kbd-test")
+    declare_rows_surface(host, ([button],), tag="svb-kbd-test", mode="explicit")
     try:
         yield host, button
     finally:
-        NavigationManager.get_instance().unregister(host)
+        undeclare(host)
 
 
 def _enter_hover(button: ScrollValueButton) -> None:

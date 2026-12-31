@@ -31,12 +31,61 @@ def test_focus_reason_respects_modality(qapp):
 
 
 def test_nav_graph_snapshot_and_validate(qapp):
-    from sli_ui_toolkit.ui.managers.nav_graph import snapshot, validate
+    """Canonical navigation layers/regions/controls form a clean graph.
 
-    graph = snapshot()
-    # Validate should be clean (POC checks ref_x and extra_keys)
-    violations = validate(graph)
-    assert not violations, f"nav_graph violations: {violations}"
+    The legacy ``nav_graph.snapshot``/``validate`` helpers were removed with
+    the section graph; canonical ``NavigationManager.layers`` is now the single
+    model. Validate that every live layer has a canonical kind, a valid owner,
+    canonical region layouts, and focusable controls with live widgets.
+    """
+    from PySide6.QtWidgets import QWidget
+    from sli_ui_toolkit.managers import (
+        NavigationControl,
+        NavigationManager,
+        NavigationRegion,
+    )
+    from sli_ui_toolkit.ui.managers.navigation_model import NODE_KINDS, REGION_LAYOUTS
+
+    from core.nav_surfaces import iter_node_controls
+
+    mgr = NavigationManager.get_instance()
+    host = QWidget()
+    host.resize(200, 100)
+    host.show()
+    control = QWidget(host)
+    control.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    region = NavigationRegion(layout="rows", rows=(NavigationControl(control),))
+    node = mgr.declare_surface(host, (region,), kind="base")
+    try:
+        layers = mgr.layers
+        assert node in layers
+        violations: list[str] = []
+        seen_ids: set[str] = set()
+        for layer in layers:
+            if layer.kind not in NODE_KINDS:
+                violations.append(f"bad kind {layer.kind!r} on {layer.layer_id}")
+            if layer.layer_id in seen_ids:
+                violations.append(f"duplicate layer id {layer.layer_id!r}")
+            seen_ids.add(layer.layer_id)
+            owner = layer.owner
+            if owner is None or not isinstance(owner, QWidget):
+                violations.append(f"invalid owner on {layer.layer_id!r}")
+            for region in layer.regions:
+                if not isinstance(region, NavigationRegion):
+                    violations.append(f"non-region on {layer.layer_id!r}")
+                    continue
+                if region.layout not in REGION_LAYOUTS:
+                    violations.append(f"bad layout {region.layout!r} on {layer.layer_id!r}")
+                for _region, entry in iter_node_controls(layer):
+                    if not isinstance(entry, NavigationControl):
+                        violations.append(f"non-control in {layer.layer_id!r}")
+                    elif not isinstance(entry.widget, QWidget):
+                        violations.append(f"non-widget control in {layer.layer_id!r}")
+        assert not violations, f"canonical navigation graph violations: {violations}"
+    finally:
+        host.hide()
+        host.deleteLater()
+        qapp.processEvents()
 
 
 def test_tab_strip_left_right_requires_enter(qapp):

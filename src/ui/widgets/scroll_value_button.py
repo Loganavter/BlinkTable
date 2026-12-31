@@ -204,6 +204,62 @@ class _ScrollValueFlyout(BaseFlyout):
     # The pill sits above its anchor: Up enters it, Down returns to the
     # anchor (the side is declared on the canonical flyout binding).
 
+    def _navigation_layer_kind(self) -> str:
+        # A non-modal preview must not guard keyboard focus like a popup/modal:
+        # focus is allowed to move to another base control without being pulled
+        # back into the pill, and arrows from the anchor keep walking the base
+        # row. The pill's own control declaration still covers Left/Right/Down.
+        return "base"
+
+    def _navigation_layer_regions(self):
+        """Declare the pill shell as its own canonical navigation control.
+
+        The pill's only child is a NoFocus QLabel, so it has no discoverable
+        controls: Up from the anchor had nothing to focus, and canonical
+        dispatch swallowed Left/Right/Down while the pill held focus. Declaring
+        the shell with IDLE_ARROWS for Left/Right and ``opener`` edges for
+        Up/Down keeps the value-step and return-to-anchor contract on the
+        canonical layer stack.
+        """
+        from sli_ui_toolkit.managers import (
+            ControlCapability,
+            NavigationControl,
+            NavigationRegion,
+        )
+
+        def _idle_key(key: int) -> None:
+            anchor = getattr(self, "_anchor_widget", None)
+            if anchor is not None and hasattr(anchor, "_step_value"):
+                anchor._step_value(1 if key == int(Qt.Key.Key_Right) else -1)
+
+        def _rows():
+            return (
+                (
+                    NavigationControl(
+                        self,
+                        capabilities={ControlCapability.IDLE_ARROWS},
+                        idle_keys=frozenset(
+                            {int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)}
+                        ),
+                        on_idle_key=_idle_key,
+                    ),
+                ),
+            )
+
+        return (
+            NavigationRegion(
+                layout="rows",
+                id="scroll-value-pill",
+                rows=_rows,
+                edges={"up": "opener", "down": "opener", "left": "yield", "right": "yield"},
+            ),
+        )
+
+    def _navigation_layer_on_close(self):
+        # Popping the layer on Up/Down hands focus back to the anchor but must
+        # not dismiss the preview (Up can re-enter it).
+        return None
+
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self._label = QLabel(self)

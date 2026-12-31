@@ -53,7 +53,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget
 
-from sli_ui_toolkit.managers import NavigationManager, declare_navigation_rows
+from core.nav_surfaces import declare_rows_surface, undeclare
 from sli_ui_toolkit.widgets import Button
 from tests.contracts._framework import SRC, parse
 from ui.widgets.scroll_value_button import ScrollValueButton
@@ -228,7 +228,7 @@ def make_host(qtbot):
         qtbot.addWidget(host)
         host.show()
         qtbot.waitExposed(host)
-        declare_navigation_rows(host, [row], tag=f"value-edit-{key}")
+        declare_rows_surface(host, ([control, neighbour],), tag=f"value-edit-{key}", mode="explicit")
         built = _Host(host=host, control=control, neighbour=neighbour, row=row)
         hosts.append(built)
         return built
@@ -236,9 +236,8 @@ def make_host(qtbot):
     try:
         yield _make
     finally:
-        manager = NavigationManager.get_instance()
         for built in hosts:
-            manager.unregister(built.host)
+            undeclare(built.host)
 
 
 def _kbd_focus(widget: QWidget, qapp) -> None:

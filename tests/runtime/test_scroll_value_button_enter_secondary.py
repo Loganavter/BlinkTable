@@ -30,8 +30,8 @@ navigation — arrows must never be consumed by this widget while idle.
 Real ``QTest.keyClick`` presses are used for the Enter paths so the app-wide
 ``NavigationManager`` filter decides, exactly as in the running app (guide §11);
 the arrow assertions use the trial-dispatch idiom from the toolkit's
-``tests/_nav_contract.py`` (a bare, unaccepted ``keyPressEvent`` is how
-``ToolbarRowsSection._widget_handles`` probes a widget before claiming a key).
+``tests/_nav_contract.py`` (a bare, unaccepted ``keyPressEvent`` leaves the key
+for canonical navigation instead of consuming it).
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from sli_ui_toolkit.managers import NavigationManager, declare_navigation_rows
+from core.nav_surfaces import declare_rows_surface, undeclare
 from ui.widgets.scroll_value_button import ScrollValueButton
 
 
@@ -71,11 +71,11 @@ def host_button(qtbot):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    declare_navigation_rows(host, [host], tag="svb-enter-secondary")
+    declare_rows_surface(host, ([button],), tag="svb-enter-secondary", mode="explicit")
     try:
         yield host, button
     finally:
-        NavigationManager.get_instance().unregister(host)
+        undeclare(host)
 
 
 def _synthetic_press(widget: QWidget, key: Qt.Key) -> QKeyEvent:
