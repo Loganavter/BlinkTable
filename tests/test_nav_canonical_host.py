@@ -900,6 +900,47 @@ def test_host_label_click_then_arrow_originates_near_click(qtbot, qapp):
         qapp.processEvents()
 
 
+def test_host_nonzero_window_origin_click_still_maps_spatial_neighbors(qtbot, qapp):
+    """Window-local rects and click conversion survive a moved top-level window."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QLabel
+
+    manager = _click_manager()
+    host, state, cleanup = _host_with_anchor(qtbot, qapp)
+    host.move(360, 240)
+    qapp.processEvents()
+    assert host.pos() != QPoint(0, 0)
+    (b1, b2, b3, b4), handle = _nav_buttons(
+        host,
+        [
+            ("b1", 20, 20, 80, 28),
+            ("b2", 180, 20, 80, 28),
+            ("b3", 20, 110, 80, 28),
+            ("b4", 180, 110, 80, 28),
+        ],
+        tag="moved-window-origin",
+    )
+    label = QLabel("scope label", host)
+    label.setGeometry(40, 58, 220, 24)
+    label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    label.show()
+    qapp.processEvents()
+    try:
+        assert state.node is not None
+        _click_widget(label, qapp, QPoint(10, 12))
+        assert manager.click_origin()[1] is label
+        _press_key(QApplication.focusWidget() or host, Qt.Key.Key_Right, qapp)
+        assert QApplication.focusWidget() is b2
+
+        _click_widget(label, qapp, QPoint(10, 12))
+        _press_key(QApplication.focusWidget() or host, Qt.Key.Key_Down, qapp)
+        assert QApplication.focusWidget() is b3
+    finally:
+        handle.unregister()
+        cleanup()
+        qapp.processEvents()
+
+
 def test_host_wide_button_click_offset_selects_directional_neighbor(qtbot, qapp):
     """First arrow after clicking a wide button's right edge uses the click point."""
     from PySide6.QtCore import QPoint

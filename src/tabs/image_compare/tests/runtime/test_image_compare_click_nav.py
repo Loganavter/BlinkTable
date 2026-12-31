@@ -144,6 +144,53 @@ def test_canvas_click_left_right_pick_spatial_neighbors(qtbot, qapp):
         qapp.processEvents()
 
 
+def _focus_events(qapp, action):
+    events = []
+
+    def _on_focus(_old, new):
+        if new is not None:
+            events.append(new)
+
+    qapp.focusChanged.connect(_on_focus)
+    try:
+        action()
+        qapp.processEvents()
+    finally:
+        qapp.focusChanged.disconnect(_on_focus)
+    return events
+
+
+def test_canvas_click_arrow_is_one_focus_transition(qtbot, qapp):
+    page, ui, handle = _build_page(qtbot, qapp)
+    try:
+        assert ui.edit_layout_widget.isHidden()
+        for local in (QPoint(500, 30), QPoint(500, 400)):
+            _click_canvas(ui.image_label, qapp, local)
+            events = _focus_events(
+                qapp,
+                lambda: QTest.keyClick(
+                    QApplication.focusWidget() or page, Qt.Key.Key_Down
+                ),
+            )
+            assert QApplication.focusWidget() is ui.btn_save
+            assert events == [ui.btn_save], (local, events)
+
+        _click_canvas(ui.image_label, qapp, QPoint(500, 30))
+        events = _focus_events(
+            qapp,
+            lambda: QTest.keyClick(
+                QApplication.focusWidget() or page, Qt.Key.Key_Up
+            ),
+        )
+        focused = QApplication.focusWidget()
+        assert focused in _toolbar_controls(qapp)
+        assert focused is not ui.edit_layout_widget
+        assert events == [focused], events
+    finally:
+        handle.unregister()
+        qapp.processEvents()
+
+
 def test_canvas_chord_forwarding_is_unchanged(qtbot, qapp):
     from PySide6.QtGui import QKeyEvent
 
