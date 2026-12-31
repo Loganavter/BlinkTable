@@ -85,6 +85,7 @@ class _RootState:
     filter: QObject | None = None
     surface_owner: QWidget | None = None
     auto_region_ids: set[str] = field(default_factory=set)
+    signature: Any = None
 
 
 class NavigationSurfaceHandle:
@@ -118,9 +119,9 @@ class _RootFilter(QObject):
             QEvent.Type.ShowToParent,
             QEvent.Type.HideToParent,
         ):
-            root = self._root_ref
-            refresh_surface(root)
-            _schedule_refresh(root)
+            refresh_surface(self._root_ref)
+        elif et in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+            _schedule_refresh(self._root_ref)
         return False
 
 
@@ -209,6 +210,20 @@ def _schedule_refresh(root: QWidget) -> None:
         if not _valid(root):
             return
     except Exception:
+        return
+    filt = root.findChild(_RootFilter)
+    if filt is not None:
+        if getattr(filt, "_refresh_pending", False):
+            return
+        filt._refresh_pending = True
+        QTimer.singleShot(
+            0,
+            lambda r=root, f=filt: (
+                setattr(f, "_refresh_pending", False),
+                refresh_surface(r),
+                None,
+            )[2],
+        )
         return
     QTimer.singleShot(0, lambda r=root: (refresh_surface(r), None)[1])
 
@@ -422,6 +437,61 @@ def _entry_edges(
     return edges
 
 
+def _control_signature(control: NavigationControl) -> tuple:
+    return (
+        id(control.widget),
+        tuple(sorted(control.capabilities)),
+        tuple(sorted(control.idle_keys)),
+        id(control.on_activate),
+        id(control.on_adjust),
+        id(control.on_idle_key),
+        id(control.on_caret),
+        id(control.on_page_scroll),
+        id(control.on_escape),
+        id(control.on_enter),
+        id(control.on_leave),
+        control.name,
+        tuple(_control_signature(sub) for sub in control.sub_targets),
+    )
+
+
+def _rows_signature(entry: _Entry):
+    try:
+        rows = _entry_rows(entry)
+    except Exception:
+        return object()
+    return tuple(
+        tuple(_control_signature(control) for control in row)
+        for row in rows
+    )
+
+
+def _surface_signature(
+    state: _RootState,
+    active: list[_Entry],
+    edges_list: list[dict[str, str]],
+) -> tuple:
+    owner = state.surface_owner if state.surface_owner is not None else state.root
+    return (
+        state.kind,
+        id(owner),
+        tuple(
+            (
+                entry.region_id,
+                entry.layout,
+                entry.mode,
+                id(entry.owner),
+                tuple(sorted(edges.items())),
+                tuple(sorted(entry.edges.items())),
+                entry.wrap,
+                id(entry.on_escape),
+                _rows_signature(entry),
+            )
+            for entry, edges in zip(active, edges_list)
+        ),
+    )
+
+
 def refresh_surface(root: QWidget) -> None:
     if not _valid(root):
         return
@@ -451,12 +521,20 @@ def refresh_surface(root: QWidget) -> None:
             suffix += 1
         entry.region_id = rid
         used_ids.add(rid)
+    edges_list = [_entry_edges(state, active, index, entry) for index, entry in enumerate(active)]
+    signature = _surface_signature(state, active, edges_list)
+    node = state.node
+    try:
+        live = node is not None and any(layer is node for layer in manager.layers)
+    except RuntimeError:
+        live = False
+    if node is not None and state.signature == signature and live:
+        return
     regions: list[NavigationRegion] = []
     state.auto_region_ids = {
         entry.region_id for entry in active if entry.mode == "auto"
     }
-    for index, entry in enumerate(active):
-        edges = _entry_edges(state, active, index, entry)
+    for entry, edges in zip(active, edges_list):
         regions.append(
             NavigationRegion(
                 layout=entry.layout,
@@ -471,6 +549,7 @@ def refresh_surface(root: QWidget) -> None:
     except Exception:
         return
     state.node = node
+    state.signature = signature
     _ensure_extension_bridge()
 
 
@@ -680,13 +759,12 @@ def _reassert_surfaces() -> None:
     base_layers = [layer for layer in layers if getattr(layer, "kind", "") == "base"]
     if not base_layers:
         return
-    focused = QApplication.focusWidget()
     for state in list(reg.values()):
         root = state.root
         if not _valid(root) or not state.entries:
             continue
         node = state.node
-        if node is not None and base_layers and base_layers[-1] is node:
+        if node is not None and any(layer is node for layer in base_layers):
             continue
         refresh_surface(root)
 
@@ -735,7 +813,30 @@ class _FocusBridge(QObject):
                 return
             base = [layer for layer in layers if getattr(layer, "kind", "") == "base"]
             node = state.node
-            if node is not None and base and base[-1] is node:
+            if node is not None and any(layer is node for layer in base):
+                try:
+                    from sli_ui_toolkit.ui.managers.navigation_model import widget_inside_node
+
+                    if widget_inside_node(node, new):
+                        node.active_focus = new
+                except Exception:
+                    pass
+                # A non-modal base layer above the host (the scroll-value pill)
+                # restores focus to its opener when it pops. Once the keyboard
+                # has moved to another host control, that opener restore would
+                # steal focus back from the new control; drop the stale opener
+                # instead of rebuilding the host surface.
+                host_owner = state.surface_owner if state.surface_owner is not None else root
+                for layer in base:
+                    owner = getattr(layer, "owner", None)
+                    if owner is None or owner is host_owner or owner is root:
+                        continue
+                    opener = getattr(layer, "opener", None)
+                    if opener is not None and opener is not new:
+                        try:
+                            layer.opener = None
+                        except Exception:
+                            pass
                 continue
             refresh_surface(root)
             return
