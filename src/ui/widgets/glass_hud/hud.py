@@ -104,8 +104,14 @@ class GlassHUD(BaseFlyout):
         # reach. Skip BaseFlyout.show()'s focus grab and navigation-surface
         # registration here, once, rather than requiring every subclass to
         # remember it: without this, a resync while already visible steals
-        # keyboard focus from whatever the user was actually doing.
+        # keyboard focus from whatever the user was actually doing. Set
+        # _skip_nav_register explicitly because Surface.__init__ runs
+        # _apply_surface_policy_attrs() *before* this body and resets both
+        # flags to False; show() reads _skip_nav_register first, so setting
+        # only _skip_focus_grab still pushed an empty canonical nav layer
+        # that took arrow routing and focused this NoFocus owner.
         self._skip_focus_grab = True
+        self._skip_nav_register = True
         # BaseFlyout.__init__ (create_shadow_surface) reserves an 8px
         # SHADOW_RADIUS margin around `container` on every side by default,
         # meant for the CPU drop-shadow gradient other (non-GPU) flyouts
