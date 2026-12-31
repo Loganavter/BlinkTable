@@ -109,8 +109,4 @@ configure_toolkit(
     rating_gesture_factory=lambda **kwargs: RatingGestureTransaction(**kwargs),
     dragdrop_service_getter=DragAndDropService.get_instance,
     default_underline_fade=False,
-    # Right-click menus are real Qt.Popup top-levels (native behavior, stacks
-    # above UnifiedFlyout), not in-window children. CSD File/Help dropdowns are
-    # separate: the app opens them as in-window SimpleOptionsFlyouts.
-    context_menu_surface="popup",
 )
