@@ -2,8 +2,9 @@
 
 The surface's chrome rows, question row and history row buttons are declared
 as a canonical rows region with wrapping vertical edges; the toolkit manager
-owns key routing.  ``register``/``unregister`` follow the host's visibility
-lifecycle and keep the last visible host active.
+owns key routing.  A docked sidebar owns a base-surface region via
+``register``/``unregister``; the flyout owns a canonical popup layer through
+``_navigation_layer_regions`` and never declares a second base region.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import QWidget
 __all__ = [
     "SECTION_ATTR",
     "layer_regions",
+    "mark_layer_owner",
     "register",
     "rows",
     "section_of",
@@ -20,7 +22,17 @@ __all__ = [
 ]
 
 SECTION_ATTR = "_ask_nav_section"
+_LAYER_OWNER = object()
 _ACTIVE_OWNER = None
+
+
+def mark_layer_owner(host) -> None:
+    """Record canonical popup-layer ownership for a flyout host."""
+    if host is not None:
+        try:
+            setattr(host, SECTION_ATTR, _LAYER_OWNER)
+        except Exception:
+            pass
 
 
 def _chrome_rows(host) -> list:
@@ -107,6 +119,12 @@ def register(host, surface) -> None:
 def unregister(host) -> None:
     global _ACTIVE_OWNER
     if host is None:
+        return
+    if getattr(host, SECTION_ATTR, None) is _LAYER_OWNER:
+        try:
+            setattr(host, SECTION_ATTR, None)
+        except Exception:
+            pass
         return
     try:
         from core.nav_surfaces import undeclare
