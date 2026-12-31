@@ -14,6 +14,7 @@ from sli_ui_toolkit.widgets import IndexedToggleFlyout
 
 class PanelVisibilityFlyout(IndexedToggleFlyout):
     _nearest_focus = True  # Up→ближайший к якорю, не всегда левый
+    _nav_side = "above"  # opener above the panel: Up→opener edge, Down from opener enters
 
     def __init__(self, parent_widget: QWidget, *, slot_icon: str):
         super().__init__(parent_widget, slot_count=3, slot_icon=slot_icon)

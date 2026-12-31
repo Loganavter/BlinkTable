@@ -164,9 +164,7 @@ class MagnifierVisibilityController:
     def __init__(self, manager, widget):
         self.manager = manager
         self.widget = widget
-        self._hover_timer = DelayedActionTimer(
-            lambda: self.show(reason="hover"), parent=manager.host
-        )
+        self._hover_timer = DelayedActionTimer(self._show_after_delay, parent=manager.host)
         self._last_flyout_hide_ts = 0.0
         self._wiring = None
         self._shutdown_done = False
@@ -305,6 +303,14 @@ class MagnifierVisibilityController:
         if btn.underMouse() or keyboard_driven:
             QTimer.singleShot(0, lambda kd=keyboard_driven: self.show(reason="keyboard" if kd else "hover"))
 
+    def _show_after_delay(self) -> None:
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager as _NM
+            keyboard = _NM.get_instance().last_input_was_keyboard()
+        except Exception:
+            keyboard = False
+        self.show(reason="keyboard" if keyboard else "hover")
+
     def show(self, reason: str = "hover"):
         if self._is_latched():
             return
@@ -325,28 +331,22 @@ class MagnifierVisibilityController:
         btn = getattr(self.widget, "btn_magnifier", None)
         if btn is None:
             return
-        # Preview — keep focus on the anchor button (btn_magnifier) with its
-        # ring; opening the flyout must not steal focus. register_nav_section
-        # is False for BOTH hover and keyboard openings, deliberately: this
-        # panel is transient and non-modal, so it stays outside the section
-        # graph (the canonical preview shape, grab_focus=False plus
-        # register_nav_section=False). Down/Up from the anchor must keep
-        # walking the parent toolbar rows instead of entering a panel that
-        # disappears on hover-out — the parent list keeps ownership of the
-        # arrows. Enter is the explicit act that admits keyboard navigation
-        # into the panel (see the FocusIn branch below and
-        # PanelVisibilityFlyout.focus_first_child), which is also why
-        # _keyboard_navigation_active stays tied to input modality (showEvent
-        # sets it from last_input_was_keyboard) instead of being forced
-        # False: a keyboard peek must allow Left/Right inside the toggle
-        # immediately, while a hover open stays preview-only (mirrors the
-        # bottom panel's zone logic).
+        # Preview — keep focus on btn_magnifier with its ring. Hover opens
+        # stay preview-only; keyboard opens register the canonical layer
+        # (grab_focus=False) so Down enters the three visibility toggles.
+        keyboard_driven = reason == "keyboard"
+        if reason != "hover" and not keyboard_driven:
+            try:
+                from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager as _NM
+                keyboard_driven = _NM.get_instance().last_input_was_keyboard()
+            except Exception:
+                pass
         self.widget.magnifier_visibility_flyout.show_for_button(
             btn,
             host.parent_widget,
             hover_delay_ms=0,
             grab_focus=False,
-            register_nav_section=False,
+            register_nav_section=keyboard_driven,
             animation="none",
         )
         host._magn_popup_open = True
@@ -420,9 +420,8 @@ class MagnifierVisibilityController:
             use_magnifier = bool(_query_overlay(host.store, "overlay.enabled", False))
             if is_keyboard and use_magnifier:
                 # Keyboard focus alone shows the panel flyout as a preview
-                # (no focus steal) — actual keyboard navigation inside the
-                # flyout still requires explicit Enter (see
-                # PanelVisibilityFlyout._keyboard_navigation_active).
+                # (no focus steal); the delayed open inherits keyboard
+                # modality so the panel's toggles join the canonical stack.
                 self._hover_timer.stop()
                 # Use hover delay to avoid flicker on rapid Tab
                 self._hover_timer.start(AppConstants.TRANSIENT_HOVER_OPEN_DELAY_MS)
