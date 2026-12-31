@@ -18,21 +18,15 @@ def declare_title_bar_surface(
     *,
     root: QWidget,
     tag: str = "title-bar",
-    priority: int = -100,
     on_escape: Callable[[], object] | None = None,
+    edges: dict[str, str] | None = None,
 ):
     """Declare *title_bar* as the top canonical region of *root*."""
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import declare_surface_region
+    from sli_ui_toolkit.managers import NavRegion
 
-    return declare_rows_surface(
-        title_bar,
-        lambda: [title_bar],
-        tag=tag,
-        mode="containers",
-        root=root,
-        priority=priority,
-        on_escape=on_escape,
-    )
+    region = NavRegion(id=tag, owner=title_bar, edges=dict(edges or {}))
+    return declare_surface_region(root, region, on_escape=on_escape)
 
 
 __all__ = ["declare_title_bar_surface"]

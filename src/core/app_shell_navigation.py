@@ -26,7 +26,7 @@ def register_app_shell_navigation(window: "QWidget") -> None:
     if title_bar is not None:
         from ui.main_window.title_bar_navigation import declare_title_bar_surface
 
-        declare_title_bar_surface(title_bar, root=window, priority=-100)
+        declare_title_bar_surface(title_bar, root=window)
         nav_debug("[nav-titlebar] declared title bar surface")
 
     # 2. Workspace tab strip — below title bar, above session picker.
@@ -34,7 +34,7 @@ def register_app_shell_navigation(window: "QWidget") -> None:
     if tab_strip is not None:
         from core.navigation_sections import register_tab_strip_surface
 
-        register_tab_strip_surface(tab_strip, root=window, priority=-50)
+        register_tab_strip_surface(tab_strip, root=window)
         nav_debug("[nav-tabstrip] declared tab strip surface")
 
     # 3. Session picker — bottom of the visual shell hierarchy.
@@ -45,5 +45,5 @@ def register_app_shell_navigation(window: "QWidget") -> None:
     if _picker_page is not None:
         from core.navigation_sections import register_picker_page_surface
 
-        register_picker_page_surface(_picker_page, root=window, priority=0)
+        register_picker_page_surface(_picker_page, root=window)
         nav_debug("[nav-picker] declared session picker surface")

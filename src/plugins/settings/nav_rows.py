@@ -1,19 +1,15 @@
 """Settings-dialog canonical row declarations.
 
 Each settings page accumulates its visual row containers in order and then
-declares them as one canonical :class:`NavigationRegion` on the dialog's base
+declares them as one canonical :class:`NavRegion` on the dialog's base
 surface.  Sidebar, search, pages and action bar are regions of the same
-surface; Left/Right hand-offs are region `edges` targets resolved by the
-toolkit manager.
+surface; Left/Right hand-offs are explicit region `edges` targets resolved by
+the toolkit manager.
 """
 
 from __future__ import annotations
 
-from typing import Callable
-
-from PySide6.QtWidgets import QLayout, QVBoxLayout, QWidget
-
-from sli_ui_toolkit.managers import NavigationManager
+from PySide6.QtWidgets import QLayout, QScrollArea, QVBoxLayout, QWidget
 
 SIDEBAR_TAG = "settings-sidebar"
 PAGE_TAG = "settings-page"
@@ -67,7 +63,8 @@ def _sidebar_rows(sidebar: QWidget) -> list[list[QWidget]]:
 
 
 def _ensure_sidebar_surface(dialog):
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import declare_surface_region
+    from sli_ui_toolkit.managers import NavRegion
 
     existing = getattr(dialog, "_sidebar_nav_handle", None)
     if existing is not None:
@@ -75,15 +72,13 @@ def _ensure_sidebar_surface(dialog):
     sidebar = getattr(dialog, "sidebar", None)
     if sidebar is None:
         return None
-    handle = declare_rows_surface(
-        sidebar,
-        lambda: _sidebar_rows(sidebar),
-        tag=SIDEBAR_TAG,
-        mode="explicit",
-        root=dialog,
+    region = NavRegion(
+        id=SIDEBAR_TAG,
+        owner=sidebar,
+        rows=lambda: _sidebar_rows(sidebar),
         edges={"right": PAGE_TAG, "down": "settings-actions"},
-        priority=-20,
     )
+    handle = declare_surface_region(dialog, region, claim_mode="explicit")
     dialog._sidebar_nav_handle = handle
     dialog._sidebar_nav_section = handle  # legacy attr name kept for callers/tests
     return handle
@@ -101,18 +96,32 @@ def page_nav_builder(dialog, *, tag: str):
 
 def register_page_navigation(dialog, page: QWidget, builder: SettingsRowBuilder) -> None:
     """Declare *page*'s accumulated rows as the active page region."""
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import container_control_rows, declare_surface_region
+    from sli_ui_toolkit.managers import NavRegion
 
     _ensure_sidebar_surface(dialog)
     rows_snapshot = builder.rows
-    handle = declare_rows_surface(
-        page,
-        lambda: rows_snapshot,
-        tag=PAGE_TAG,
-        mode="containers",
-        root=dialog,
+
+    def _page_rows():
+        rows = []
+        for container in rows_snapshot:
+            rows.extend(container_control_rows(container, page))
+        return rows
+
+    region = NavRegion(
+        id=PAGE_TAG,
+        owner=page,
+        rows=_page_rows,
         edges={"left": SIDEBAR_TAG},
-        priority=-10,
+    )
+    scroll_containers = []
+    scroll = getattr(page, "scroll_area", None)
+    if not isinstance(scroll, QWidget):
+        scroll = page.findChild(QScrollArea)
+    if isinstance(scroll, QWidget):
+        scroll_containers.append(scroll)
+    handle = declare_surface_region(
+        dialog, region, scroll_containers=scroll_containers
     )
     tag_attr = builder.tag.replace("-", "_")
     setattr(dialog, f"_{tag_attr}_nav_section", handle)

@@ -19,6 +19,14 @@ def _qapp():
     return app
 
 
+def _surface_node(root):
+    """Live canonical surface node owned by *root*, or ``None``."""
+    for node in NavigationManager.get_instance().layers:
+        if node.owner is root and getattr(node, "surface", None) is not None:
+            return node
+    return None
+
+
 def test_message_dialog_declares_title_then_body_and_escape_rejects(qtbot):
     from core.nav_surfaces import iter_node_controls
     from shared_toolkit.ui.message_dialog import AppMessageDialog, MessageKind
@@ -419,8 +427,6 @@ def test_value_pill_base_layer_keeps_host_node_and_sub_targets(qtbot, qapp, monk
     from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout
 
     from core.nav_surfaces import (
-        _reassert_surfaces,
-        _root_state,
         declare_rows_surface,
         iter_node_controls,
         refresh_surface,
@@ -444,9 +450,8 @@ def test_value_pill_base_layer_keeps_host_node_and_sub_targets(qtbot, qapp, monk
     host.show()
     qtbot.waitExposed(host)
     declare_rows_surface(host, ([button], [sibling]), tag="pill-host", mode="explicit")
-    state = _root_state(host, create=False)
-    assert state is not None
-    node = state.node
+    node = _surface_node(host)
+    assert node is not None
     left_calls: list[int] = []
     declares: list[object] = []
     original_declare = manager.declare_surface
@@ -466,7 +471,7 @@ def test_value_pill_base_layer_keeps_host_node_and_sub_targets(qtbot, qapp, monk
             for layer in manager.layers
             if getattr(layer, "kind", "") == "base"
         )
-        assert state.node is node
+        assert _surface_node(host) is node
         # Register the painted sub-target on the pill (the focus In filter keeps
         # the incoming widget's sub-targets; push_layer cleared earlier ones).
         manager._activate_sub_target(pill, "pill-probe", None, lambda: left_calls.append(1))
@@ -475,7 +480,7 @@ def test_value_pill_base_layer_keeps_host_node_and_sub_targets(qtbot, qapp, monk
         QTest.keyClick(button, Qt.Key.Key_Up)
         qapp.processEvents()
         assert pill.hasFocus()
-        assert state.node is node
+        assert _surface_node(host) is node
         assert declares == []
         assert id(pill) in manager._active_sub_targets
         assert left_calls == []
@@ -487,15 +492,14 @@ def test_value_pill_base_layer_keeps_host_node_and_sub_targets(qtbot, qapp, monk
         QTest.keyClick(pill, Qt.Key.Key_Down)
         qapp.processEvents()
         assert QApplication.focusWidget() is button
-        assert state.node is node
+        assert _surface_node(host) is node
         assert declares == []
 
         manager._activate_sub_target(button, "btn-probe", None, lambda: left_calls.append(1))
         left_calls.clear()
-        _reassert_surfaces()
         refresh_surface(host)
         qapp.processEvents()
-        assert state.node is node
+        assert _surface_node(host) is node
         assert declares == []
         assert id(button) in manager._active_sub_targets
         assert left_calls == []
@@ -503,7 +507,7 @@ def test_value_pill_base_layer_keeps_host_node_and_sub_targets(qtbot, qapp, monk
 
         sibling.setFocus(Qt.FocusReason.OtherFocusReason)
         qapp.processEvents()
-        assert state.node is node
+        assert _surface_node(host) is node
         assert declares == []
         assert button in [c.widget for _r, c in iter_node_controls(node)]
     finally:
@@ -517,12 +521,12 @@ def test_show_hide_non_control_keeps_host_node_and_sub_targets(qtbot, qapp):
     """Showing/hiding a non-control child must not re-declare the host surface."""
     from PySide6.QtWidgets import QLabel
 
-    from core.nav_surfaces import _root_state, undeclare
+    from core.nav_surfaces import undeclare
 
     manager = NavigationManager.get_instance()
     host, region_a, _region_b, a, _b = _two_region_host(qtbot)
-    state = _root_state(host, create=False)
-    node = state.node
+    node = _surface_node(host)
+    assert node is not None
     decor = QLabel("decor", region_a)
     decor.hide()
     probe = QApplication.focusWidget() or a
@@ -540,7 +544,7 @@ def test_show_hide_non_control_keeps_host_node_and_sub_targets(qtbot, qapp):
         for visible in (True, False):
             decor.setVisible(visible)
             qapp.processEvents()
-            assert state.node is node
+            assert _surface_node(host) is node
             assert declares == []
             assert id(probe) in manager._active_sub_targets
             assert left_calls == []
@@ -552,42 +556,48 @@ def test_show_hide_non_control_keeps_host_node_and_sub_targets(qtbot, qapp):
 
 
 def test_hiding_and_showing_region_updates_controls_and_edges(qtbot, qapp):
-    """Hiding a declared region drops its controls and re-links up/down edges."""
-    from core.nav_surfaces import _root_state, iter_node_controls, undeclare
+    """Hiding a declared region drops its controls and geometry re-links regions."""
+    from PySide6.QtTest import QTest
+
+    from core.nav_surfaces import iter_node_controls, undeclare
 
     host, _region_a, region_b, a, b = _two_region_host(qtbot)
-    state = _root_state(host, create=False)
-    first = state.node
+    first = _surface_node(host)
+    assert first is not None
     assert [c.widget for _r, c in iter_node_controls(first)] == [a, b]
-    assert first.regions[0].edges["down"] == "reg-b"
-    assert first.regions[1].edges["up"] == "reg-a"
     try:
         region_b.hide()
         qapp.processEvents()
-        second = state.node
-        assert second is not first
+        second = _surface_node(host)
+        assert second is not None
         assert [c.widget for _r, c in iter_node_controls(second)] == [a]
-        assert second.regions[0].edges["down"] == "consume"
+        a.setFocus(Qt.FocusReason.OtherFocusReason)
+        qapp.processEvents()
+        QTest.keyClick(a, Qt.Key.Key_Down)
+        qapp.processEvents()
+        assert QApplication.focusWidget() is a
 
         region_b.show()
         qapp.processEvents()
-        third = state.node
-        assert third is not second
+        third = _surface_node(host)
+        assert third is not None
         assert [c.widget for _r, c in iter_node_controls(third)] == [a, b]
-        assert third.regions[0].edges["down"] == "reg-b"
-        assert third.regions[1].edges["up"] == "reg-a"
+        a.setFocus(Qt.FocusReason.OtherFocusReason)
+        qapp.processEvents()
+        QTest.keyClick(a, Qt.Key.Key_Down)
+        qapp.processEvents()
+        assert QApplication.focusWidget() is b
     finally:
         undeclare(host)
         qapp.processEvents()
 
 
 def test_live_provider_control_change_updates_surface(qtbot, qapp):
-    """A control appearing/disappearing in the row provider rebuilds the node."""
+    """A control appearing/disappearing in the row provider resolves live."""
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QPushButton, QVBoxLayout
 
     from core.nav_surfaces import (
-        _root_state,
         declare_rows_surface,
         iter_node_controls,
         undeclare,
@@ -604,22 +614,22 @@ def test_live_provider_control_change_updates_surface(qtbot, qapp):
     host.show()
     qtbot.waitExposed(host)
     declare_rows_surface(host, provider, tag="live-provider", mode="explicit")
-    state = _root_state(host, create=False)
-    first = state.node
+    first = _surface_node(host)
+    assert first is not None
     assert [c.widget for _r, c in iter_node_controls(first)] == [a]
     try:
         extra.show()
         QTest.qWait(10)
         qapp.processEvents()
-        second = state.node
-        assert second is not first
-        assert [c.widget for _r, c in iter_node_controls(second)] == [a, extra]
+        node = _surface_node(host)
+        assert node is first
+        assert [c.widget for _r, c in iter_node_controls(node)] == [a, extra]
 
         extra.hide()
         QTest.qWait(10)
         qapp.processEvents()
-        assert state.node is not second
-        assert [c.widget for _r, c in iter_node_controls(state.node)] == [a]
+        assert _surface_node(host) is first
+        assert [c.widget for _r, c in iter_node_controls(_surface_node(host))] == [a]
     finally:
         undeclare(host)
         qapp.processEvents()
@@ -630,7 +640,6 @@ def test_redeclare_updates_edges_and_rows_and_is_idempotent(qtbot, qapp):
     from PySide6.QtWidgets import QHBoxLayout, QPushButton
 
     from core.nav_surfaces import (
-        _root_state,
         declare_rows_surface,
         iter_node_controls,
         refresh_surface,
@@ -653,10 +662,10 @@ def test_redeclare_updates_edges_and_rows_and_is_idempotent(qtbot, qapp):
     declare_rows_surface(
         host, [[a]], tag="re-declare", mode="explicit", root=host, edges={"down": "consume"}
     )
-    state = _root_state(host, create=False)
-    first = state.node
+    first = _surface_node(host)
+    assert first is not None
     refresh_surface(host)
-    assert state.node is first
+    assert _surface_node(host) is first
     try:
         declare_rows_surface(
             host,
@@ -666,10 +675,11 @@ def test_redeclare_updates_edges_and_rows_and_is_idempotent(qtbot, qapp):
             root=host,
             wrap=True,
         )
-        assert state.node is not first
-        assert [c.widget for _r, c in iter_node_controls(state.node)] == [a, b]
-        assert state.node.regions[0].edges["up"] == "wrap"
-        assert state.node.regions[0].edges["down"] == "wrap"
+        node = _surface_node(host)
+        assert node is not first
+        assert [c.widget for _r, c in iter_node_controls(node)] == [a, b]
+        assert node.regions[0].edges["up"] == "wrap"
+        assert node.regions[0].edges["down"] == "wrap"
     finally:
         undeclare(host)
         qapp.processEvents()
@@ -680,7 +690,6 @@ def test_exact_leaf_wins_over_later_container_base_ancestor(qtbot):
     from PySide6.QtWidgets import QHBoxLayout, QPushButton
 
     from core.nav_surfaces import (
-        _root_state,
         declare_rows_surface,
         undeclare,
         widget_owner_node,
@@ -702,7 +711,7 @@ def test_exact_leaf_wins_over_later_container_base_ancestor(qtbot):
     qtbot.waitExposed(host)
 
     declare_rows_surface(host, [[leaf]], tag="host-rows", mode="explicit", root=host)
-    host_node = _root_state(host, create=False).node
+    host_node = _surface_node(host)
     declare_rows_surface(
         container,
         [[container]],
@@ -727,7 +736,6 @@ def test_host_root_button_wins_over_toolkit_base_redeclaring_it(qtbot):
     from sli_ui_toolkit.managers import NavigationRegion
 
     from core.nav_surfaces import (
-        _root_state,
         declare_rows_surface,
         undeclare,
         widget_owner_node,
@@ -749,7 +757,7 @@ def test_host_root_button_wins_over_toolkit_base_redeclaring_it(qtbot):
     qtbot.waitExposed(host)
 
     declare_rows_surface(host, [[close]], tag="title-bar", mode="explicit", root=host)
-    host_node = _root_state(host, create=False).node
+    host_node = _surface_node(host)
     toolkit_layer = manager.declare_surface(
         bar,
         (
@@ -817,7 +825,7 @@ def _press_key(widget, key, qapp) -> None:
 
 
 def _host_with_anchor(qtbot, qapp, size=(520, 320)):
-    from core.nav_surfaces import _root_state, undeclare
+    from core.nav_surfaces import undeclare
 
     host = QWidget()
     host.resize(*size)
@@ -826,11 +834,7 @@ def _host_with_anchor(qtbot, qapp, size=(520, 320)):
     qtbot.waitExposed(host)
     QApplication.setActiveWindow(host)
     qapp.processEvents()
-    state = _root_state(host, create=True)
-    assert state.surface_owner is not None
-    assert state.surface_owner.objectName() == "_HostNavSurfaceAnchor"
-    assert state.surface_owner.focusPolicy() == Qt.FocusPolicy.NoFocus
-    return host, state, lambda: undeclare(host)
+    return host, None, lambda: undeclare(host)
 
 
 def _nav_buttons(host, specs, **kw):
@@ -853,10 +857,8 @@ def test_host_label_click_then_arrow_originates_near_click(qtbot, qapp):
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QLabel
 
-    from core.nav_surfaces import _root_state
-
     manager = _click_manager()
-    host, state, cleanup = _host_with_anchor(qtbot, qapp)
+    host, _state, cleanup = _host_with_anchor(qtbot, qapp)
     (b1, b2, b3, b4), handle = _nav_buttons(
         host,
         [
@@ -873,8 +875,8 @@ def test_host_label_click_then_arrow_originates_near_click(qtbot, qapp):
     label.show()
     qapp.processEvents()
     try:
-        node = state.node
-        assert node is not None and node.owner is state.surface_owner
+        node = _surface_node(host)
+        assert node is not None and node.owner is host
         hits = manager.visible_control_hits(node)
         assert [h.control.widget for h in hits] == [b1, b2, b3, b4]
 
@@ -926,7 +928,7 @@ def test_host_nonzero_window_origin_click_still_maps_spatial_neighbors(qtbot, qa
     label.show()
     qapp.processEvents()
     try:
-        assert state.node is not None
+        assert _surface_node(host) is not None
         _click_widget(label, qapp, QPoint(10, 12))
         assert manager.click_origin()[1] is label
         _press_key(QApplication.focusWidget() or host, Qt.Key.Key_Right, qapp)
@@ -973,7 +975,6 @@ def test_host_wide_button_click_offset_selects_directional_neighbor(qtbot, qapp)
         tag="wide-main",
         mode="explicit",
         root=host,
-        priority=0,
         edges={"left": "wide-left"},
     )
     left_handle = declare_rows_surface(
@@ -982,7 +983,6 @@ def test_host_wide_button_click_offset_selects_directional_neighbor(qtbot, qapp)
         tag="wide-left",
         mode="explicit",
         root=host,
-        priority=1,
         edges={"right": "wide-main"},
     )
     qapp.processEvents()
@@ -1024,7 +1024,7 @@ def test_host_clickfocus_only_widget_never_chosen_as_realign_target(qtbot, qapp)
     )
     qapp.processEvents()
     try:
-        node = state.node
+        node = _surface_node(host)
         assert [h.control.widget for h in manager.visible_control_hits(node)] == [tab_focus]
         _click_widget(click_only, qapp)
         assert QApplication.focusWidget() is click_only
@@ -1165,7 +1165,7 @@ def test_host_hidden_transient_cancels_realign_on_arrow(qtbot, qapp):
 
 def test_host_region_hide_show_cancels_stale_click_realign(qtbot, qapp):
     """Re-declaring host rows keeps click realign; hiding the host root cancels it."""
-    from core.nav_surfaces import _root_state, declare_rows_surface
+    from core.nav_surfaces import declare_rows_surface
 
     manager = _click_manager()
     host, _state, cleanup = _host_with_anchor(qtbot, qapp)
@@ -1178,14 +1178,14 @@ def test_host_region_hide_show_cancels_stale_click_realign(qtbot, qapp):
     try:
         _click_widget(b, qapp)
         assert manager._realign.realign_pending is True
-        node = _root_state(host, create=False).node
+        node = _surface_node(host)
         assert manager.click_origin()[2] == node.layer_id
 
         declare_rows_surface(
             host, [[a], [b]], tag="replaceable-host", mode="explicit"
         )
         qapp.processEvents()
-        new_node = _root_state(host, create=False).node
+        new_node = _surface_node(host)
         assert new_node is not node
         assert manager._realign.realign_pending is True
         assert manager.click_origin() is not None
@@ -1272,7 +1272,6 @@ def test_explicit_region_owner_ancestor_claims_label_region(qtbot, qapp):
     from sli_ui_toolkit.widgets import Button
 
     from core.nav_surfaces import (
-        _root_state,
         declare_rows_surface,
         undeclare,
         widget_owner_node,
@@ -1299,7 +1298,7 @@ def test_explicit_region_owner_ancestor_claims_label_region(qtbot, qapp):
     qapp.processEvents()
     declare_rows_surface(content, [[card]], tag="session-picker", mode="explicit", root=host)
     try:
-        node = _root_state(host, create=False).node
+        node = _surface_node(host)
         assert widget_region_id(card) == "session-picker"
         assert widget_owner_node(card) is node
         assert widget_region_id(title) == "session-picker"

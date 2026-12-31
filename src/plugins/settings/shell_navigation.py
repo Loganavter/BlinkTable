@@ -2,9 +2,9 @@
 
 Regions on the dialog's base surface in visual order:
 
-* search field (priority -90) — above the sidebar and pages;
-* sidebar list and the active page (priority -20 / -10);
-* action bar OK / Cancel (priority 100) — below the content pages.
+* search field — above the sidebar and pages;
+* sidebar list and the active page;
+* action bar OK / Cancel — below the content pages.
 
 Title bar is declared by ``register_dialog_title_bar_navigation``.
 """
@@ -29,16 +29,11 @@ def register_search_navigation(dialog) -> None:
     host = getattr(dialog, "search_header_host", None)
     if host is None or getattr(dialog, "_search_nav_handle", None) is not None:
         return
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import declare_surface_region
+    from sli_ui_toolkit.managers import NavRegion
 
-    handle = declare_rows_surface(
-        host,
-        lambda: [host],
-        tag="settings-search",
-        mode="containers",
-        root=dialog,
-        priority=-90,
-    )
+    region = NavRegion(id="settings-search", owner=host)
+    handle = declare_surface_region(dialog, region)
     dialog._search_nav_handle = handle
     dialog._search_nav_section = handle
 
@@ -48,15 +43,10 @@ def register_action_bar_navigation(dialog) -> None:
     bar = getattr(dialog, "action_bar", None)
     if bar is None or getattr(dialog, "_action_bar_nav_handle", None) is not None:
         return
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import declare_surface_region
+    from sli_ui_toolkit.managers import NavRegion
 
-    handle = declare_rows_surface(
-        bar,
-        lambda: [bar],
-        tag="settings-actions",
-        mode="containers",
-        root=dialog,
-        priority=100,
-    )
+    region = NavRegion(id="settings-actions", owner=bar)
+    handle = declare_surface_region(dialog, region)
     dialog._action_bar_nav_handle = handle
     dialog._action_bar_nav_section = handle

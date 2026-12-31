@@ -17,29 +17,14 @@ ROWS_NAV_HANDLE_ATTR = "_rows_nav_handle"
 
 def register_dialog_auto_navigation(dialog: QWidget, rows, *, tag: str = "dialog-rows"):
     """Declare *dialog*'s visual rows as a canonical region (idempotent)."""
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import declare_surface_region
+    from sli_ui_toolkit.managers import NavRegion
 
-    from PySide6.QtWidgets import QDialog, QApplication
+    from PySide6.QtWidgets import QDialog
 
-    on_escape = None
-    if isinstance(dialog, QDialog):
-        def _escape() -> bool:
-            try:
-                if dialog.isVisible():
-                    dialog.reject()
-                    return True
-            except RuntimeError:
-                return False
-            return False
-        on_escape = _escape
-    handle = declare_rows_surface(
-        dialog,
-        rows,
-        tag=tag,
-        mode="explicit",
-        root=dialog,
-        on_escape=on_escape,
-        priority=0,
-    )
+    on_escape = dialog.reject if isinstance(dialog, QDialog) else None
+    region = NavRegion(id=tag, owner=dialog, rows=rows)
+    handle = declare_surface_region(dialog, region, on_escape=on_escape, claim_mode="explicit")
     dialog._rows_nav_section = handle  # type: ignore[attr-defined]
+    dialog._rows_nav_handle = handle  # type: ignore[attr-defined]
     return handle

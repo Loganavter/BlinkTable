@@ -14,24 +14,11 @@ def register_image_properties_navigation(dialog) -> None:
     """Declare the dialog's auto-scan region (idempotent)."""
     if getattr(dialog, "_image_properties_nav_handle", None) is not None:
         return
-    from core.nav_surfaces import declare_auto_surface
+    from core.nav_surfaces import declare_surface_region
+    from sli_ui_toolkit.managers import NavRegion
 
-    on_escape = None
-    if isinstance(dialog, QDialog):
-        def _escape() -> bool:
-            try:
-                if dialog.isVisible():
-                    dialog.reject()
-                    return True
-            except RuntimeError:
-                return False
-            return False
-        on_escape = _escape
-    handle = declare_auto_surface(
-        dialog,
-        tag="image-properties",
-        root=dialog,
-        on_escape=on_escape,
-    )
+    on_escape = dialog.reject if isinstance(dialog, QDialog) else None
+    region = NavRegion(id="image-properties", owner=dialog)
+    handle = declare_surface_region(dialog, region, on_escape=on_escape)
     dialog._image_properties_nav_handle = handle
     dialog._image_properties_nav_section = handle
