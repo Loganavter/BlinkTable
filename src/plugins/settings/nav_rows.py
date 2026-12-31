@@ -81,7 +81,7 @@ def _ensure_sidebar_surface(dialog):
         tag=SIDEBAR_TAG,
         mode="explicit",
         root=dialog,
-        edges={"right": PAGE_TAG, "down": "consume"},
+        edges={"right": PAGE_TAG, "down": "settings-actions"},
         priority=-20,
     )
     dialog._sidebar_nav_handle = handle
