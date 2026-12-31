@@ -152,3 +152,74 @@ def test_a_non_python_source_file_fails_closed(repo: Path) -> None:
 
     assert proc.returncode == 2, proc.stdout + proc.stderr
     assert "non-Python source with no path rule" in proc.stdout
+
+
+def test_tab_change_pulls_its_tab_suite_by_path_rule(repo: Path) -> None:
+    """Dynamic tab loading is invisible to ast; the owning tab suite is the floor."""
+    _write(repo / "src/tabs/demo/ui/card.py", "X = 1\n")
+    _write(repo / "src/tabs/demo/tests/test_card.py", "def test_card():\n    assert True\n")
+    _write(
+        repo / "src/tabs/demo/tests/runtime/test_card_runtime.py",
+        "def test_runtime():\n    assert True\n",
+    )
+
+    proc = _run(repo, "src/tabs/demo/ui/card.py")
+
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines() == [
+        "src/tabs/demo/tests/runtime/test_card_runtime.py",
+        "src/tabs/demo/tests/test_card.py",
+    ]
+    explained = _run(repo, "--explain", "src/tabs/demo/ui/card.py")
+    assert "tab suite path rule" in explained.stdout
+
+
+def test_shared_tab_loader_fails_closed(repo: Path) -> None:
+    _write(repo / "src/tabs/lazy_tab_service.py", "X = 1\n")
+
+    proc = _run(repo, "src/tabs/lazy_tab_service.py")
+
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "full-tier:" in proc.stdout
+
+
+def test_committed_ignores_dirty_worktree_changes(tmp_path: Path) -> None:
+    repo = tmp_path / "git-repo"
+    _write(repo / "src/app/leaf.py", "X = 1\n")
+    _write(repo / "src/app/service.py", "from app.leaf import X\nY = X + 1\n")
+    _write(repo / "tests/test_leaf.py", "from app.leaf import X\n")
+    _write(repo / "tests/test_service.py", "from app.service import Y\n")
+    _write(repo / "requirements-gui.txt", "pytest\n")
+
+    def git(*args: str) -> None:
+        env = {
+            "GIT_AUTHOR_NAME": "test",
+            "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "test",
+            "GIT_COMMITTER_EMAIL": "t@example.com",
+            "PATH": "/usr/bin:/bin",
+        }
+        proc = subprocess.run(
+            ["git", *args], cwd=repo, capture_output=True, text=True, env=env, check=False
+        )
+        assert proc.returncode == 0, proc.stderr
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    _write(repo / "src/app/leaf.py", "X = 2\n")
+    git("commit", "-qam", "change leaf")
+    _write(repo / "requirements-gui.txt", "pytest\n-r requirements-extra.txt\n")
+
+    dirty = _run(repo, "--since", "HEAD~1")
+    assert dirty.returncode == 2, dirty.stdout + dirty.stderr
+    committed = _run(repo, "--committed", "--since", "HEAD~1")
+    assert committed.returncode == 0, committed.stderr
+    assert committed.stdout.splitlines() == ["tests/test_leaf.py", "tests/test_service.py"]
+
+
+def test_committed_requires_since(repo: Path) -> None:
+    proc = _run(repo, "--committed", "src/app/leaf.py")
+
+    assert proc.returncode == 1
+    assert "--committed requires --since" in proc.stderr

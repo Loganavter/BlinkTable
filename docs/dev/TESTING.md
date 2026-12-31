@@ -17,10 +17,18 @@ pytest tests/runtime/test_event_bus_depth.py::test_circular_chain_stops_at_max_d
 
 ## Tiers: which slice to run when
 
-The full suite is **10 562 tests, ~9 min** (measured 2026-10-27); the contract
-tier alone is **~2:18** (same measurement). Running all of it for a one-module
-edit is the wrong default — but running *nothing* is worse. The rule is: **the
-smaller the blast radius you can prove, the smaller the run you may skip.**
+The full suite collected **11 808 tests** on 2026-12-31 (1 120 files); the
+full run is **~10 min**, the contract tier alone **~2:18 serial / 66 s with
+`-n 4 --dist loadfile`** (measured 2026-10-28 on 10 562 / 3 219 tests; counts
+grew since). Running all of it for a one-module edit is the wrong default —
+but running *nothing* is worse. The rule is: **the smaller the blast radius you
+can prove, the smaller the run you may skip.**
+
+CI's `fast` job (`pytest tests -m "not slow"`) is **not** the whole fast tier:
+it runs only top-level `tests/` (~6 700 tests) and skips `src/tabs/**/tests/**`
+(4 968 tests) plus 101 tests under `src/engine|core|plugins`; `slow` is only 55
+of 11 808 tests, so `-m "not slow"` barely shrinks the suite. The bare full
+suite is the only local run covering everything.
 
 ### 1. Tier markers (by location, not by hand)
 
@@ -55,6 +63,7 @@ file I just edited". `tools/test_affected.py` does, from the import graph
 ```bash
 python3 tools/test_affected.py src/tabs/image_gallery/services/folder_scanner.py
 python3 tools/test_affected.py --since origin/main            # git diff --name-only
+python3 tools/test_affected.py --since origin/main --committed # committed diff only
 python3 tools/test_affected.py --since origin/main --explain   # + the import chain
 python3 tools/test_affected.py --depth 1 <module>              # direct importers only
 ```
@@ -70,24 +79,36 @@ an indented `why: a.py -> b.py -> test.py` chain per test. Exit codes:
 
 Fail-closed set (a change here means "run everything", never a short list):
 `src/core/**`, `src/engine/**`, `src/shared/**`, `src/main*.py`,
-`src/__main__.py`, **any** `conftest.py`, `pytest.ini`, `requirements*.txt`,
-`tests/helpers/**`, `tests/fixtures/**`, and the tool itself. Changes under
-`docs/**` and `src/tabs/*/docs/**` map to
+`src/__main__.py`, **direct children of `src/tabs/`** (`src/tabs/*.py`, shared
+tab-loader infrastructure), **any** `conftest.py`, `pytest.ini`,
+`requirements*.txt`, `tests/helpers/**`, `tests/fixtures/**`, and the tool
+itself. Changes under `docs/**` and `src/tabs/*/docs/**` map to
 `tests/devtools/test_docs_link_graph.py` by an explicit path rule (that test
 reads the docs as text; nothing imports them).
 
+`--committed` (with `--since REV`) compares committed changes only
+(`git diff REV...HEAD`) and ignores unrelated dirty files in a shared checkout;
+without it `--since` includes tracked working-tree changes.
+
 Known limits, stated rather than hidden: dynamic imports
-(`importlib.import_module("x")`) and string references are invisible to `ast`;
-non-Python resources with no path rule print a `note:` and contribute nothing.
+(`importlib.import_module("x")`) and string references are invisible to `ast`.
+Tab plugins are discovered dynamically, so a changed Python module under
+`src/tabs/<tab>/` also pulls that tab's own suite
+(`src/tabs/<tab>/tests/**/test_*.py`) by path rule. Contract tests under
+`tests/contracts/` scan sources as text/AST without importing runtime modules
+and never appear in this list — always pair the selected set with the contract
+gate. Non-Python resources with no path rule print a `note:` and contribute
+nothing.
 
 ### 3. Policy — what to run for what
 
 | Moment | Run | Why this and not more |
 |---|---|---|
-| Edit inside one module / one tab | `python3 tools/test_affected.py <files>`; if exit 2 or the list looks wrong, the tab folder instead: `pytest src/tabs/<tab>/tests -q` | The graph bounds it to tests that actually import the changed module (2 hops up). |
-| Before `git push` (pre-push) | `tools/test_affected.py --since origin/main` **plus** `pytest tests/contracts -q` | Contracts are the architectural gate: a feature that violates a dogma goes red here, and a subset run would not see it (~2:18, cheap next to the 9-min full run). |
-| Merge / pre-merge (supervisor) | `pytest -q` (full — parallel is now the DEFAULT, `pytest.ini`) | Cross-cutting breakage lives in suites the import graph cannot see (Qt plugin/fixture discovery, session order, `slow` whole-tree scans). One parallel full run ≈ the local merge-readiness signal; CI is the async backstop. |
-| Nightly / release | `pytest -q` + `pytest -m "slow" -q` separately, and the toolkit pair | Nightly wants the unparallelized signal (order + timing flakiness) and the slow scans measured on their own; release additionally pins the sibling toolkit commit. |
+| Edit inside one module / one tab (DAG writer) | `python3 tools/test_affected.py <files>`; if exit 2 or the list looks wrong, the tab folder instead: `pytest src/tabs/<tab>/tests -q` | The graph bounds it to tests that actually import the changed module (2 hops up) plus the owning tab suite by path rule; shared paths fail closed to full tier. |
+| Before `git push` (pre-push / DAG verifier) | `tools/test_affected.py --since origin/main --committed` **plus** `pytest tests/contracts -q` | Contracts are the architectural gate and cannot be selected by imports; the affected set stays small (~2:18 serial / 66 s `-n 4 --dist loadfile`, cheap next to the ~10 min full run). |
+| Wave merge with a shared seam (`src/core`, `src/engine`, `src/shared`, tabs infra, `conftest`/`pytest.ini`/requirements, refactor/parity wave) | `pytest -q` full before merge | Fail-closed blast radius: the import graph and affected tests cannot bound these paths. |
+| Merge / pre-merge (supervisor, per phase/epic) | `pytest -q` **once on the merged integration head** (serial default; parallel `-n 4 --dist loadfile` is opt-in, § 3a) | Cross-cutting breakage lives in suites the import graph cannot see (Qt plugin/fixture discovery, session order, whole-tree scans). One full run per integration phase, not per writer/verifier. |
+| Nightly / release | `pytest -q` + `pytest -m "slow" -q` separately, and the toolkit pair (`tests/run_suite_shards.sh 4` locally) | Nightly wants the unparallelized signal (order + timing flakiness) and the slow scans measured on their own; release additionally pins the sibling toolkit commit. |
 
 ### 3a. The parallel mode — measured, OPT-IN, and why it is not the default
 
@@ -121,6 +142,11 @@ makes the ORDER itself non-reproducible — two runs of the same pinned seed fai
 two different tests. If the parallel mode ever becomes the default, the unit has to be
 the FILE, and the five leaks have to be fixed first.
 
+For DAG runs, tests are serialized host-wide by `test-serialize.sh`: a full suite in
+every writer and verifier cell queues all parallel cells behind one lock. Run the
+affected set + contracts per cell; keep the full suite to the merge gate (or the
+fail-closed wave merge) so parallel cells are not stalled on each other.
+
 ### 4. Duration markers (unchanged by the tier table)
 
 Markers are registered in `pytest.ini` (`slow`, `flaky`). Its one `addopts`
@@ -129,9 +155,9 @@ surface) but the shuffled order — and therefore the failure set — is
 reproducible. Duration tiers are opt-in via `-m`:
 
 ```bash
-pytest tests -m "not slow" -n auto -q     # fast tier: everything except the
-                                          # whole-tree scans (14 files / 44 tests); PR default
-pytest -n auto -q                        # full suite: tests/ + src/tabs/*/tests/ (nightly / pre-merge)
+pytest tests -m "not slow" -q             # CI fast job: top-level tests/ only, skips tabs
+pytest -q                                  # full suite, serial default (local merge / phase gate)
+pytest -q -n 4 --dist loadfile            # full suite, parallel opt-in (five known leaks, § 3a)
 pytest -m "slow" -q                       # slow scans only
 ```
 
@@ -143,7 +169,10 @@ viewport-slots). A new test that scans all of `src/` and exceeds ~20 s
 must carry the mark. It is deliberately **not** derived from a path table:
 duration is a property of what a test does, and the local timing journal
 (`.git/test-journal.jsonl`) is untracked per checkout, so there is nothing
-for the tier table to read on a fresh clone.
+for the tier table to read on a fresh clone. On 2026-12-31 only 55 of 11 808
+tests carried `slow`; the CI `fast` job is `tests -m "not slow"` (top-level
+`tests/` only — tab tests are not in it), so do not treat its green as
+full-suite coverage.
 
 
 ### Quarantine (`flaky`)

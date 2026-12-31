@@ -291,6 +291,16 @@ See [docs/dev/TESTING.md](docs/dev/TESTING.md) for full layout and conventions.
 Record runs with `test-journal.sh run` and answer "was it failing before?" with
 `query`/`last` (never re-run the parent commit by hand) — see TESTING.md § Test-run journal.
 
+Scope a local test run before reaching for the full suite:
+`python3 tools/test_affected.py <changed files>` (or
+`--since origin/main --committed` on a clean branch) prints the test files the
+import graph plus the owning tab suite select; `exit 2` means a shared/fail-closed
+path was touched and the full suite is required. Always pair the selected tests
+with the contract gate (`pytest tests/contracts -q`) because AST contracts do
+not import runtime modules. Full suite is the merge/integration gate (once on
+the merged head per phase, or at a fail-closed wave merge), not a per-edit
+default; see TESTING.md § Tiers for the DAG stage table.
+
 Tests are grouped by subsystem under `tests/`:
 
 - `tests/contracts/` — static architectural dogmas (AST scan, no runtime). **Run these first** after structural changes: `./launcher.sh test tests/contracts -q`. Each test encodes a rule from `docs/dev/CONTRACTS.md`, `ARCHITECTURE.md`, or canvas-feature docs — read the failing test name and its module docstring before “fixing” code around the dogma.

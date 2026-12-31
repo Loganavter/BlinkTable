@@ -11,6 +11,7 @@ Usage
 -----
     python3 tools/test_affected.py src/tabs/image_gallery/services/folder_scanner.py
     python3 tools/test_affected.py --since origin/main
+    python3 tools/test_affected.py --since origin/main --committed
     python3 tools/test_affected.py --since HEAD --explain
 
 Contract (what callers may rely on)
@@ -25,6 +26,11 @@ Contract (what callers may rely on)
   with a ``full-tier:`` line. Callers must treat 2 as "run everything".
 - exit 1: usage / git error.
 
+``--since REV`` reads `git diff --name-only REV` (uncommitted + committed against
+REV). Add ``--committed`` to compare only committed changes (`REV...HEAD`), which
+is what a worker on a clean branch wants: it ignores unrelated dirty files in a
+shared checkout (e.g. requirements or generated manifests).
+
 Fail-closed rule
 ----------------
 Some files are imported by so much of the tree that any list would be a lie
@@ -38,13 +44,20 @@ the test sees at runtime.
 Limitations (documented, not hidden)
 ------------------------------------
 - Dynamic imports (``importlib.import_module("x")``) and string references are
-  invisible to ``ast``. ``tests/devtools/test_docs_link_graph.py`` scans
-  ``docs/**`` and ``src/tabs/*/docs/**`` without importing them, so a docs
-  change is mapped by an explicit path rule instead.
+  invisible to ``ast``. Tab plugins are discovered dynamically, so a changed
+  Python module under ``src/tabs/<tab>/`` also pulls that tab's own test files
+  (``src/tabs/<tab>/tests/**/test_*.py``) by path rule; tests that exercise a
+  tab from the app side still come from the import graph.
+- ``tests/devtools/test_docs_link_graph.py`` scans ``docs/**`` and
+  ``src/tabs/*/docs/**`` without importing them, so a docs change is mapped by
+  an explicit path rule instead.
 - Resource files (``.json``/``.qss``/``.md``) are not imported at all; a path
   with no rule prints a ``note:`` on stderr and contributes nothing.
 - Qt's plugin/fixture discovery (``conftest.py``, ``qtbot``) is why every
   ``conftest.py`` is fail-closed rather than graph-resolved.
+- Contract tests under ``tests/contracts/`` scan sources as text/AST and do not
+  import runtime modules, so they never appear in this list. Always pair the
+  selected tests with the contract gate (``pytest tests/contracts -q``).
 """
 from __future__ import annotations
 
@@ -265,6 +278,11 @@ class ImportGraph:
 
 
 def _full_tier_reason(rel: str) -> str | None:
+    # Direct children of src/tabs/ are shared loader infrastructure; tab-local
+    # files under src/tabs/<tab>/ are bounded by the tab suite path rule.
+    if rel.startswith("src/tabs/") and rel.endswith(".py"):
+        if "/" not in rel[len("src/tabs/") :]:
+            return "src/tabs/*.py is shared"
     for kind, pattern in _FULL_TIER_PATTERNS:
         if kind == "prefix" and rel.startswith(pattern):
             return f"{pattern} is shared"
@@ -281,6 +299,26 @@ def _path_rule_tests(rel: str) -> tuple[str, ...]:
     return ()
 
 
+def _tab_suite_tests(root: Path, rel: str) -> tuple[str, ...]:
+    """Test files of the tab owning a changed ``src/tabs/<tab>/`` module.
+
+    Dynamic plugin discovery is invisible to the import graph; fall back to
+    that tab's own suite (never the whole repository) for Python changes.
+    """
+    if not rel.endswith(".py") or not rel.startswith("src/tabs/"):
+        return ()
+    parts = rel.split("/")
+    if len(parts) < 4 or not parts[2] or "/tests/" in rel:
+        return ()
+    tests_dir = root / "src" / "tabs" / parts[2] / "tests"
+    if not tests_dir.is_dir():
+        return ()
+    return tuple(
+        p.relative_to(root).as_posix()
+        for p in sorted(tests_dir.rglob("test_*.py"))
+    )
+
+
 def _normalize(raw: str, root: Path) -> str:
     candidate = Path(raw)
     if candidate.is_absolute():
@@ -292,16 +330,17 @@ def _normalize(raw: str, root: Path) -> str:
     return rel.lstrip("./")
 
 
-def _changed_from_git(root: Path, rev: str) -> list[str]:
+def _changed_from_git(root: Path, rev: str, committed: bool = False) -> list[str]:
+    revspec = f"{rev}...HEAD" if committed else rev
     proc = subprocess.run(
-        ["git", "diff", "--name-only", rev],
+        ["git", "diff", "--name-only", revspec],
         cwd=str(root),
         capture_output=True,
         text=True,
         check=False,
     )
     if proc.returncode != 0:
-        raise SystemExit(f"git diff --name-only {rev} failed: {proc.stderr.strip()}")
+        raise SystemExit(f"git diff --name-only {revspec} failed: {proc.stderr.strip()}")
     return [line for line in proc.stdout.splitlines() if line.strip()]
 
 
@@ -326,6 +365,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("paths", nargs="*", help="changed files (repo-relative or absolute)")
     parser.add_argument("--since", help="use `git diff --name-only <rev>` as the changed set")
     parser.add_argument(
+        "--committed",
+        action="store_true",
+        help="with --since REV, compare committed changes only (git diff REV...HEAD)",
+    )
+    parser.add_argument(
         "--explain",
         action="store_true",
         help="print the import chain that pulled each test in",
@@ -344,9 +388,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: root {root} is not a directory", file=sys.stderr)
         return 1
 
+    if args.committed and not args.since:
+        print("error: --committed requires --since REV", file=sys.stderr)
+        return 1
+
     changed = [_normalize(p, root) for p in args.paths]
     if args.since:
-        changed.extend(_changed_from_git(root, args.since))
+        changed.extend(_changed_from_git(root, args.since, committed=args.committed))
     if not changed:
         print("error: no changed paths (pass paths or --since REV)", file=sys.stderr)
         return 1
@@ -395,7 +443,15 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     for rel in deduped:
-        if _is_test_path(rel) or _path_rule_tests(rel):
+        if _is_test_path(rel):
+            continue
+        tab_tests = _tab_suite_tests(root, rel)
+        if tab_tests:
+            for test_rel in tab_tests:
+                hits.setdefault(test_rel, []).append(
+                    f"{rel} -> {test_rel} (tab suite path rule)"
+                )
+        if _path_rule_tests(rel):
             continue
         path = (root / rel).resolve()
         if not path.exists() or path.suffix != ".py":
