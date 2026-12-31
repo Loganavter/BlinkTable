@@ -26,7 +26,7 @@ class ContextMenuRequest:
     session_type: str
     target: ContextMenuTarget
     # None → manager policy (rmb_context_menu_surface). Prefer leaving unset
-    # so Image Compare and Multi Compare share the same popup/parent path.
+    # so Image Compare and Multi Compare share the same in-window surface path.
     surface: ContextMenuSurface | None = None
     # Optional QWidget parent for the toolkit ContextMenu. Leave unset to use
     # source_widget (required for Multi Compare: MainWindow parent caused a

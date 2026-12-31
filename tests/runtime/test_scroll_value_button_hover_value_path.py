@@ -34,6 +34,7 @@ Real ``QTest.keyClick`` presses are used throughout so the app-wide
 """
 
 from __future__ import annotations
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
@@ -41,7 +42,7 @@ from PySide6.QtGui import QEnterEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
-from sli_ui_toolkit.managers import NavigationManager, declare_navigation_rows
+from core.nav_surfaces import declare_rows_surface, undeclare
 from ui.widgets.scroll_value_button import ScrollValueButton
 
 
@@ -63,11 +64,11 @@ def host_button(qtbot):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    declare_navigation_rows(host, [host], tag="svb-hover-fix-test")
+    declare_rows_surface(host, ([button], [other]), tag="svb-hover-fix-test", mode="explicit")
     try:
         yield host, button
     finally:
-        NavigationManager.get_instance().unregister(host)
+        undeclare(host)
 
 
 def _enter_hover(button: ScrollValueButton) -> None:

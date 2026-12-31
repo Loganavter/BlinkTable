@@ -182,16 +182,16 @@ def test_help_toc_click_owns_the_scroll_over_its_own_focus_reveal(qtbot, qapp):
 
     A real click hands the clicked TOC row focus (Qt's press →
     ``setFocus(MouseFocusReason)``). A scroll area that follows focus then
-    reveals that row — the toolkit's primitive for it is ``_ensure_visible``
-    (``navigation_sections``), the exact call an ``AutoNavigationSection``
-    makes after moving focus. That reveal is a *consequence* of the click, so
+    reveals that row — the canonical toolkit primitive for it is
+    ``ensure_visible_widget`` (``nav_rows``), called by the canonical focus
+    reveal after moving focus. That reveal is a *consequence* of the click, so
     it must not outrank the anchor the same click asked for: the host owns the
     resulting scroll position. Order matters and is asserted here — click
     (anchor applied) → reveal drags the bar back → the anchor re-assert lands
     after the handoff and wins.
     """
     from PySide6.QtWidgets import QApplication
-    from sli_ui_toolkit.ui.managers.navigation_sections import _ensure_visible
+    from sli_ui_toolkit.ui.managers.nav_rows import ensure_visible_widget
 
     dialog = HelpDialog(current_language="en", app_name="Improve-ImgSLI")
     qtbot.addWidget(dialog)
@@ -215,7 +215,7 @@ def test_help_toc_click_owns_the_scroll_over_its_own_focus_reveal(qtbot, qapp):
     qtbot.mouseClick(row, Qt.MouseButton.LeftButton)
     # The handoff is real: the clicked row owns focus right after the press.
     assert QApplication.focusWidget() is row
-    _ensure_visible(row)  # the reveal that handoff causes
+    ensure_visible_widget(row)  # the reveal that handoff causes
     qapp.processEvents()  # the anchor re-assert lands after it
 
     # Re-clamp against the LIVE range: focusing the row can grow the document

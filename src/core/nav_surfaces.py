@@ -414,6 +414,7 @@ def refresh_surface(root: QWidget) -> None:
     except Exception:
         return
     state.node = node
+    _ensure_extension_bridge()
 
 
 def _ensure_entry_visible(owner: QWidget, root: QWidget) -> None:
@@ -681,6 +682,85 @@ class _FocusBridge(QObject):
                 continue
             refresh_surface(root)
             return
+
+
+class _ExtensionBridge(QObject):
+    """Enter a linked side-extension at a canonical boundary row.
+
+    The legacy section graph walked ``NavigationManager.extension_for`` on
+    Up/Down and called ``focus_first_child`` on the visible linked surface
+    (colour picker below its swatch, value pill above its button). Canonical
+    layers own normal row movement; this bridge only handles the boundary
+    hand-off that the section graph used to own. Installed last on the app so
+    it runs before ``NavigationManager``'s own event filter.
+    """
+
+    def __init__(self, app) -> None:
+        super().__init__()
+        self._installed_app = app
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() != QEvent.Type.KeyPress:
+            return False
+        key = event.key()
+        if key not in (int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)):
+            return False
+        try:
+            from sli_ui_toolkit.ui.managers.navigation_model import _ControlIndex
+
+            manager = _manager()
+            focused = QApplication.focusWidget()
+            if not isinstance(focused, QWidget) or not _valid(focused):
+                return False
+            node = widget_owner_node(focused, manager)
+            if node is None or getattr(node, "kind", "") != "base":
+                return False
+            index = _ControlIndex(node)
+            located = index.locate(focused)
+            if located is None:
+                return False
+            region_idx, row_idx, _col_idx, _control = located
+            rows = index.regions[region_idx].rows
+            up = key == int(Qt.Key.Key_Up)
+            if up and row_idx != 0:
+                return False
+            if not up and row_idx != len(rows) - 1:
+                return False
+            side = "above" if up else "below"
+            extension = manager.extension_for(focused, side)
+            if extension is None:
+                return False
+            enter = getattr(extension, "focus_first_child", None)
+            if not callable(enter):
+                return False
+            if enter():
+                return True
+        except Exception:
+            return False
+        return False
+
+    def ensure_installed(self, app) -> None:
+        if self._installed_app is not app:
+            try:
+                self._installed_app.removeEventFilter(self)
+            except Exception:
+                pass
+            self._installed_app = app
+        app.removeEventFilter(self)
+        app.installEventFilter(self)
+
+
+_EXTENSION_BRIDGE: _ExtensionBridge | None = None
+
+
+def _ensure_extension_bridge() -> None:
+    global _EXTENSION_BRIDGE
+    app = QApplication.instance()
+    if app is None:
+        return
+    if _EXTENSION_BRIDGE is None:
+        _EXTENSION_BRIDGE = _ExtensionBridge(app)
+    _EXTENSION_BRIDGE.ensure_installed(app)
 
 
 def _ensure_bridge() -> None:

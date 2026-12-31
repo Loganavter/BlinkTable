@@ -6,16 +6,16 @@ construction/reparent) order is NOT the visual order: ``btn_add`` is
 constructed before the group containers exist and remains their sibling,
 while every other button is nested inside its container — a raw child
 walk therefore visits ``btn_add`` first even though it renders between
-the label group and the action group. The toolkit's ``ToolbarRowsSection``
-sorts keyboard-focusable children by on-screen x for exactly this reason;
-this test pins that order contract against the real, laid-out toolbar:
+the label group and the action group. Canonical navigation regions declare
+controls in visual (screen-x) order for exactly this reason; this test pins
+that order contract against the real, laid-out toolbar:
 
 - the documented visual order of the active (beginner) layout mode is
   ``divider_visible, divider_color, divider_width, text_settings, add,
   quick_save`` — asserted as strictly increasing screen-x centers;
 - the raw ``findChildren`` order diverges from it (the fragility the
-  screen-x sort exists to paper over);
-- a real Left/Right traversal through the toolkit section moves focus to
+  visual-order declaration exists to paper over);
+- a real Right press through the canonical navigation layer moves focus to
   the visually adjacent button, not the ``findChildren`` neighbour:
   Right from ``btn_add`` lands on ``btn_quick_save``, never on
   ``btn_divider_visible``.
@@ -31,8 +31,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from sli_ui_toolkit.ui.managers import NavigationManager
-from sli_ui_toolkit.ui.managers.navigation_sections import ToolbarRowsSection
+from sli_ui_toolkit.managers import (
+    NavigationControl,
+    NavigationManager,
+    NavigationRegion,
+)
 
 from tabs.multi_compare.ui.toolbar import MultiCompareToolbar
 
@@ -84,18 +87,29 @@ def test_toolbar_screen_x_order_matches_documented_visual_order(qapp):
 def test_toolbar_right_traversal_follows_visual_order(qapp):
     toolbar = _shown_toolbar(qapp)
     try:
+        visual_order = [
+            toolbar.btn_divider_visible,
+            toolbar.btn_divider_color,
+            toolbar.btn_divider_width,
+            toolbar.btn_text_settings,
+            toolbar.btn_add,
+            toolbar.btn_quick_save,
+        ]
         manager = NavigationManager.get_instance()
-        section = ToolbarRowsSection(lambda: [toolbar], tag="mc-order-test")
-        manager.register(toolbar, section)
-        try:
-            toolbar.btn_add.setFocus(Qt.FocusReason.OtherFocusReason)
-            QTest.qWait(20)
-            assert section.navigate(Qt.Key.Key_Right, toolbar.btn_add) is True
-            QTest.qWait(20)
-            focused = QApplication.focusWidget()
-            assert focused is toolbar.btn_quick_save  # visually right of add
-            assert focused is not toolbar.btn_divider_visible  # findChildren neighbour
-        finally:
-            manager.unregister(toolbar)
+        region = NavigationRegion(
+            layout="rows",
+            rows=((NavigationControl(widget),) for widget in visual_order),
+            id="mc-order-test",
+        )
+        manager.declare_surface(toolbar, (region,), kind="base")
+        toolbar.btn_add.clearFocus()
+        QTest.keyClick(toolbar.btn_add, Qt.Key.Key_F1)
+        toolbar.btn_add.setFocus(Qt.FocusReason.OtherFocusReason)
+        QTest.qWait(20)
+        QTest.keyClick(toolbar.btn_add, Qt.Key.Key_Right)
+        QTest.qWait(20)
+        focused = QApplication.focusWidget()
+        assert focused is toolbar.btn_quick_save  # visually right of add
+        assert focused is not toolbar.btn_divider_visible  # findChildren neighbour
     finally:
         toolbar.deleteLater()
