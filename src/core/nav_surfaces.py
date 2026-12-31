@@ -28,6 +28,12 @@ from sli_ui_toolkit.ui.managers.nav_rows import (
     group_visual_rows,
     is_scroll_pane,
 )
+from sli_ui_toolkit.ui.managers.navigation_model import (
+    ControlCapability,
+    _effective_capabilities,
+    _effective_idle_keys,
+    _is_editing,
+)
 
 __all__ = [
     "NavigationSurfaceHandle",
@@ -215,22 +221,75 @@ def _center_x(widget: QWidget) -> float:
         return 0.0
 
 
-def _row_focusables_in_container(row: QWidget) -> list[QWidget]:
+def _visible_to_owner(widget: QWidget, owner: QWidget | None) -> bool:
+    """Whether *widget* is effectively visible inside *owner*'s shown subtree."""
     try:
-        items = [
+        if widget.isHidden() or not widget.isVisible():
+            return False
+        parent = widget.parentWidget()
+        while parent is not None:
+            if parent.isHidden():
+                return False
+            if parent is owner:
+                break
+            parent = parent.parentWidget()
+        return True
+    except RuntimeError:
+        return False
+
+
+def _is_usable_leaf(widget: QWidget, owner: QWidget | None) -> bool:
+    return (
+        _valid(widget)
+        and accepts_keyboard_focus(widget)
+        and not is_scroll_pane(widget)
+        and _visible_to_owner(widget, owner)
+    )
+
+
+def _leaf_focusables_in_container(
+    row: QWidget, owner: QWidget | None = None
+) -> list[QWidget]:
+    """Live, visible, enabled keyboard-focusable leaves of *row* (no containers)."""
+    if not _valid(row):
+        return []
+    try:
+        candidates = [
             child
             for child in row.findChildren(QWidget)
-            if accepts_keyboard_focus(child) and not is_scroll_pane(child)
+            if _is_usable_leaf(child, owner)
         ]
     except RuntimeError:
         return []
-    if not items and accepts_keyboard_focus(row):
-        items = [row]
+    if not candidates:
+        return [row] if _is_usable_leaf(row, owner) else []
+    # A candidate that owns other candidates is a container, not a leaf.
+    leaves = [
+        child
+        for child in candidates
+        if not any(other is not child and child.isAncestorOf(other) for other in candidates)
+    ]
+    return leaves or candidates
+
+
+def _container_visual_bands(
+    row: QWidget, owner: QWidget | None = None
+) -> list[list[QWidget]]:
+    """Visual row bands for one declared container, in top-to-bottom order."""
+    leaves = _leaf_focusables_in_container(row, owner)
     try:
-        items.sort(key=_center_x)
+        return [band for band in group_visual_rows(leaves) if band]
+    except RuntimeError:
+        return []
+
+
+def _row_focusables_in_container(row: QWidget) -> list[QWidget]:
+    leaves = _leaf_focusables_in_container(row)
+    try:
+        leaves.sort(key=_center_x)
     except Exception:
         pass
-    return items
+    return leaves
 
 
 def _coerce_member(item: object) -> QWidget | None:
@@ -315,23 +374,21 @@ def _entry_rows(entry: _Entry) -> list[list[NavigationControl]]:
                     controls.append(member)
                     continue
                 w = _coerce_member(member)
-                if w is None:
+                if w is None or not _valid(w):
                     continue
-                if not _valid(w):
-                    continue
-                controls.extend(
-                    _control_for(child, entry)
-                    for child in _row_focusables_in_container(w)
-                )
+                if controls:
+                    rows.append(controls)
+                    controls = []
+                for band in _container_visual_bands(w, owner):
+                    rows.append([_control_for(child, entry) for child in band])
             if controls:
                 rows.append(controls)
             continue
         if isinstance(item, QWidget):
             if not _valid(item):
                 continue
-            focusables = _row_focusables_in_container(item)
-            if focusables:
-                rows.append([_control_for(w, entry) for w in focusables])
+            for band in _container_visual_bands(item, owner):
+                rows.append([_control_for(w, entry) for w in band])
     return rows
 
 
@@ -685,59 +742,82 @@ class _FocusBridge(QObject):
 
 
 class _ExtensionBridge(QObject):
-    """Enter a linked side-extension at a canonical boundary row.
+    """Enter a visible side-linked extension on the matching arrow.
 
     The legacy section graph walked ``NavigationManager.extension_for`` on
-    Up/Down and called ``focus_first_child`` on the visible linked surface
-    (colour picker below its swatch, value pill above its button). Canonical
-    layers own normal row movement; this bridge only handles the boundary
-    hand-off that the section graph used to own. Installed last on the app so
-    it runs before ``NavigationManager``'s own event filter.
+    Up/Down/Left/Right before normal row movement and called
+    ``focus_first_child`` on the linked surface (colour picker below its
+    swatch, value pill above its button, settings flyout below a toolbar
+    group). Canonical layers own normal row movement; this bridge only
+    performs the linked hand-off while a base layer has the keyboard.
+    Installed last on the app so it runs before ``NavigationManager``'s own
+    event filter.
     """
+
+    _SIDES = {
+        int(Qt.Key.Key_Up): "above",
+        int(Qt.Key.Key_Down): "below",
+        int(Qt.Key.Key_Left): "left",
+        int(Qt.Key.Key_Right): "right",
+    }
 
     def __init__(self, app) -> None:
         super().__init__()
         self._installed_app = app
+        self._entering = False
+
+    def _control_owns_key(self, control, key: int, manager) -> bool:
+        caps = _effective_capabilities(control)
+        if ControlCapability.CARET in caps:
+            return True
+        if ControlCapability.VALUE_EDIT in caps and _is_editing(manager, control):
+            return True
+        if (
+            ControlCapability.IDLE_ARROWS in caps
+            and key in _effective_idle_keys(control)
+        ):
+            return True
+        return False
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if event.type() != QEvent.Type.KeyPress:
             return False
-        key = event.key()
-        if key not in (int(Qt.Key.Key_Up), int(Qt.Key.Key_Down)):
+        side = self._SIDES.get(event.key())
+        if side is None or self._entering:
             return False
         try:
             from sli_ui_toolkit.ui.managers.navigation_model import _ControlIndex
 
             manager = _manager()
+            layers = list(manager.layers)
+            if not layers or getattr(layers[-1], "kind", "") != "base":
+                return False
             focused = QApplication.focusWidget()
             if not isinstance(focused, QWidget) or not _valid(focused):
                 return False
             node = widget_owner_node(focused, manager)
             if node is None or getattr(node, "kind", "") != "base":
                 return False
-            index = _ControlIndex(node)
-            located = index.locate(focused)
+            located = _ControlIndex(node).locate(focused)
             if located is None:
                 return False
-            region_idx, row_idx, _col_idx, _control = located
-            rows = index.regions[region_idx].rows
-            up = key == int(Qt.Key.Key_Up)
-            if up and row_idx != 0:
+            if self._control_owns_key(located[3], event.key(), manager):
                 return False
-            if not up and row_idx != len(rows) - 1:
-                return False
-            side = "above" if up else "below"
             extension = manager.extension_for(focused, side)
-            if extension is None:
+            if extension is None or not isinstance(extension, QWidget):
+                return False
+            if extension is focused or extension.isAncestorOf(focused):
                 return False
             enter = getattr(extension, "focus_first_child", None)
             if not callable(enter):
                 return False
-            if enter():
-                return True
+            self._entering = True
+            try:
+                return bool(enter())
+            finally:
+                self._entering = False
         except Exception:
             return False
-        return False
 
     def ensure_installed(self, app) -> None:
         if self._installed_app is not app:
