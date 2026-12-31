@@ -1,0 +1,334 @@
+"""Magnifier settings / visibility flyouts are keyboard-reachable without focus bounce.
+
+Real toolkit widgets, a canonical host navigation region and real ``QTest`` key
+presses throughout, so the app-wide ``NavigationManager`` filter decides — the
+same idiom ``test_scroll_value_button_keyboard_flyout.py`` uses for the
+anchor→pill handoff.
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from types import SimpleNamespace
+
+import pytest
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget
+
+from sli_ui_toolkit.managers import NavigationManager, bind_group_flyout
+from sli_ui_toolkit.widgets import Button, ButtonGroup, ComboBox, Slider
+
+import tabs.image_compare.ui.transient_magnifier as transient_magnifier
+import tabs.image_compare.ui.transient_magnifier_settings as transient_settings
+from core.nav_surfaces import declare_rows_surface, iter_node_controls, undeclare
+from tabs.image_compare.ui.magnifier_settings_flyout import MagnifierSettingsFlyout
+from ui.widgets.panel_visibility_flyout import PanelVisibilityFlyout
+
+
+def _kbd_focus(widget: QWidget) -> None:
+    """Grant keyboard (arrow-style) focus: modality is decided by the last
+    input device, not by the FocusReason."""
+    widget.clearFocus()
+    QTest.keyClick(widget, Qt.Key.Key_F1)
+    widget.setFocus(Qt.FocusReason.OtherFocusReason)
+
+
+class _MagnifierHost(QWidget):
+    """Toolbar stand: a NoFocus ButtonGroup between two sibling toolbar buttons."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.resize(900, 420)
+        outer = QVBoxLayout(self)
+        outer.addStretch(1)
+
+        row = QWidget(self)
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(8)
+        self.checkbox_widget = row
+        self.btn_before = Button("before", parent=row)
+        self.btn_after = Button("after", parent=row)
+        self.btn_magnifier = Button("magnifier", parent=row)
+        self.btn_guides = Button("guides", parent=row)
+        self.btn_freeze = Button("freeze", parent=row)
+        self.magnifier_group_container = ButtonGroup(
+            [self.btn_magnifier, self.btn_guides, self.btn_freeze],
+            label="лупа",
+            parent=row,
+        )
+        row_layout.addWidget(self.btn_before)
+        row_layout.addWidget(self.magnifier_group_container)
+        row_layout.addWidget(self.btn_after)
+        outer.addWidget(row)
+        outer.addStretch(1)
+
+        panel = QWidget(self)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(4, 4, 4, 4)
+        self.slider_size = Slider(parent=panel)
+        self.slider_capture = Slider(parent=panel)
+        self.slider_speed = Slider(parent=panel)
+        self.combo_interpolation = ComboBox(parent=panel)
+        for widget in (
+            self.slider_size,
+            self.slider_capture,
+            self.slider_speed,
+            self.combo_interpolation,
+        ):
+            panel_layout.addWidget(widget)
+        self.magnifier_settings_panel = panel
+        self.magnifier_settings_flyout = MagnifierSettingsFlyout(self, panel)
+
+        self.magnifier_visibility_flyout = PanelVisibilityFlyout(
+            self, slot_icon="visibility"
+        )
+
+
+@pytest.fixture
+def magnifier_host(qtbot):
+    host = _MagnifierHost()
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    QApplication.processEvents()
+
+    bind_group_flyout(
+        host.magnifier_group_container, host.magnifier_settings_flyout, side="below"
+    )
+    controller = transient_settings.MagnifierSettingsHoverController(host)
+    toolbar_buttons = [host.btn_before, host.btn_magnifier, host.btn_guides, host.btn_freeze, host.btn_after]
+    handle = declare_rows_surface(
+        host.checkbox_widget,
+        (toolbar_buttons,),
+        tag="magnifier-flyout-nav-test",
+        mode="explicit",
+    )
+    try:
+        yield host, controller
+    finally:
+        undeclare(host.checkbox_widget)
+        undeclare(host.magnifier_settings_flyout)
+        undeclare(host.magnifier_visibility_flyout)
+        controller.deleteLater()
+        host.magnifier_settings_flyout.hide()
+        host.magnifier_visibility_flyout.hide()
+        handle.unregister()
+
+
+def _panel_controls(host: _MagnifierHost):
+    return (
+        host.slider_size,
+        host.slider_capture,
+        host.slider_speed,
+        host.combo_interpolation,
+    )
+
+
+def test_down_from_group_button_enters_visible_settings_panel(
+    qapp, magnifier_host, monkeypatch
+):
+    host, _controller = magnifier_host
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+
+    _kbd_focus(host.btn_guides)
+    qapp.processEvents()
+    assert host.magnifier_settings_flyout.isVisible()
+    assert QApplication.focusWidget() is host.btn_guides
+
+    QTest.keyClick(host.btn_guides, Qt.Key.Key_Down)
+    qapp.processEvents()
+
+    assert host.magnifier_settings_flyout.isVisible(), "Down must keep the panel open"
+    assert QApplication.focusWidget() in _panel_controls(host), (
+        f"Down must enter a panel control, got {type(QApplication.focusWidget()).__name__}"
+    )
+    assert QApplication.focusWidget() is host.slider_size
+
+
+def test_arrow_keys_walk_panel_rows_while_panel_stays_visible(
+    qapp, magnifier_host, monkeypatch
+):
+    host, _controller = magnifier_host
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+
+    _kbd_focus(host.btn_magnifier)
+    qapp.processEvents()
+    QTest.keyClick(host.btn_magnifier, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.slider_size
+
+    QTest.keyClick(host.slider_size, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.slider_capture
+    QTest.keyClick(host.slider_capture, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.slider_speed
+    QTest.keyClick(host.slider_speed, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.combo_interpolation
+    assert host.magnifier_settings_flyout.isVisible()
+
+    QTest.keyClick(host.combo_interpolation, Qt.Key.Key_Up)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.slider_speed
+    assert host.magnifier_settings_flyout.isVisible()
+
+
+def test_escape_from_panel_returns_to_group_button_not_nofocus_group(
+    qapp, magnifier_host, monkeypatch
+):
+    host, _controller = magnifier_host
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+
+    _kbd_focus(host.btn_guides)
+    qapp.processEvents()
+    QTest.keyClick(host.btn_guides, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.slider_size
+
+    QTest.keyClick(host.slider_size, Qt.Key.Key_Escape)
+    qapp.processEvents()
+
+    assert not host.magnifier_settings_flyout.isVisible()
+    assert QApplication.focusWidget() is host.btn_guides, (
+        f"Escape must return to the group button, got {type(QApplication.focusWidget()).__name__}"
+    )
+
+
+def test_hover_preview_does_not_steal_focus_or_hijack_toolbar_arrows(
+    qapp, magnifier_host, monkeypatch
+):
+    host, _controller = magnifier_host
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+
+    _kbd_focus(host.btn_before)
+    qapp.processEvents()
+    assert not host.magnifier_settings_flyout.isVisible()
+
+    # Mouse hover over the group opens the preview without touching focus.
+    in_zone = host.magnifier_group_container.mapToGlobal(QPoint(10, 10))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: in_zone))
+    qapp.notify(
+        host.magnifier_group_container, QEvent(QEvent.Type.HoverEnter)
+    )
+    qapp.processEvents()
+    assert host.magnifier_settings_flyout.isVisible()
+    assert QApplication.focusWidget() is host.btn_before
+
+    # Left/Right still walk the toolbar buttons while the hover preview is up.
+    QTest.keyClick(host.btn_before, Qt.Key.Key_Right)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.btn_magnifier
+    QTest.keyClick(host.btn_magnifier, Qt.Key.Key_Right)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.btn_guides
+    assert host.magnifier_settings_flyout.isVisible()
+
+
+class _VisibilityHost(QObject):
+    def __init__(self, parent_widget):
+        super().__init__(parent_widget)
+        self.store = SimpleNamespace()
+        self.parent_widget = parent_widget
+        self._magn_popup_open = False
+        self._magn_popup_last_open_ts = 0.0
+
+    def eventFilter(self, _watched, _event) -> bool:  # noqa: N802 - Qt override
+        return False
+
+
+def _visibility_controller(qapp, monkeypatch, host):
+    monkeypatch.setattr(
+        transient_magnifier, "_query_overlay", lambda _store, _cap, default=None: True
+    )
+    manager = SimpleNamespace(host=_VisibilityHost(host), panel_instances=SimpleNamespace(hide=lambda: None))
+    controller = transient_magnifier.MagnifierVisibilityController(manager, host)
+    return controller
+
+
+def _toggle_in_canonical_model(flyout) -> bool:
+    manager = NavigationManager.get_instance()
+    return any(
+        control.widget is flyout.btn_left
+        for layer in manager.layers
+        for _region, control in iter_node_controls(layer)
+    )
+
+
+def test_panel_visibility_keyboard_show_exposes_toggles_and_up_returns(
+    qapp, magnifier_host, monkeypatch
+):
+    host, settings_controller = magnifier_host
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+    settings_controller._hide_immediately()
+
+    controller = _visibility_controller(qapp, monkeypatch, host)
+    flyout = host.magnifier_visibility_flyout
+    try:
+        _kbd_focus(host.btn_magnifier)
+        qapp.processEvents()
+        QTest.keyClick(host.btn_magnifier, Qt.Key.Key_F1)
+        controller.show(reason="keyboard")
+        qapp.processEvents()
+
+        assert flyout.isVisible()
+        assert flyout._keyboard_navigation_active
+        assert _toggle_in_canonical_model(flyout), (
+            "keyboard-driven show must register the panel's canonical layer"
+        )
+        assert QApplication.focusWidget() is host.btn_magnifier
+
+        QTest.keyClick(host.btn_magnifier, Qt.Key.Key_Down)
+        qapp.processEvents()
+        assert QApplication.focusWidget() in flyout.buttons
+        first = QApplication.focusWidget()
+
+        QTest.keyClick(first, Qt.Key.Key_Right)
+        qapp.processEvents()
+        assert QApplication.focusWidget() in flyout.buttons
+        assert QApplication.focusWidget() is not first
+
+        QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Up)
+        qapp.processEvents()
+        assert QApplication.focusWidget() is host.btn_magnifier
+    finally:
+        controller.teardown()
+
+
+def test_panel_visibility_hover_show_stays_preview_only(
+    qapp, magnifier_host, monkeypatch
+):
+    host, settings_controller = magnifier_host
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+    settings_controller._hide_immediately()
+
+    controller = _visibility_controller(qapp, monkeypatch, host)
+    flyout = host.magnifier_visibility_flyout
+    try:
+        _kbd_focus(host.btn_before)
+        qapp.processEvents()
+        controller.show(reason="hover")
+        qapp.processEvents()
+
+        assert flyout.isVisible()
+        assert not _toggle_in_canonical_model(flyout), (
+            "hover preview must stay outside the canonical layer stack"
+        )
+        assert QApplication.focusWidget() is host.btn_before
+
+        QTest.keyClick(host.btn_before, Qt.Key.Key_Right)
+        qapp.processEvents()
+        assert QApplication.focusWidget() is host.btn_magnifier
+    finally:
+        controller.teardown()
