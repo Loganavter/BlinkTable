@@ -377,7 +377,7 @@ def build(dialog, p):
     reset_all = Button(
         text=_tr(dialog, "settings.keyboard_reset_all", "Reset all shortcuts"),
         variant="secondary",
-        size=(200, 32),
+        size=(_ShortcutCaptureButton._CELL_W + ROW_SPACING_PX + 72, 32),
         parent=dialog.page_keyboard,
     )
     KEYBOARD.tag_member(reset_all, "settings.keyboard_reset_all")
@@ -400,12 +400,13 @@ def build(dialog, p):
     # declared before register_page_navigation(), which snapshots the
     # builder's rows — the old code added the button straight to the page
     # layout after that snapshot, leaving it owned by no section (finding
-    # F2). HBox + trailing stretch keeps the button left-aligned exactly
-    # where the page layout used to place it.
+    # F2). Leading stretch right-aligns the button under the chord control
+    # block (capture + spacing + reset) so strict perpendicular-band Down
+    # from either chord column reaches it and Up retraces the capture column.
     reset_all_layout = QHBoxLayout()
     reset_all_layout.setContentsMargins(0, 0, 0, 0)
-    reset_all_layout.addWidget(reset_all, 0)
     reset_all_layout.addStretch(1)
+    reset_all_layout.addWidget(reset_all, 0)
     layout.addWidget(builder.row(reset_all_layout))
 
     register_page_navigation(dialog, dialog.page_keyboard, builder)
