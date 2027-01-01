@@ -58,7 +58,7 @@ def register_tab_strip_surface(tab_strip: QWidget, *, root: QWidget):
         rows=_rows,
         edges={"left": "wrap", "right": "wrap"},
     )
-    return declare_surface_region(root, region, claim_mode="explicit")
+    return declare_surface_region(root, region)
 
 
 def register_picker_page_surface(page: QWidget, *, root: QWidget):
@@ -84,7 +84,7 @@ def register_picker_page_surface(page: QWidget, *, root: QWidget):
             "down": "session-recent-header",
         },
     )
-    create_handle = declare_surface_region(root, create_region, claim_mode="explicit")
+    create_handle = declare_surface_region(root, create_region)
 
     panel = getattr(page, "_recent_panel", None)
     header = getattr(panel, "_header", None) if panel is not None else None
@@ -145,7 +145,7 @@ def register_picker_page_surface(page: QWidget, *, root: QWidget):
             "down": "session-recent-items",
         },
     )
-    declare_surface_region(root, header_region, claim_mode="explicit")
+    declare_surface_region(root, header_region)
 
     if items is None:
         return create_handle
@@ -175,7 +175,7 @@ def register_picker_page_surface(page: QWidget, *, root: QWidget):
             "down": "consume",
         },
     )
-    declare_surface_region(root, items_region, claim_mode="explicit")
+    declare_surface_region(root, items_region)
     return create_handle
 
 

@@ -8,6 +8,7 @@ toolkit ``NavigationManager``.
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
 
 __all__ = ["register_dialog_auto_navigation"]
@@ -23,8 +24,36 @@ def register_dialog_auto_navigation(dialog: QWidget, rows, *, tag: str = "dialog
     from PySide6.QtWidgets import QDialog
 
     on_escape = dialog.reject if isinstance(dialog, QDialog) else None
+    _promote_declared_click_focus(rows)
     region = NavRegion(id=tag, owner=dialog, rows=rows)
-    handle = declare_surface_region(dialog, region, on_escape=on_escape, claim_mode="explicit")
+    handle = declare_surface_region(dialog, region, on_escape=on_escape)
     dialog._rows_nav_section = handle  # type: ignore[attr-defined]
     dialog._rows_nav_handle = handle  # type: ignore[attr-defined]
     return handle
+
+
+def _promote_declared_click_focus(rows) -> None:
+    """Explicit row controls must be arrow-ring leaves.
+
+    The canonical snapshot includes only TabFocus-capable controls; a
+    click-focus row control (e.g. the selectable message body) declared in the
+    dialog's rows is promoted so the declared row walk can land on and leave
+    it (the toolkit does the same for CSD title-bar role buttons).
+    """
+    if callable(rows):
+        return
+    try:
+        items = list(rows)
+    except TypeError:
+        return
+    for item in items:
+        members = list(item) if isinstance(item, (list, tuple)) else [item]
+        for member in members:
+            widget = getattr(member, "widget", member)
+            if not isinstance(widget, QWidget):
+                continue
+            try:
+                if widget.focusPolicy() == Qt.FocusPolicy.ClickFocus:
+                    widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            except RuntimeError:
+                continue

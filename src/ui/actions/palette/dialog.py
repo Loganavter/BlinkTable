@@ -257,7 +257,7 @@ class FindActionDialog(ThemedDialog):
                 rows=_rows,
             )
             self._find_action_nav_section = declare_surface_region(
-                self, region, on_escape=self.close, claim_mode="explicit"
+                self, region, on_escape=self.close
             )
         except Exception:
             pass

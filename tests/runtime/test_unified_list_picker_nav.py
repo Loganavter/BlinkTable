@@ -7,17 +7,17 @@ and the ``+/-`` rating steppers were ``NoFocus`` and therefore click-only.
 
 What the section must do (``ui/widgets/unified_list_picker/nav.py``):
 
-* ``owns`` claims every live interactive cell — row Buttons AND their nested
-  ``+/-`` steppers (both panels), never the panels/host;
+* the canonical regions claim every live interactive cell — row Buttons AND
+  their nested ``+/-`` steppers (both panels), never the panels/host;
 * Down/Up walk rows inside the FOCUSED panel;
 * Left/Right walk the visual band in x order, which carries focus across the
   panel gap; band/panel edges decline (``False``) instead of wrapping, so
   ``NavigationManager`` hands the key to the neighbouring section;
 * Enter/Space activate the focused control (toolkit ``Button`` natively);
-* the section lives only while the picker is visible — hide unregisters it.
+* the regions live only while the picker is visible — hiding undeclares them.
 
 Falsification (RED against the pre-change tree): before the change the picker
-registered no section at all, so ``_section(picker)`` raises
+registered no section at all, so ``_picker_region(picker)`` raises
 ("the picker registered no navigation section"), ownership is empty and every
 arrow assertion below is unreachable. The stepper test pins the focus-policy
 decision: pre-change ``btn_plus.focusPolicy() == NoFocus`` and the cell is not
@@ -48,7 +48,7 @@ def qapp():
     yield app
 
 
-class _HostSection:
+class _HostToolbarRegion:
     """Canonical host toolbar region above the picker (test stand-in)."""
 
     def __init__(self, button: QWidget) -> None:
@@ -59,16 +59,16 @@ class _HostSection:
     def button(self) -> QWidget:
         return self._button
 
-    def register(self, root: QWidget) -> None:
-        from core.nav_surfaces import declare_rows_surface
+    def declare(self, root: QWidget) -> None:
+        from core.nav_surfaces import NavRegion, declare_surface_region
 
-        self.handle = declare_rows_surface(
-            self._button,
-            lambda: [[self._button]],
-            tag="host-toolbar",
-            mode="explicit",
-            root=root,
-            priority=0,
+        self.handle = declare_surface_region(
+            root,
+            NavRegion(
+                id="host-toolbar",
+                owner=self._button,
+                rows=lambda: [[self._button]],
+            ),
         )
 
     def unregister(self) -> None:
@@ -112,8 +112,8 @@ def _make_picker(
     host_section = None
     if register_host_section:
         host_anchor.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        host_section = _HostSection(host_anchor)
-        host_section.register(host)
+        host_section = _HostToolbarRegion(host_anchor)
+        host_section.declare(host)
 
     picker.showAsSingle(1, left_anchor)
     _pump(qapp)
@@ -139,7 +139,7 @@ def _teardown(qapp, host, picker, host_section=None) -> None:
     _pump(qapp)
 
 
-def _section(picker):
+def _picker_region(picker):
     from core.nav_surfaces import widget_region_id
 
     class _CanonicalPicker:
@@ -178,14 +178,14 @@ def _focused(panel) -> QWidget:
 def test_picker_registers_a_section_that_owns_every_interactive_cell(qapp):
     host, picker, _anchor, _host_section = _make_picker(qapp)
     try:
-        spec = _section(picker)
+        spec = _picker_region(picker)
 
         for panel in (picker.panel_left, picker.panel_right):
             rows = _rows(panel)
             assert rows, "the panel must have live rows to navigate"
             for row in rows:
                 assert spec.owns(row), (
-                    "every row Button must be owned by the picker section"
+                    "every row Button must be owned by the picker region"
                 )
                 assert row.focusPolicy() == Qt.FocusPolicy.StrongFocus
                 for stepper in (row.btn_minus, row.btn_plus):
@@ -287,8 +287,8 @@ def test_enter_and_space_activate_the_focused_control(qapp):
     try:
         left_rows = _rows(picker.panel_left)
         # The activation path is only meaningful for cells the navigation
-        # cursor can actually reach (pre-change: no section at all).
-        assert _section(picker).owns(left_rows[1])
+        # cursor can actually reach (pre-change: no region at all).
+        assert _picker_region(picker).owns(left_rows[1])
         chosen: list[tuple[int, int]] = []
         picker.item_chosen.connect(lambda list_num, index: chosen.append((list_num, index)))
 
@@ -298,7 +298,7 @@ def test_enter_and_space_activate_the_focused_control(qapp):
         assert chosen == [(1, 1)], "Enter on a row must choose that row's item"
         assert not picker.isVisible(), "choosing an item closes the picker"
         assert getattr(picker, "_nav_section", None) is None, (
-            "the closed picker must drop its navigation section"
+            "the closed picker must drop its navigation region"
         )
 
         # Re-open: the section must come back, and Space must activate too.
@@ -326,7 +326,7 @@ def test_enter_and_space_activate_the_focused_control(qapp):
         _teardown(qapp, host, picker)
 
 
-def test_edges_decline_to_the_host_section(qapp):
+def test_edges_decline_to_the_host_region(qapp):
     host, picker, _anchor, host_section = _make_picker(
         qapp, register_host_section=True
     )
@@ -334,13 +334,13 @@ def test_edges_decline_to_the_host_section(qapp):
         assert host_section is not None
         left_rows = _rows(picker.panel_left)
 
-        # Up at the picker's top row declines to the section registered above
+        # Up at the picker's top row declines to the host region declared above
         # it (the tab toolbar stand-in) instead of being consumed.
         _kbd_focus(left_rows[0], qapp)
         QTest.keyClick(left_rows[0], Qt.Key.Key_Up)
         _pump(qapp)
         assert QApplication.focusWidget() is host_section.button, (
-            "Up at the top row must hand focus back to the host section"
+            "Up at the top row must hand focus back to the host region"
         )
 
         # Down at the bottom row declines too: nothing below the picker, so
@@ -355,10 +355,10 @@ def test_edges_decline_to_the_host_section(qapp):
         _teardown(qapp, host, picker, host_section)
 
 
-def test_hiding_the_picker_unregisters_its_section(qapp):
+def test_hiding_the_picker_undeclares_its_regions(qapp):
     host, picker, _anchor, _host_section = _make_picker(qapp)
     try:
-        assert _section(picker) is not None
+        assert _picker_region(picker) is not None
         picker.hide()
         _pump(qapp)
 
@@ -370,8 +370,8 @@ def test_hiding_the_picker_unregisters_its_section(qapp):
 
         picker.showAsSingle(1, _anchor)
         _pump(qapp)
-        assert _section(picker) is not None, (
-            "re-opening the picker must re-register its section"
+        assert _picker_region(picker) is not None, (
+            "re-opening the picker must re-declare its regions"
         )
     finally:
         _teardown(qapp, host, picker)
@@ -390,7 +390,7 @@ def test_down_walks_a_virtualized_panel_past_the_initial_window(qapp):
     try:
         panel = picker.panel_left
         initial_rows = _rows(panel)
-        assert _section(picker).owns(initial_rows[0]), (
+        assert _picker_region(picker).owns(initial_rows[0]), (
             "the walk under test is the picker section's, not Qt's native scroll"
         )
         assert len(initial_rows) < len(items), (

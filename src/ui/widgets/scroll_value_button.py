@@ -322,6 +322,21 @@ class _ScrollValueFlyout(BaseFlyout):
             except RuntimeError:
                 pass
 
+    def _navigation_layer_is_live(self) -> bool:
+        """True while this pill's canonical layer is still on the stack."""
+        node = getattr(self, "_navigation_layer", None)
+        if node is None:
+            return False
+        try:
+            from sli_ui_toolkit.managers import NavigationManager
+
+            return any(
+                layer is node
+                for layer in NavigationManager.get_instance().layers
+            )
+        except Exception:
+            return False
+
     def focusOutEvent(self, event) -> None:  # noqa: N802
         super().focusOutEvent(event)
         # Focus is leaving the pill. Down/Esc hand the keyboard back to the
@@ -345,11 +360,51 @@ class _ScrollValueFlyout(BaseFlyout):
         # AttributeError here would raise inside Qt's event filter during
         # teardown and cascade into unrelated tests (sv-hover-fix).
         hide_flyout = getattr(anchor, "_hide_flyout", None)
+        set_split = getattr(anchor, "_set_hover_split", None)
+        if callable(hide_flyout) and self._navigation_layer_is_live():
+            self.settle_external_focus_out(anchor, set_split)
+            return
         if callable(hide_flyout):
             hide_flyout()
-        set_split = getattr(anchor, "_set_hover_split", None)
         if callable(set_split) and not anchor.underMouse() and not anchor.hasFocus():
             set_split(False)
+
+    def settle_external_focus_out(self, anchor, set_split=None) -> None:
+        """Hide after an external focus departure without stealing focus back.
+
+        Not a canonical opener pop: let the new focus settle first, then hide
+        with the anchor's focus preview suppressed so the popped preview layer
+        neither restores the opener nor relights the pill/split.
+        """
+        if getattr(self, "_external_settle_pending", False):
+            return
+        self._external_settle_pending = True
+        hide_flyout = getattr(anchor, "_hide_flyout", None)
+        if not callable(hide_flyout):
+            self._external_settle_pending = False
+            return
+
+        def _settle() -> None:
+            self._external_settle_pending = False
+            try:
+                if not self.isVisible():
+                    return
+                prev = getattr(anchor, "_suppress_focus_preview", False)
+                setattr(anchor, "_suppress_focus_preview", True)
+                try:
+                    hide_flyout()
+                finally:
+                    setattr(anchor, "_suppress_focus_preview", prev)
+                if (
+                    callable(set_split)
+                    and not anchor.underMouse()
+                    and not anchor.hasFocus()
+                ):
+                    set_split(False)
+            except RuntimeError:
+                return
+
+        QTimer.singleShot(0, _settle)
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape:
@@ -862,7 +917,15 @@ class ScrollValueButton(Button):
         # The keyboard preview persists while the button holds focus (no
         # auto-hide); once the focus ring moves to another widget, the pill
         # must go with it.
-        self._hide_flyout()
+        flyout = self._flyout
+        if (
+            flyout is not None
+            and flyout.isVisible()
+            and getattr(flyout, "_navigation_layer_is_live", lambda: False)()
+        ):
+            flyout.settle_external_focus_out(self, getattr(self, "_set_hover_split", None))
+        else:
+            self._hide_flyout()
 
     def _step_value(self, step: int) -> None:
         old = self._value

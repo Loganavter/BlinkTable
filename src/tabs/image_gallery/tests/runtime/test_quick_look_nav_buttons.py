@@ -127,8 +127,10 @@ def test_three_rows_in_visual_order_and_every_control_owned(qtbot, tmp_path) -> 
     returning only ``[strip, action bar]`` — the ✕ is then owned by no row and
     arrow/Tab navigation can never make it a proper cursor target.
     """
+    from core.nav_surfaces import widget_owner_node
+
     overlay, _items = _open(qtbot, tmp_path)
-    section = nav.section_of(overlay)
+    section = widget_owner_node(overlay)
     assert section is not None
     assert section.kind in ("popup", "modal")
 
@@ -287,7 +289,9 @@ def test_enter_on_the_close_button_dismisses_and_restores_the_opener(qtbot) -> N
     overlay = w._quick_look_overlay
     QTest.qWait(20)
     assert overlay.isVisible()
-    assert nav.section_of(overlay) is not None
+    from core.nav_surfaces import widget_region_id
+
+    assert widget_region_id(overlay) is not None
     assert _in_row(overlay._strip_row, QApplication.focusWidget())
 
     focused = _press(Qt.Key.Key_Up)  # strip -> header row
@@ -298,7 +302,7 @@ def test_enter_on_the_close_button_dismisses_and_restores_the_opener(qtbot) -> N
     _press(Qt.Key.Key_Return)
     QTest.qWait(20)
     assert not overlay.isVisible(), "Enter on ✕ must dismiss Quick Look"
-    assert nav.section_of(overlay) is None, "the close path must pop the layer"
+    assert widget_region_id(overlay) is None, "the close path must pop the layer"
     assert not any(
         node.owner is overlay for node in NavigationManager.get_instance().layers
     )
@@ -315,7 +319,9 @@ def test_space_also_activates_the_close_button(qtbot, tmp_path) -> None:
     the layer instead of the toolkit Button).
     """
     overlay, _items = _open(qtbot, tmp_path)
-    section = nav.section_of(overlay)
+    from core.nav_surfaces import widget_owner_node
+
+    section = widget_owner_node(overlay)
     assert section is not None
 
     overlay._close_btn.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -386,8 +392,6 @@ def test_overlay_container_is_claimed_so_a_click_does_not_kill_the_arrows(qtbot,
     dropping the canonical overlay layer's ownership of the panel container.
     """
     overlay, _items = _open(qtbot, tmp_path)
-    section = getattr(overlay, nav.SECTION_ATTR)
-
     assert _owned(overlay) is True
 
     overlay.setFocus(Qt.FocusReason.MouseFocusReason)

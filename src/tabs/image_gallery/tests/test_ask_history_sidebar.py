@@ -317,10 +317,9 @@ def test_history_rows_and_question_row_are_nav_owned(qtbot):
     sidebar = widget._ask_ai_sidebar
     surface = widget._ask_ai_surface
 
-    section = ask_nav.section_of(sidebar)
-    assert section is not None
     from core.nav_surfaces import widget_region_id
 
+    assert widget_region_id(sidebar) == "gallery-ask"
     assert widget_region_id(sidebar._close_btn) == "gallery-ask"
     assert widget_region_id(surface.question_row) == "gallery-ask"
     assert widget_region_id(surface._edit) == "gallery-ask"
@@ -355,17 +354,16 @@ def test_flyout_history_is_nav_owned_while_open(qtbot):
     flyout = _open_flyout(qtbot, widget)
     surface = widget._ask_ai_surface
 
-    section = ask_nav.section_of(flyout)
-    assert section is not None
-    from core.nav_surfaces import widget_owner_node
+    from core.nav_surfaces import widget_owner_node, widget_region_id
 
+    assert widget_region_id(flyout) == "ask-rows"
     button = surface.history_row_buttons()[0]
     assert widget_owner_node(button) is not None
     assert widget_owner_node(surface.question_row) is not None
 
     flyout.hide()
     qtbot.waitUntil(lambda: not flyout.isVisible(), timeout=5000)
-    assert ask_nav.section_of(flyout) is None
+    assert widget_region_id(flyout) is None
 
 
 def test_toolbar_ai_toggle_is_owned_by_the_toolbar_section(qtbot):

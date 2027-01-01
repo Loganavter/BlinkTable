@@ -344,11 +344,6 @@ def _nav_layer(overlay):
     return None
 
 
-def section_of(overlay):
-    """The canonical layer for *overlay* while visible, or ``None``."""
-    return _nav_layer(overlay) if getattr(overlay, SECTION_ATTR, None) is not None else None
-
-
 def register(overlay) -> None:
     """Mark the panel visible to navigation and land the ring on the shown item."""
     if overlay is None:
@@ -377,7 +372,6 @@ __all__ = [
     "restore_focus",
     "restore_strip_focus",
     "rows",
-    "section_of",
     "snapshot_focus",
     "strip_thumbs",
     "thumb_for_path",

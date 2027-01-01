@@ -145,13 +145,15 @@ def test_the_panel_is_the_toolkit_rows_section_over_its_three_rows(qtbot, tmp_pa
     (single-control row), the strip and the action bar — the ✕ used to sit
     outside every declared row and was keyboard-unreachable.
 
-    Falsified by: dropping a declared row or the overlay layer — then
-    ``section_of``/``rows`` no longer exposes the three rows and the toolkit's
-    row walk loses a landing target.
+    Falsified by: dropping a declared row or the overlay layer — then the
+    canonical owner layer/``rows`` no longer exposes the three rows and the
+    toolkit's row walk loses a landing target.
     """
     overlay, _items = _open(qtbot, tmp_path)
-    section = nav.section_of(overlay)
-    assert section is not None, "the visible panel must be a registered section"
+    from core.nav_surfaces import widget_owner_node
+
+    section = widget_owner_node(overlay)
+    assert section is not None, "the visible panel must have a canonical layer"
     assert nav.rows(overlay) == [
         overlay._close_btn,
         overlay._strip_row,
@@ -166,8 +168,10 @@ def test_the_panel_is_the_toolkit_rows_section_over_its_three_rows(qtbot, tmp_pa
 
 def test_return_enter_space_are_left_to_the_focused_button(qtbot, tmp_path) -> None:
     """Activation keys are not claimed by the panel's navigation layer."""
+    from core.nav_surfaces import widget_owner_node
+
     overlay, _items = _open(qtbot, tmp_path)
-    section = nav.section_of(overlay)
+    section = widget_owner_node(overlay)
     assert section is not None
     assert section.kind in ("popup", "modal")
     overlay.hide()
@@ -593,5 +597,7 @@ def test_closing_the_panel_leaves_the_navigation_graph(qtbot, tmp_path) -> None:
     assert any(node.owner is overlay for node in manager.layers)
     overlay.hide()
     QApplication.processEvents()
-    assert nav.section_of(overlay) is None
+    from core.nav_surfaces import widget_region_id
+
+    assert widget_region_id(overlay) is None
     assert not any(node.owner is overlay for node in manager.layers)

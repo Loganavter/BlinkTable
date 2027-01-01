@@ -305,11 +305,17 @@ Declares: *"A tab is a self-contained mini-app. Here's how to create it, handle 
 
 The app's keyboard cursor is the toolkit's canonical navigation stack
 (`NavigationManager.layers -> regions -> controls`), not Qt focus: an arrow
-key is routed to the top live layer and the declared control owning the
-focused widget (`src/core/navigation.py` re-exports the singleton). The host
-declares layout data and actions only, through `core/nav_surfaces.py`; the
-toolkit owns key dispatch, edge policy, capabilities, focus restore and
-pruning.
+key is routed through the top live layer and the declared control owning the
+focused widget (`src/core/navigation.py` re-exports the singleton). Target
+selection is one strict directional-band rule (`select_target` /
+`scope_entry` in the toolkit runtime): candidates must lie ahead on the
+requested axis and intersect the source's perpendicular band; ranking is
+`(gap, perpendicular distance, rect, key, order)` with a contained-child
+pre-pass and no centre-distance or off-axis fallback. The host declares
+layout data and semantic actions only, through `core/nav_surfaces.py`; the
+toolkit owns key dispatch, edge geometry, occlusion/active surface,
+capabilities, CSD title-bar focusability, opener/Escape, focus restore and
+pruning. Full host guide: [NAVIGATION.md](./NAVIGATION.md).
 
 ### NavigationManager
 
@@ -321,16 +327,19 @@ widget may silently eat Up/Down and strand the keyboard cursor.
 
 A tab participates through its lifecycle hooks:
 
-- **Declaration.** `src/tabs/image_compare/tab.py` and
-  `src/tabs/image_gallery/tab.py` call `declare_toolbar_navigation(...)`
-  (`src/tabs/host_helpers.py`) on activation, with toolbar *container* rows
-  (not bare controls), and drop the declaration on deactivation. The gallery
-  adds its grid region after the toolbar region so vertical edges walk
-  toolbar -> grid.
+- **Declaration.** `src/tabs/image_compare/tab.py`,
+  `src/tabs/multi_compare/tab.py` and `src/tabs/image_gallery/tab.py` call
+  `declare_container_navigation(...)` (`src/tabs/host_helpers.py`) on
+  activation, with toolbar/grid *container* rows (not bare controls), and
+  drop the declaration on deactivation. The gallery adds its grid region
+  after the toolbar region so vertical edges walk toolbar -> grid.
 - **Regions are the layout.** Each window keeps one canonical base surface
-  whose regions are ordered by visual priority; a region's `edges` target a
-  neighbour region id or `consume` / `yield` / `wrap`. A control is listed in
-  exactly one region; overlapping claims make routing ambiguous.
+  whose regions declare data only; the toolkit derives visual edges from
+  declared control/region bounds and ordering, so host regions are ordered by
+  declaration/geometry, never by priority integers. A region's `edges` holds
+  only semantic overrides (`consume` / `yield` / `wrap` / `opener` /
+  `overlay_scoop` or another region id). A control is listed in exactly one
+  region; overlapping claims make routing ambiguous.
 - **Focus/activation.** Hand-offs move the cursor only. The tab strip switches
   on Enter/Space and never on a Down/Up hand-off
   (`src/core/navigation_sections.py`); toolkit buttons activate natively and
@@ -340,19 +349,19 @@ A tab participates through its lifecycle hooks:
   its canvas keys re-emitted as signals instead of routing them through the
   navigation regions.
 
-**Preview flyouts are deliberately outside the graph.** Transient hover /
-keyboard-peek panels open with `grab_focus=False` and
-`register_nav_section=False` — see
-`src/tabs/image_compare/ui/transient_magnifier.py` and
-`src/tabs/image_compare/ui/magnifier_settings_flyout.py`. Do not "fix"
-that `False` into `True`: it keeps Down/Up walking the parent toolbar rows
-instead of entering a panel that disappears on hover-out. Enter is the
-explicit act that admits keyboard navigation into the panel
-(`src/ui/widgets/panel_visibility_flyout.py`). Only an interactive opening —
-focus grab plus a declared flyout layer — joins the stack.
+**Preview flyouts stay non-focus-stealing.** Transient hover / keyboard-peek
+panels open with `grab_focus=False` so they never pull focus off the control
+the user is on; a content-free preview can opt out of layer registration
+(`register_nav_section=False`) while navigable content stays in arrow
+routing. Linked continuations enter through the canonical `CARET` entry
+capability declared from the toolkit's retained `bind_flyout` /
+`bind_group_flyout` / `link` metadata (`with_linked_extension_entry`,
+applied by `container_control_rows` / `controls_for_container`). Only an
+interactive opening — focus grab plus a declared layer — joins the stack as a
+focusing transient.
 
-Canonical long guide: `sli-ui-toolkit` `docs/dev/NAVIGATION.md` §20–§24
-(and the sibling private notes on KEYBOARD_NAVIGATION).
+Canonical long guide: [NAVIGATION.md](./NAVIGATION.md) and the toolkit
+`sli-ui-toolkit` `docs/dev/NAVIGATION.md`.
 
 ## Core Events (The Notification Problem)
 

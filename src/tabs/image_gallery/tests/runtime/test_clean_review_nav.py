@@ -107,8 +107,10 @@ def test_section_is_the_toolkit_row_section_with_every_control_owned(qtbot, tmp_
     strip/action row attributes, or leaving a Button outside the row
     containers (it would then be click-only again).
     """
+    from core.nav_surfaces import widget_owner_node
+
     overlay, _owner = _open(qtbot, tmp_path, n=9)  # 9 > cap → +N tile exists
-    section = nav.section_of(overlay)
+    section = widget_owner_node(overlay)
     assert section is not None
     assert section.kind in ("popup", "modal")
 
@@ -207,7 +209,9 @@ def test_enter_on_close_activates_it_and_returns_focus_to_the_opener(qtbot, tmp_
 
     _press(Qt.Key.Key_Return)
     assert not overlay.isVisible(), "Enter on ✕ must close S3"
-    assert nav.section_of(overlay) is None, "the close path must drop the canonical layer"
+    from core.nav_surfaces import widget_region_id
+
+    assert widget_region_id(overlay) is None, "the close path must drop the canonical layer"
     assert QApplication.focusWidget() is opener, (
         f"focus must return to the opener, got {_name(QApplication.focusWidget())}"
     )
@@ -237,7 +241,9 @@ def test_space_on_a_restore_button_restores_and_keeps_the_model_current(qtbot, t
         "populate must build a fresh strip row"
     )
     assert nav.rows(overlay)[1] is overlay._strip_row, "rows must be re-derived"
-    section = nav.section_of(overlay)
+    from core.nav_surfaces import widget_owner_node
+
+    section = widget_owner_node(overlay)
     assert section is not None
     assert _owned(overlay._strip_row)
     for button in _restore_buttons(overlay):
@@ -267,7 +273,9 @@ def test_a_new_item_set_replaces_the_row_model(qtbot, tmp_path):
     overlay._populate(owner)
     QApplication.processEvents()
 
-    section = nav.section_of(overlay)
+    from core.nav_surfaces import widget_owner_node
+
+    section = widget_owner_node(overlay)
     assert section is not None
     assert overlay._strip_row is not old_strip
     assert nav.rows(overlay)[1] is overlay._strip_row

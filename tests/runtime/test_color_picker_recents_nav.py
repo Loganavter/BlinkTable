@@ -54,14 +54,15 @@ def _row(width: int = 340) -> RecentColorsRow:
 
 
 def _grid(row: RecentColorsRow):
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import NavRegion, declare_surface_region
 
-    handle = declare_rows_surface(
-        row,
-        lambda: recents_rows(row),
-        tag="picker-recents",
-        mode="explicit",
-        root=row.window() or row,
+    handle = declare_surface_region(
+        row.window() or row,
+        NavRegion(
+            id="picker-recents",
+            owner=row,
+            rows=lambda: recents_rows(row),
+        ),
     )
     return handle, row.live_chips()
 
@@ -139,8 +140,12 @@ def test_arrows_follow_the_new_wrap_after_a_resize(qapp):
         row.resize(590, 400)
         QApplication.instance().processEvents()
         assert [len(r) for r in row.chip_rows()] == [7, 5]
-        assert _press(qapp, chips[6], Qt.Key.Key_Down) is chips[11]
+        assert _press(qapp, chips[4], Qt.Key.Key_Down) is chips[11]
         assert _press(qapp, chips[11], Qt.Key.Key_Up) is chips[4]
+        assert _press(qapp, chips[6], Qt.Key.Key_Down) is chips[6], (
+            "no chip lies in column 6 of the new second row; strict band "
+            "consumes instead of jumping to a nearest-by-centre chip"
+        )
         handle.unregister()
     finally:
         row.close()
@@ -165,21 +170,26 @@ def test_enter_and_space_on_a_focused_chip_still_activate(qapp):
 def test_owns_only_live_chips(qapp):
     row = _row()
     try:
-        from core.nav_surfaces import declare_rows_surface, widget_region_id
+        from core.nav_surfaces import NavRegion, declare_surface_region, widget_region_id
 
-        handle = declare_rows_surface(
-            row,
-            lambda: recents_rows(row),
-            tag="picker-recents",
-            mode="explicit",
-            root=row.window() or row,
+        handle = declare_surface_region(
+            row.window() or row,
+            NavRegion(
+                id="picker-recents",
+                owner=row,
+                rows=lambda: recents_rows(row),
+            ),
         )
         chips = row.live_chips()
-        assert widget_region_id(row) is None
-        assert widget_region_id(row.content_host()) is None
+        assert widget_region_id(row) == "picker-recents"
+        assert widget_region_id(row.content_host()) == "picker-recents"
         assert all(widget_region_id(chip) == "picker-recents" for chip in chips)
         stale = chips[0]
         row.set_colors(_COLORS[:3])
+        QApplication.instance().processEvents()
+        from PySide6.QtCore import QCoreApplication, QEvent
+
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         QApplication.instance().processEvents()
         assert widget_region_id(stale) is None
         assert all(
@@ -214,7 +224,7 @@ def test_focus_ring_gutter_is_reserved_and_scales(qapp):
 
 
 def test_wired_picker_rows_leave_the_block_vertically(qapp):
-    from core.nav_surfaces import controls_for_container, declare_rows_surface
+    from core.nav_surfaces import NavRegion, controls_for_container, declare_surface_region
 
     host = QWidget()
     host.setWindowFlags(Qt.WindowType.Dialog)
@@ -253,12 +263,9 @@ def test_wired_picker_rows_leave_the_block_vertically(qapp):
             rows.append(controls_for_container(actions))
             return rows
 
-        handle = declare_rows_surface(
+        handle = declare_surface_region(
             host,
-            _rows,
-            tag="stub-picker",
-            mode="explicit",
-            root=host,
+            NavRegion(id="stub-picker", owner=host, rows=_rows),
         )
         QApplication.instance().processEvents()
 
