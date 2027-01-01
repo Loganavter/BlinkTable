@@ -311,14 +311,21 @@ def test_journey_topology_conformity(qapp, session_type):
         QApplication.processEvents()
         assert_no_unlisted_strip_overlap(window, strip, allowlist, f"{session_type}:activated")
 
-        # Step 2: show the journey overlays (real grandfathered modals where listed).
+        # Step 2: show the journey overlays one at a time. Canonical Surface
+        # policy allows one modal surface per parent at a time, so the hook
+        # that builds+shows every tab modal leaves only the last visible;
+        # re-show each overlay for its own visibility and strip-overlap check.
         overlays = show_overlays_for(session_type, window)
         for overlay in overlays:
-            assert overlay.isVisible()
-        if overlays:
+            if hasattr(overlay, "show_overlay"):
+                overlay.show_overlay()
+            QApplication.processEvents()
+            assert overlay.isVisible(), f"{session_type}: {type(overlay).__name__} not visible after show_overlay"
             # Window-parented modal covers the strip band: allowed ONLY as a
             # listed tab_modal with dismissal proof (default-deny exercises here).
-            assert_no_unlisted_strip_overlap(window, strip, allowlist, f"{session_type}:overlay-shown")
+            assert_no_unlisted_strip_overlap(
+                window, strip, allowlist, f"{session_type}:overlay-shown:{type(overlay).__name__}"
+            )
 
         # Step 3: tab-switch — activate another tab.
         others = [t for t in pages if t != session_type]
