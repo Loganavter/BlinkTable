@@ -390,19 +390,18 @@ def test_toolbar_ai_toggle_is_owned_by_the_toolbar_section(qtbot):
     # The gallery tab declares the toolbar container as its first navigation
     # row (``ImageGalleryTab._toolbar_rows``) — so any toolbar child, this
     # toggle included, is section-owned rather than click-only.
-    from core.nav_surfaces import declare_rows_surface, widget_region_id
+    from core.nav_surfaces import widget_region_id
+    from tabs.host_helpers import declare_container_navigation
     from tabs.image_gallery.tab import ImageGalleryTab
 
     tab = ImageGalleryTab()
     tab._widget = widget
     assert widget.toolbar in tab._toolbar_rows()
 
-    handle = declare_rows_surface(
+    handle = declare_container_navigation(
         widget,
         lambda: [widget.toolbar],
         tag="gallery-toolbar-test",
-        mode="containers",
-        root=widget.window() or widget,
     )
     try:
         assert widget_region_id(button) == "gallery-toolbar-test"

@@ -230,10 +230,10 @@ class MultiCompareTab(TabContract):
     def _register_nav_section(self) -> None:
         if self._widget is None:
             return
-        from tabs.host_helpers import declare_toolbar_navigation
+        from tabs.host_helpers import declare_container_navigation
 
-        self._nav_section = declare_toolbar_navigation(
-            self._widget, self._toolbar_rows(), tag="multi-compare"
+        self._nav_section = declare_container_navigation(
+            self._widget, self._toolbar_rows, tag="multi-compare"
         )
 
     def on_active_session_changed(self, session_id: str, context: TabContext) -> None:

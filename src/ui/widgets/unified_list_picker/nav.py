@@ -257,10 +257,23 @@ def _panel_controls(picker: QWidget, panel: QWidget, panel_name: str):
                 _cell=cell,
             ) -> bool:
                 key_int = int(key)
-                if key_int == int(Qt.Key.Key_Down):
-                    return _vertical_move(_picker, _panel, _cell, 1)
-                if key_int == int(Qt.Key.Key_Up):
-                    return _vertical_move(_picker, _panel, _cell, -1)
+                if key_int in (int(Qt.Key.Key_Down), int(Qt.Key.Key_Up)):
+                    if _vertical_move(_picker, _panel, _cell, 1 if key_int == int(Qt.Key.Key_Down) else -1):
+                        return True
+                    if key_int == int(Qt.Key.Key_Up) and _panel is getattr(
+                        _picker, "panel_left", None
+                    ):
+                        # Left-panel top row yields to the opener/geometry edge.
+                        return False
+                    return True
+                if (
+                    key_int == int(Qt.Key.Key_Right)
+                    and _panel is getattr(_picker, "panel_right", None)
+                ):
+                    row_host = _row_host_of(_cell)
+                    cells = _row_cells(row_host) if row_host is not None else [_cell]
+                    if cells and _cell is cells[-1]:
+                        return True
                 return False
 
             controls.append(
@@ -275,36 +288,16 @@ def _panel_controls(picker: QWidget, panel: QWidget, panel_name: str):
     return rows_controls
 
 
-def _opener_up_edge(picker: QWidget, root: QWidget) -> str:
-    """Region id owning the picker's opener anchors, else generic ``prev``.
-
-    The main-window root orders many visible regions by priority; ``prev``
-    would send Up from the picker's top-left cell to whichever region happens
-    to sit just below priority 60 (grid/ask behind the overlay), not to the
-    toolbar that owns the picker's anchors.
-    """
+def _opener_region_id(picker: QWidget) -> str | None:
+    """Canonical region id owning the picker's opener anchors, if any."""
     try:
-        from core.nav_surfaces import _registry, widget_region_id
+        from core.nav_surfaces import widget_region_id
 
         manager = NavigationManager.get_instance()
-        state = _registry(manager).get(id(root))
-        node = getattr(state, "node", None) if state is not None else None
-        if node is None or id(node) not in {
-            id(layer) for layer in getattr(manager, "layers", ()) or ()
-        }:
-            return "prev"
-        live_ids = {
-            entry.region_id
-            for entry in state.entries.values()
-            if entry.alive()
-            and entry.region_id not in ("unified-left", "unified-right")
-        }
-        if not live_ids:
-            return "prev"
         anchors: list[QWidget] = []
         getter = getattr(picker, "anchor_widgets", None)
         if callable(getter):
-            anchors.extend(getter())
+            anchors.extend(a for a in getter() if isinstance(a, QWidget))
         for list_num in (1, 2):
             getter = getattr(picker, "anchor_for_list", None)
             if callable(getter):
@@ -314,13 +307,12 @@ def _opener_up_edge(picker: QWidget, root: QWidget) -> str:
                 ):
                     anchors.append(anchor)
         for anchor in anchors:
-            if isinstance(anchor, QWidget):
-                rid = widget_region_id(anchor, manager)
-                if rid in live_ids:
-                    return str(rid)
+            rid = widget_region_id(anchor, manager)
+            if rid and rid not in ("unified-left", "unified-right"):
+                return str(rid)
     except Exception:
-        return "prev"
-    return "prev"
+        return None
+    return None
 
 
 def register_picker_navigation(picker: QWidget) -> object | None:
@@ -329,44 +321,48 @@ def register_picker_navigation(picker: QWidget) -> object | None:
     if existing is not None:
         return existing
     try:
-        from core.nav_surfaces import declare_rows_surface
+        from core.nav_surfaces import declare_surface_region
+        from sli_ui_toolkit.managers import NavRegion
 
         root = picker.window() or picker
         left = getattr(picker, "panel_left", None)
         right = getattr(picker, "panel_right", None)
+        opener_region = _opener_region_id(picker)
         handles = []
         if isinstance(left, QWidget):
+            left_edges = {
+                "left": "consume",
+                "right": "unified-right",
+                "down": "consume",
+            }
+            if opener_region:
+                left_edges["up"] = opener_region
             handles.append(
-                declare_rows_surface(
-                    left,
-                    lambda: _panel_controls(picker, left, "left"),
-                    tag="unified-left",
-                    mode="explicit",
-                    root=root,
-                    priority=60,
-                    edges={
-                        "left": "consume",
-                        "right": "unified-right",
-                        "down": "consume",
-                        "up": _opener_up_edge(picker, root),
-                    },
+                declare_surface_region(
+                    root,
+                    NavRegion(
+                        id="unified-left",
+                        owner=left,
+                        rows=lambda: _panel_controls(picker, left, "left"),
+                        edges=left_edges,
+                    ),
                 )
             )
         if isinstance(right, QWidget):
             handles.append(
-                declare_rows_surface(
-                    right,
-                    lambda: _panel_controls(picker, right, "right"),
-                    tag="unified-right",
-                    mode="explicit",
-                    root=root,
-                    priority=60,
-                    edges={
-                        "left": "unified-left",
-                        "right": "consume",
-                        "down": "consume",
-                        "up": "consume",
-                    },
+                declare_surface_region(
+                    root,
+                    NavRegion(
+                        id="unified-right",
+                        owner=right,
+                        rows=lambda: _panel_controls(picker, right, "right"),
+                        edges={
+                            "left": "unified-left",
+                            "right": "consume",
+                            "down": "consume",
+                            "up": "consume",
+                        },
+                    ),
                 )
             )
         picker._nav_section = tuple(handles) if handles else True  # type: ignore[attr-defined]

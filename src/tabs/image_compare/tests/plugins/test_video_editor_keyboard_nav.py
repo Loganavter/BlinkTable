@@ -142,56 +142,26 @@ def _shown_dialog(qtbot) -> VideoEditorDialog:
     return dlg
 
 
-class _BehindSection:
-    """Stands in for the workspace tab's section registered behind the dialog.
-
-    Records every focus grant and accepts it by focusing an anchor widget —
-    so a hand-off attempt is observable even though the behind window is not
-    the active one.
-    """
-
-    def __init__(self, window: QWidget, anchor: QWidget) -> None:
-        self._window = window
-        self.anchor = anchor
-        self.grants: list[str] = []
-
-    def owns(self, widget) -> bool:
-        return widget is self._window or self._window.isAncestorOf(widget)
-
-    def navigate(self, key: int, widget) -> bool:
-        return False
-
-    def focus_first(self, ref_x: float | None = None, *, reason: Qt.FocusReason) -> bool:
-        self.grants.append("first")
-        self.anchor.setFocus(reason)
-        return True
-
-    def focus_last(self, ref_x: float | None = None, *, reason: Qt.FocusReason) -> bool:
-        self.grants.append("last")
-        self.anchor.setFocus(reason)
-        return True
-
-    @property
-    def extra_keys(self) -> frozenset[int]:
-        return frozenset()
-
-
 def _show_behind(qtbot):
-    """A visible window with a section registered — the 'tab behind the dialog'."""
+    """A visible window with a canonical base region — the 'tab behind the dialog'."""
+    from core.nav_surfaces import NavRegion, declare_surface_region
+
     behind = QWidget()
     qtbot.addWidget(behind)
     behind.resize(800, 600)
     behind.show()
     anchor = QWidget(behind)
+    anchor.setObjectName("behind-anchor")
     # StrongFocus: a plain QWidget defaults to NoFocus, and setFocus() on a
-    # NoFocus widget is a no-op — the hand-off grant would be recorded but
-    # app focus would never actually move (the escape would be unobservable).
+    # NoFocus widget is a no-op — an escaped arrow grant would be unobservable.
     anchor.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
     anchor.resize(100, 50)
     anchor.show()
-    section = _BehindSection(behind, anchor)
-    NavigationManager.get_instance().register(behind, section)
-    return behind, section
+    handle = declare_surface_region(
+        behind,
+        NavRegion(id="behind-rows", owner=behind, rows=lambda: [[anchor]]),
+    )
+    return behind, anchor, handle
 
 
 # ------------------------------------------------------------------
@@ -318,8 +288,9 @@ def test_modal_edge_arrows_stay_inside_dialog(qtbot):
     """With the dialog's modal section registered, an arrow at the edge is
     consumed: the section behind never receives a focus grant and focus stays
     inside the dialog."""
-    manager = NavigationManager.get_instance()
-    behind, behind_section = _show_behind(qtbot)
+    from core.nav_surfaces import undeclare
+
+    behind, behind_anchor, behind_handle = _show_behind(qtbot)
     try:
         dialog = _shown_dialog(qtbot)
         try:
@@ -331,14 +302,14 @@ def test_modal_edge_arrows_stay_inside_dialog(qtbot):
             dialog.edit_width.setFocus(_focus_reason())
             QApplication.processEvents()
             _press(Qt.Key.Key_Up)
-            assert behind_section.grants == []
+            assert QApplication.focusWidget() is not behind_anchor
             assert _row_name(dialog, QApplication.focusWidget()) == "res_row"
 
             # Down from the timeline (last row): consumed at the bottom edge.
             dialog.timeline.setFocus(_focus_reason())
             QApplication.processEvents()
             _press(Qt.Key.Key_Down)
-            assert behind_section.grants == []
+            assert QApplication.focusWidget() is not behind_anchor
             assert (
                 _row_name(dialog, QApplication.focusWidget())
                 == "VideoEditorTimelineScrollArea"
@@ -348,7 +319,8 @@ def test_modal_edge_arrows_stay_inside_dialog(qtbot):
                 dialog.close()
             QApplication.processEvents()
     finally:
-        manager.unregister(behind)
+        behind_handle.unregister()
+        undeclare(behind)
 
 
 # ------------------------------------------------------------------

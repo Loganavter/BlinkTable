@@ -223,8 +223,8 @@ class _ScrollValueFlyout(BaseFlyout):
         """
         from sli_ui_toolkit.managers import (
             ControlCapability,
+            NavRegion,
             NavigationControl,
-            NavigationRegion,
         )
 
         def _idle_key(key: int) -> None:
@@ -247,12 +247,13 @@ class _ScrollValueFlyout(BaseFlyout):
             )
 
         return (
-            NavigationRegion(
+            NavRegion(
                 layout="rows",
                 id="scroll-value-pill",
+                owner=self,
                 rows=_rows,
                 edges={"up": "opener", "down": "opener", "left": "yield", "right": "yield"},
-            ),
+            ).to_navigation_region(),
         )
 
     def _navigation_layer_on_close(self):
@@ -350,19 +351,6 @@ class _ScrollValueFlyout(BaseFlyout):
         if callable(set_split) and not anchor.underMouse() and not anchor.hasFocus():
             set_split(False)
 
-    def _exit_to_anchor(self) -> None:
-        """Down in preview mode: hand the keyboard back to the anchor.
-
-        The pill stays visible (so Up can re-enter) and the anchor's own
-        focus-preview path re-arms the transient hide timer.
-        """
-        from sli_ui_toolkit.managers import NavigationManager
-
-        anchor = getattr(self, "_anchor_widget", None)
-        if anchor is None:
-            return
-        anchor.setFocus(NavigationManager.get_instance().current_focus_reason())
-
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape:
             # Escape must dismiss the pill AND restore the anchor's own digit,
@@ -380,29 +368,6 @@ class _ScrollValueFlyout(BaseFlyout):
                 self.hide()
             event.accept()
             return
-        # Only Left/Right change the value inside the pill (owner rule): Up must
-        # not step it, Down is the declared way out to the anchor.
-        if event.key() == Qt.Key.Key_Down:
-            self._exit_to_anchor()
-            event.accept()
-            return
-        if event.key() == Qt.Key.Key_Up:
-            # Leave the pill upward: the value changes on Left/Right only, and
-            # Up must NOT be swallowed — an unaccepted key makes the flyout's
-            # navigation section decline it, so NavigationManager hands focus
-            # to the section above instead of the pill eating the press.
-            super().keyPressEvent(event)
-            return
-        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
-            anchor = getattr(self, "_anchor_widget", None)
-            if anchor is not None and hasattr(anchor, "_step_value"):
-                step = 1 if event.key() == Qt.Key.Key_Right else -1
-                try:
-                    anchor._step_value(step)  # type: ignore[attr-defined]
-                    event.accept()
-                    return
-                except Exception:
-                    pass
         super().keyPressEvent(event)
 
     def _set_value_content(self, text: str, icon=None) -> None:

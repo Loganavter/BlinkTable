@@ -53,25 +53,13 @@ def _series(tmp_path, n: int = 4) -> list[GalleryItem]:
     return [GalleryItem(path=p, mtime_ns=i + 1, rank=i + 1) for i, p in enumerate(paths)]
 
 
-class _NeighbourSection:
-    """A stand-in legacy page section registered before the panel (the grid)."""
+def _declare_standin(widget, tag: str = "stand-in-page"):
+    from core.nav_surfaces import NavRegion, declare_surface_region
 
-    def __init__(self, widget) -> None:
-        self._widget = widget
-
-    def owns(self, widget) -> bool:
-        return widget is self._widget
-
-    def navigate(self, key, widget) -> bool:
-        return False
-
-    def focus_first(self, ref_x=None, *, reason) -> bool:
-        self._widget.setFocus(reason)
-        return True
-
-    def focus_last(self, ref_x=None, *, reason) -> bool:
-        self._widget.setFocus(reason)
-        return True
+    return declare_surface_region(
+        widget.window() or widget,
+        NavRegion(id=tag, owner=widget, rows=lambda: [[widget]]),
+    )
 
 
 def _open_with_page(qtbot, tmp_path, n: int = 4, current: int = 2):
@@ -89,8 +77,7 @@ def _open_with_page(qtbot, tmp_path, n: int = 4, current: int = 2):
     page = QWidget(parent)
     page.setObjectName("stand-in-page-behind")
     page.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-    manager = NavigationManager.get_instance()
-    manager.register(page, _NeighbourSection(page))
+    _declare_standin(page)
     parent.resize(1280, 800)
     parent.show()
     QApplication.processEvents()

@@ -122,6 +122,7 @@ def test_create_card_arrows_move_focus_via_real_key_events(qapp, monkeypatch):
             undeclare(widget._recent_panel._header)
             undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
+        widget.close()
         widget.deleteLater()
 
 
@@ -142,6 +143,7 @@ def test_create_card_enter_creates_via_real_key_event(qapp, monkeypatch):
     replace = _open_calls(widget)
     assert replace
     assert replace[0][1][0] == entries[1][0]
+    widget.close()
     widget.deleteLater()
 
 
@@ -151,20 +153,29 @@ def test_create_card_enter_creates_via_real_key_event(qapp, monkeypatch):
 def test_recent_arrows_move_focus_via_real_key_events(
     qapp, tmp_path, monkeypatch
 ):
+    from core.nav_surfaces import undeclare
+    from core.navigation_sections import register_picker_page_surface
+
     widget, records = _build_page_with_recent(qapp, tmp_path, monkeypatch)
     panel = widget._recent_panel
     first = panel._items._cards_by_path.get(records[0].path)
     second = panel._items._cards_by_path.get(records[1].path)
     assert first is not None and second is not None
+    register_picker_page_surface(widget, root=widget.window() or widget)
+    try:
+        panel._items.navigate_focus(1)
+        QTest.qWait(20)
+        assert QApplication.focusWidget() is first
 
-    panel._items.navigate_focus(1)
-    QTest.qWait(20)
-    assert QApplication.focusWidget() is first
-
-    QTest.keyClick(first, Qt.Key.Key_Right)
-    QTest.qWait(20)
-    assert QApplication.focusWidget() is second
-    widget.deleteLater()
+        QTest.keyClick(first, Qt.Key.Key_Right)
+        QTest.qWait(20)
+        assert QApplication.focusWidget() is second
+    finally:
+        undeclare(widget)
+        undeclare(panel._header)
+        undeclare(panel._items)
+        widget.close()
+        widget.deleteLater()
 
 
 def test_recent_enter_opens_focused_card(qapp, tmp_path, monkeypatch):
@@ -230,6 +241,7 @@ def test_down_from_last_create_card_focuses_first_header_button(
         undeclare(header)
         undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
+        widget.close()
         widget.deleteLater()
 
 
@@ -267,10 +279,14 @@ def test_up_from_first_recent_item_returns_to_last_create_card(
         undeclare(header)
         undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
+        widget.close()
         widget.deleteLater()
 
 
 def test_header_arrows_navigate_between_controls(qapp, tmp_path, monkeypatch):
+    from core.nav_surfaces import undeclare
+    from core.navigation_sections import register_picker_page_surface
+
     widget, records = _build_page_with_recent(qapp, tmp_path, monkeypatch)
     header = widget._recent_panel._header
     btns = [
@@ -278,20 +294,29 @@ def test_header_arrows_navigate_between_controls(qapp, tmp_path, monkeypatch):
         if b.isVisible()
     ]
     assert len(btns) >= 2
+    register_picker_page_surface(widget, root=widget.window() or widget)
+    try:
+        btns[0].setFocus(Qt.FocusReason.OtherFocusReason)
+        QTest.qWait(20)
+        QTest.keyClick(btns[0], Qt.Key.Key_Right)
+        QTest.qWait(20)
+        assert QApplication.focusWidget() is btns[1]
 
-    btns[0].setFocus(Qt.FocusReason.OtherFocusReason)
-    QTest.qWait(20)
-    QTest.keyClick(btns[0], Qt.Key.Key_Right)
-    QTest.qWait(20)
-    assert QApplication.focusWidget() is btns[1]
-
-    QTest.keyClick(btns[1], Qt.Key.Key_Left)
-    QTest.qWait(20)
-    assert QApplication.focusWidget() is btns[0]
-    widget.deleteLater()
+        QTest.keyClick(btns[1], Qt.Key.Key_Left)
+        QTest.qWait(20)
+        assert QApplication.focusWidget() is btns[0]
+    finally:
+        undeclare(widget)
+        undeclare(header)
+        undeclare(widget._recent_panel._items)
+        widget.close()
+        widget.deleteLater()
 
 
 def test_down_from_last_header_enters_recent_items(qapp, qtbot, tmp_path, monkeypatch):
+    from core.nav_surfaces import undeclare
+    from core.navigation_sections import register_picker_page_surface
+
     widget, records = _build_page_with_recent(qapp, tmp_path, monkeypatch)
     header = widget._recent_panel._header
     btns = [
@@ -301,16 +326,22 @@ def test_down_from_last_header_enters_recent_items(qapp, qtbot, tmp_path, monkey
     first_recent = widget._recent_panel._items._cards_by_path.get(records[0].path)
     assert first_recent is not None
     assert btns
-
-    btns[-1].setFocus(Qt.FocusReason.OtherFocusReason)
-    qtbot.waitUntil(
-        lambda: widget.focusWidget() is btns[-1], timeout=1000
-    )
-    QTest.keyClick(btns[-1], Qt.Key.Key_Down)
-    qtbot.waitUntil(
-        lambda: widget.focusWidget() is first_recent, timeout=1000
-    )
-    widget.deleteLater()
+    register_picker_page_surface(widget, root=widget.window() or widget)
+    try:
+        btns[-1].setFocus(Qt.FocusReason.OtherFocusReason)
+        qtbot.waitUntil(
+            lambda: widget.focusWidget() is btns[-1], timeout=1000
+        )
+        QTest.keyClick(btns[-1], Qt.Key.Key_Down)
+        qtbot.waitUntil(
+            lambda: widget.focusWidget() is first_recent, timeout=1000
+        )
+    finally:
+        undeclare(widget)
+        undeclare(header)
+        undeclare(widget._recent_panel._items)
+        widget.close()
+        widget.deleteLater()
 
 
 # --- click-origin on title/subtitle Text and blank background ------------
@@ -366,6 +397,7 @@ def test_title_text_click_then_arrow_reaches_create_card(qapp):
             undeclare(widget._recent_panel._header)
             undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
+        widget.close()
         widget.deleteLater()
 
 
@@ -406,6 +438,7 @@ def test_subtitle_text_click_then_down_reaches_first_create_card(qapp):
             undeclare(widget._recent_panel._header)
             undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
+        widget.close()
         widget.deleteLater()
 
 
@@ -525,6 +558,7 @@ def test_geometry_derived_clicks_land_expected_cards(qapp, monkeypatch):
                 undeclare(widget._recent_panel._header)
                 undeclare(widget._recent_panel._items)
             NavigationManager._instance = None
+            widget.close()
             widget.deleteLater()
             qapp.processEvents()
 
@@ -563,4 +597,66 @@ def test_blank_background_click_then_arrow_reaches_create_card(qapp):
             undeclare(widget._recent_panel._header)
             undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
+        widget.close()
         widget.deleteLater()
+
+
+def test_create_card_click_left_right_stays_in_picker_band(qapp, monkeypatch):
+    """User repro: clicking a create card then Left/Right never jumps to tab-strip."""
+    from PySide6.QtWidgets import QPushButton, QWidget
+
+    from core.nav_surfaces import NavRegion, declare_surface_region, undeclare, widget_region_id
+    from core.navigation_sections import register_picker_page_surface
+    from sli_ui_toolkit.managers import NavigationManager
+
+    monkeypatch.setattr(f"{_PANEL}.list_recent_projects", lambda **kwargs: [])
+    monkeypatch.setattr(f"{_PANEL}.sort_recent_projects", lambda recs, **kwargs: list(recs))
+    monkeypatch.setattr(f"{_PANEL}.get_recent_view_mode", lambda **kwargs: "grid")
+
+    host = QWidget()
+    host.resize(1040, 860)
+    strip = QWidget(host)
+    strip.setGeometry(0, 0, 1040, 40)
+    tab_button = QPushButton("Open Session Picker", strip)
+    tab_button.setGeometry(600, 6, 140, 28)
+    tab_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    widget = SessionPickerWidget(context=_Context())
+    widget.setParent(host)
+    widget.setGeometry(0, 40, 1040, 784)
+    host.show()
+    widget.show()
+    QTest.qWait(60)
+    QApplication.setActiveWindow(host)
+    qapp.processEvents()
+    NavigationManager.get_instance()
+    register_picker_page_surface(widget, root=host)
+    strip_handle = declare_surface_region(
+        host,
+        NavRegion(
+            id="tab-strip",
+            owner=strip,
+            rows=lambda: [[tab_button]],
+            edges={"left": "wrap", "right": "wrap"},
+        ),
+    )
+    cards = [card for _type, card in widget._card_entries() if card.isVisible()]
+    try:
+        assert len(cards) >= 2
+        card = cards[0]
+        for key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            QTest.mouseClick(card, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, card.rect().center())
+            qapp.processEvents()
+            QTest.keyClick(QApplication.focusWidget() or widget, key)
+            qapp.processEvents()
+            focused = QApplication.focusWidget()
+            assert focused is card, (key, focused)
+            assert widget_region_id(focused) == "session-picker"
+    finally:
+        strip_handle.unregister()
+        undeclare(widget)
+        if widget._recent_panel is not None:
+            undeclare(widget._recent_panel._header)
+            undeclare(widget._recent_panel._items)
+        host.close()
+        host.deleteLater()
+        qapp.processEvents()

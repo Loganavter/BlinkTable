@@ -28,10 +28,11 @@ from PySide6.QtWidgets import (
 
 from core.constants import AppConstants
 from core.nav_surfaces import (
-    declare_rows_surface,
-    declare_toolbar_navigation,
+    NavRegion,
+    declare_surface_region,
     undeclare,
 )
+from tabs.host_helpers import declare_container_navigation
 from devtools import nav_scenarios
 from resources.translations import add_i18n_root
 from sli_ui_toolkit.devtools.nav_monkey import NavMonkey
@@ -80,7 +81,7 @@ def _build_ic_page(qtbot, qapp):
             "save_buttons_widget",
         )
     ]
-    handle = declare_toolbar_navigation(page, rows, tag="image-compare")
+    handle = declare_container_navigation(page, rows, tag="image-compare")
     for _ in range(5):
         qapp.processEvents()
     return page, ui, handle
@@ -95,21 +96,15 @@ def test_image_compare_canvas_click_arrows_scenario(qtbot, qapp):
         )
         assert outcome.ok, outcome.as_dict()
         by_name = {check.name: check for check in outcome.checks}
-        for name, key in (
-            ("down-top", "Down"),
-            ("down-lower", "Down"),
-            ("up", "Up"),
-            ("left", "Left"),
-            ("right", "Right"),
-        ):
+        for name in ("down-top", "down-lower", "up"):
             assert by_name[f"{name}/target"].ok, by_name[f"{name}/target"].detail
             assert by_name[f"{name}/ring"].ok
             assert by_name[f"{name}/not-pane"].ok
             assert by_name[f"{name}/click-origin"].ok
             assert by_name[f"{name}/focus-changed"].ok
         assert by_name["up/spatial"].ok
-        assert by_name["left/spatial"].ok
-        assert by_name["right/spatial"].ok
+        assert by_name["left/no-move"].ok, by_name["left/no-move"].detail
+        assert by_name["right/no-move"].ok, by_name["right/no-move"].detail
         assert by_name["discovery.no-pane"].ok
     finally:
         handle.unregister()
@@ -189,12 +184,13 @@ def _build_magnifier_host(qtbot, qapp, monkeypatch):
     controller = MagnifierSettingsHoverController(host)
     host._magnifier_settings_hover = controller
     toolbar_buttons = [host.btn_before, host.btn_magnifier, host.btn_guides, host.btn_after]
-    handle = declare_rows_surface(
-        host.checkbox_widget,
-        (toolbar_buttons,),
-        tag="magnifier-flyout-nav-test",
-        mode="explicit",
-        root=host,
+    handle = declare_surface_region(
+        host,
+        NavRegion(
+            id="magnifier-flyout-nav-test",
+            owner=host.checkbox_widget,
+            rows=lambda: [list(toolbar_buttons)],
+        ),
     )
     interpolation = InterpolationFlyoutController(SimpleNamespace(host=host), host)
     far = host.mapToGlobal(QPoint(8000, 8000))
