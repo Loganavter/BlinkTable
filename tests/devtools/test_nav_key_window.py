@@ -215,3 +215,61 @@ def test_unresolvable_anchor_fails_without_falling_back_to_main() -> None:
         assert harness.window.focusWidget() is focused_before
     finally:
         harness.close()
+
+def test_nav_key_survives_a_key_that_closes_and_destroys_its_dialog() -> None:
+    """Escape can close+delete the anchored dialog before post-key snapshotting.
+
+    Falsification (live 2027-01-01): after Escape closed FindActionDialog
+    (WA_DeleteOnClose), deliver_nav_keys read focus from the dead window and
+    raised RuntimeError. The key had taken effect; the result must report the
+    closed window and the surviving focus instead.
+    """
+    app = _qapp()
+    main = _Harness(app, with_dialog=False)
+    from PySide6.QtWidgets import QDialog
+    from core.nav_surfaces import NavRegion, declare_surface_region
+
+    dialog = QDialog(main.window)
+    dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+    layout = QVBoxLayout(dialog)
+    action = Button(text="dialog-close", parent=dialog)
+    layout.addWidget(action)
+    dialog.show()
+    handle = declare_surface_region(
+        dialog,
+        NavRegion(
+            id="dialog-close-rows",
+            owner=dialog,
+            rows=lambda: [[action]],
+        ),
+        on_escape=dialog.close,
+    )
+    action.setFocus(Qt.FocusReason.OtherFocusReason)
+    _pump(app)
+    try:
+        handlers = _handlers(main.window)
+        anchor = _button_id(handlers, "dialog-close")
+        result = handlers.nav_key({"keys": "Escape", "anchor": anchor})
+        assert result["closed"] is True
+        assert result["window"] is None
+        step = result["steps"][0]
+        assert step["window_closed"] is True
+        assert step["delivered_to"]["element_id"] == anchor
+        try:
+            alive = dialog.isVisible()
+        except RuntimeError:
+            alive = False
+        assert alive is False
+        assert "focus_after" in result
+    finally:
+        try:
+            handle.unregister()
+        except Exception:
+            pass
+        try:
+            if dialog.isVisible():
+                dialog.close()
+        except RuntimeError:
+            pass
+        main.close()
+        _pump(app)
