@@ -25,7 +25,8 @@ from sli_ui_toolkit.widgets import Button, ButtonGroup, ComboBox, Slider
 import tabs.image_compare.ui.transient_magnifier as transient_magnifier
 import tabs.image_compare.ui.transient_magnifier_settings as transient_settings
 from core.nav_surfaces import (
-    declare_rows_surface,
+    NavRegion,
+    declare_surface_region,
     iter_node_controls,
     undeclare,
     widget_owner_node,
@@ -108,11 +109,13 @@ def magnifier_host(qtbot):
     )
     controller = transient_settings.MagnifierSettingsHoverController(host)
     toolbar_buttons = [host.btn_before, host.btn_magnifier, host.btn_guides, host.btn_freeze, host.btn_after]
-    handle = declare_rows_surface(
-        host.checkbox_widget,
-        (toolbar_buttons,),
-        tag="magnifier-flyout-nav-test",
-        mode="explicit",
+    handle = declare_surface_region(
+        host,
+        NavRegion(
+            id="magnifier-flyout-nav-test",
+            owner=host.checkbox_widget,
+            rows=lambda: [list(toolbar_buttons)],
+        ),
     )
     try:
         yield host, controller
@@ -397,13 +400,14 @@ def _gallery_like_last_card(host, qtbot):
     last_card = Button("last gallery card", parent=host)
     host.layout().insertWidget(2, last_card)
     qtbot.addWidget(last_card)
-    handle = declare_rows_surface(
-        last_card,
-        [[last_card]],
-        tag="gallery-like-grid",
-        mode="explicit",
-        root=host,
-        edges={"up": "consume", "down": "consume", "left": "consume", "right": "consume"},
+    handle = declare_surface_region(
+        host,
+        NavRegion(
+            id="gallery-like-grid",
+            owner=last_card,
+            rows=lambda: [[last_card]],
+            edges={"up": "consume", "down": "consume", "left": "consume", "right": "consume"},
+        ),
     )
     return last_card, handle
 

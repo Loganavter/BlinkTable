@@ -290,29 +290,19 @@ def test_boundary_down_never_reaches_a_host_section_behind_the_veil(qtbot, tmp_p
     page.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
     page.show()
 
-    calls: list[int] = []
+    from core.nav_surfaces import NavRegion, declare_surface_region, undeclare
 
-    class _HostSection:
-        modal = False
-        extra_keys = frozenset()
+    behind_focus: list[object] = []
 
-        def owns(self, widget):
-            return widget is page
+    def _on_focus(_old, new):
+        if new is page:
+            behind_focus.append(new)
 
-        def navigate(self, key, widget):
-            calls.append(key)
-            return True
-
-        def focus_first(self, ref_x=None, *, reason=None):
-            page.setFocus(reason or Qt.FocusReason.OtherFocusReason)
-            return True
-
-        def focus_last(self, ref_x=None, *, reason=None):
-            return self.focus_first(ref_x, reason=reason)
-
-    manager = NavigationManager.get_instance()
-    host = _HostSection()
-    manager.register(page, host)
+    QApplication.instance().focusChanged.connect(_on_focus)
+    host_handle = declare_surface_region(
+        parent.window() or parent,
+        NavRegion(id="stand-in-host", owner=page, rows=lambda: [[page]]),
+    )
     try:
         overlay.show_for(overlay._owner)  # re-register S3 above the host
         QApplication.processEvents()
@@ -327,8 +317,10 @@ def test_boundary_down_never_reaches_a_host_section_behind_the_veil(qtbot, tmp_p
             focused = QApplication.focusWidget()
             assert _inside(overlay, focused), f"Down escaped the veil: {_name(focused)}"
             assert focused is not page
-        assert calls == [], "the host section behind the veil received an arrow"
+        assert behind_focus == [], "the host page behind the veil received focus"
         assert page.hasFocus() is False
     finally:
         overlay.hide()
-        manager.unregister(page)
+        host_handle.unregister()
+        undeclare(page)
+        QApplication.instance().focusChanged.disconnect(_on_focus)

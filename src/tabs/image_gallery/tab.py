@@ -321,11 +321,11 @@ class ImageGalleryTab(TabContract):
         if self._widget is None:
             return
         try:
-            from tabs.host_helpers import declare_toolbar_navigation
+            from tabs.host_helpers import declare_container_navigation
 
-            self._nav_section = declare_toolbar_navigation(
+            self._nav_section = declare_container_navigation(
                 self._widget,
-                self._toolbar_rows(),
+                self._toolbar_rows,
                 tag="image-gallery",
             )
         except Exception:
@@ -392,6 +392,9 @@ class ImageGalleryTab(TabContract):
 
                 grid_view = getattr(self._widget, "_grid_view", None)
                 if grid_view is not None:
+                    scroll = getattr(grid_view, "scroll_area", None)
+                    if scroll is not None:
+                        undeclare_navigation(scroll)
                     undeclare_navigation(grid_view)
                 undeclare_navigation(self._widget)
             except Exception:
@@ -523,6 +526,9 @@ class ImageGalleryTab(TabContract):
 
                 grid_view = getattr(self._widget, "_grid_view", None)
                 if grid_view is not None:
+                    scroll = getattr(grid_view, "scroll_area", None)
+                    if scroll is not None:
+                        undeclare_navigation(scroll)
                     undeclare_navigation(grid_view)
                 undeclare_navigation(self._widget)
             except Exception:

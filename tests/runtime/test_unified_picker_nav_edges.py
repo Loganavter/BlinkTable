@@ -26,7 +26,12 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
-from core.nav_surfaces import declare_rows_surface, undeclare_all_for_root, widget_region_id
+from core.nav_surfaces import (
+    NavRegion,
+    declare_surface_region,
+    undeclare_all_for_root,
+    widget_region_id,
+)
 from ui.widgets.rating_item import RatingListItem
 from ui.widgets.unified_list_picker import UnifiedListPicker
 
@@ -76,19 +81,21 @@ def picker_with_root_regions(qapp):
     host.show()
     _pump(qapp)
 
-    declare_rows_surface(
+    declare_surface_region(
         host,
-        [[left_anchor, right_anchor]],
-        tag="host-toolbar",
-        mode="explicit",
-        root=host,
-        priority=0,
+        NavRegion(
+            id="host-toolbar",
+            owner=host,
+            rows=lambda: [[left_anchor, right_anchor]],
+        ),
     )
-    declare_rows_surface(
-        grid, lambda w=grid: [[w]], tag="main-grid", mode="explicit", root=host, priority=10
+    declare_surface_region(
+        host,
+        NavRegion(id="main-grid", owner=grid, rows=lambda w=grid: [[w]]),
     )
-    declare_rows_surface(
-        ask, lambda w=ask: [[w]], tag="main-ask", mode="explicit", root=host, priority=40
+    declare_surface_region(
+        host,
+        NavRegion(id="main-ask", owner=ask, rows=lambda w=ask: [[w]]),
     )
 
     picker = UnifiedListPicker.create_double_list(
@@ -205,16 +212,13 @@ def test_fallback_prev_when_no_region_owns_the_anchors(qapp):
 
     toolbar = _button(host, "fallback-toolbar", 50, 60)
     grid = _button(host, "fallback-grid", 50, 120)
-    declare_rows_surface(
-        toolbar,
-        lambda w=toolbar: [[w]],
-        tag="fallback-toolbar",
-        mode="explicit",
-        root=host,
-        priority=0,
+    declare_surface_region(
+        host,
+        NavRegion(id="fallback-toolbar", owner=toolbar, rows=lambda w=toolbar: [[w]]),
     )
-    declare_rows_surface(
-        grid, lambda w=grid: [[w]], tag="fallback-grid", mode="explicit", root=host, priority=10
+    declare_surface_region(
+        host,
+        NavRegion(id="fallback-grid", owner=grid, rows=lambda w=grid: [[w]]),
     )
 
     picker = UnifiedListPicker.create_double_list(

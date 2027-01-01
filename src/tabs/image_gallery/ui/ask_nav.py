@@ -1,10 +1,10 @@
 """Canonical keyboard ownership for the Ask AI surface (flyout and sidebar).
 
 The surface's chrome rows, question row and history row buttons are declared
-as a canonical rows region with wrapping vertical edges; the toolkit manager
-owns key routing.  A docked sidebar owns a base-surface region via
-``register``/``unregister``; the flyout owns a canonical popup layer through
-``_navigation_layer_regions`` and never declares a second base region.
+as canonical ``NavRegion`` rows with wrapping vertical edges; the toolkit
+manager owns key routing.  A docked sidebar owns a base-surface region; the
+flyout owns a canonical popup layer through ``_navigation_layer_regions`` and
+never declares a second base region.
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ __all__ = [
 
 SECTION_ATTR = "_ask_nav_section"
 _LAYER_OWNER = object()
-_ACTIVE_OWNER = None
 
 
 def mark_layer_owner(host) -> None:
@@ -58,32 +57,34 @@ def rows(host, surface) -> list:
     return out
 
 
-def layer_regions(host, surface):
-    from core.nav_surfaces import controls_for_container
-    from sli_ui_toolkit.managers import NavigationRegion
+def _canonical_rows(host, surface):
+    from core.nav_surfaces import container_control_rows
 
-    def _canonical():
-        result = []
-        for row in rows(host, surface):
-            if row is None:
-                continue
-            controls = controls_for_container(row) if isinstance(row, QWidget) else []
-            if controls:
-                result.append(controls)
-        return result
+    result = []
+    for row in rows(host, surface):
+        if row is None:
+            continue
+        result.extend(container_control_rows(row, host))
+    return result
+
+
+def layer_regions(host, surface):
+    """Canonical popup-layer regions for the Ask flyout rows."""
+    from sli_ui_toolkit.managers import NavRegion
 
     return (
-        NavigationRegion(
+        NavRegion(
             layout="rows",
             id="ask-rows",
-            rows=_canonical,
+            owner=host,
+            rows=lambda: _canonical_rows(host, surface),
             edges={
                 "up": "wrap",
                 "down": "wrap",
                 "left": "consume",
                 "right": "consume",
             },
-        ),
+        ).to_navigation_region(),
     )
 
 
@@ -93,31 +94,27 @@ def section_of(host):
 
 def register(host, surface) -> None:
     """Declare the visible ask host's canonical rows region (idempotent)."""
-    global _ACTIVE_OWNER
     if host is None or surface is None:
         return
-    if _ACTIVE_OWNER is not None and _ACTIVE_OWNER is not host:
-        unregister(_ACTIVE_OWNER)
     try:
-        from core.nav_surfaces import declare_rows_surface
+        from core.nav_surfaces import declare_surface_region
+        from sli_ui_toolkit.managers import NavRegion
 
-        handle = declare_rows_surface(
-            host,
-            lambda: [r for r in rows(host, surface)],
-            tag="gallery-ask",
-            mode="containers",
-            root=host.window() or host,
-            priority=40,
-            edges={"up": "wrap", "down": "wrap"},
+        handle = declare_surface_region(
+            host.window() or host,
+            NavRegion(
+                id="gallery-ask",
+                owner=host,
+                rows=lambda: _canonical_rows(host, surface),
+                edges={"up": "wrap", "down": "wrap"},
+            ),
         )
         setattr(host, SECTION_ATTR, handle)
-        _ACTIVE_OWNER = host
     except Exception:
         return
 
 
 def unregister(host) -> None:
-    global _ACTIVE_OWNER
     if host is None:
         return
     if getattr(host, SECTION_ATTR, None) is _LAYER_OWNER:
@@ -136,5 +133,3 @@ def unregister(host) -> None:
         setattr(host, SECTION_ATTR, None)
     except Exception:
         pass
-    if _ACTIVE_OWNER is host:
-        _ACTIVE_OWNER = None

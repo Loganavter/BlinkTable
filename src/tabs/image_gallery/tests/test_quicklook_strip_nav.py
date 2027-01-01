@@ -129,25 +129,13 @@ def _populate_calls(monkeypatch) -> list:
     return calls
 
 
-class _NeighbourSection:
-    """A stand-in legacy page section registered above/below the panel."""
+def _declare_standin(widget, tag: str):
+    from core.nav_surfaces import NavRegion, declare_surface_region
 
-    def __init__(self, widget) -> None:
-        self._widget = widget
-
-    def owns(self, widget) -> bool:
-        return widget is self._widget
-
-    def navigate(self, key, widget) -> bool:
-        return False
-
-    def focus_first(self, ref_x=None, *, reason) -> bool:
-        self._widget.setFocus(reason)
-        return True
-
-    def focus_last(self, ref_x=None, *, reason) -> bool:
-        self._widget.setFocus(reason)
-        return True
+    return declare_surface_region(
+        widget.window() or widget,
+        NavRegion(id=tag, owner=widget, rows=lambda: [[widget]]),
+    )
 
 
 def test_the_panel_is_the_toolkit_rows_section_over_its_three_rows(qtbot, tmp_path) -> None:
@@ -530,10 +518,10 @@ def test_up_and_down_wrap_inside_the_panel(qtbot, tmp_path) -> None:
     below.setObjectName("stand-in-below")
     below.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
     manager = NavigationManager.get_instance()
-    manager.register(above, _NeighbourSection(above))  # registered BEFORE the panel
+    above_handle = _declare_standin(above, "stand-in-above")  # BEFORE the panel
     try:
         _show(overlay, items[2], items)
-        manager.register(below, _NeighbourSection(below))  # ... and one AFTER it
+        below_handle = _declare_standin(below, "stand-in-below")  # ... and one AFTER it
         QApplication.processEvents()
         assert overlay.isVisible() and QApplication.focusWidget() is not None
         assert QApplication.focusWidget() is nav.thumb_for_path(overlay, str(items[2].path))
@@ -559,9 +547,12 @@ def test_up_and_down_wrap_inside_the_panel(qtbot, tmp_path) -> None:
         )
         assert overlay._current_idx == 2, "wrapping is movement, not a re-bind"
     finally:
-        manager.unregister(overlay)
-        manager.unregister(above)
-        manager.unregister(below)
+        from core.nav_surfaces import undeclare
+
+        undeclare(overlay)
+        above_handle.unregister()
+        if "below_handle" in locals():
+            below_handle.unregister()
         overlay.hide()
 
 

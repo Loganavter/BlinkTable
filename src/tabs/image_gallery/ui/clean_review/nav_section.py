@@ -59,7 +59,7 @@ def focused_widget(overlay):
 def layer_regions(overlay):
     """Canonical navigation regions for S3's header / strip / action rows."""
     from core.nav_surfaces import controls_for_container
-    from sli_ui_toolkit.managers import NavigationRegion
+    from sli_ui_toolkit.managers import NavRegion
 
     def _rows():
         from sli_ui_toolkit.managers import ControlCapability, NavigationControl
@@ -104,9 +104,10 @@ def layer_regions(overlay):
         return result
 
     return (
-        NavigationRegion(
+        NavRegion(
             layout="rows",
             id="clean-review",
+            owner=overlay,
             rows=_rows,
             edges={
                 "up": "wrap",
@@ -114,7 +115,7 @@ def layer_regions(overlay):
                 "left": "consume",
                 "right": "consume",
             },
-        ),
+        ).to_navigation_region(),
     )
 
 
