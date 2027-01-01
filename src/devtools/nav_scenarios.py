@@ -544,9 +544,58 @@ def _descendants(node: dict[str, Any], rect: tuple[int, int, int, int]):
 
 def _center(rect: Any) -> tuple[int, int]:
     return rect[0] + rect[2] // 2, rect[1] + rect[3] // 2
-def _focus_after(call: Any, keys: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    result = call("nav_key", {"keys": keys}); step = (result.get("steps") or [{}])[-1]
+def _focus_after(call: Any, keys: str, anchor: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    params: dict[str, Any] = {"keys": keys}
+    if anchor:
+        params["anchor"] = anchor
+    result = call("nav_key", params); step = (result.get("steps") or [{}])[-1]
     return step.get("focus_after") or {}, step
+
+def _point_anchor(row: dict[str, Any]) -> str:
+    """Screen-point anchor for a widget that has no inventory id (e.g. palette row)."""
+    try:
+        x, y, w, h = (int(value) for value in list(row.get("screen_rect") or [])[:4])
+    except Exception:
+        return ""
+    if w <= 0 or h <= 0:
+        return ""
+    return f"point:{x + w // 2},{y + h // 2}"
+
+def _live_layout_search_state(call: Any) -> tuple[bool, str]:
+    """Read ``palette-search`` focus + typed text from the live layout dump."""
+    try:
+        dump = call("dump_ui_layout", {})
+        path = dump.get("path") if isinstance(dump, dict) else None
+        if not path or not Path(path).is_file():
+            return False, ""
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        for window in data.get("windows") or []:
+            for node, _rect in _layout_nodes(window):
+                if node.get("object_name") == "palette-search":
+                    state = node.get("state") if isinstance(node.get("state"), dict) else {}
+                    text = state.get("text") if isinstance(state, dict) else None
+                    if text is None:
+                        text = node.get("text") or ""
+                    return bool(node.get("has_focus")), str(text)
+    except Exception:
+        pass
+    return False, ""
+
+def _live_find_action_search(call: Any) -> dict[str, Any] | None:
+    """The Find Action search field element from the live inventory (dialog window)."""
+    try:
+        elements = call("ui_elements", {}).get("elements") or []
+    except Exception:
+        return None
+    for row in elements:
+        if (
+            row.get("window") == "FindActionDialog"
+            and row.get("visible", True) is not False
+            and row.get("role") == "input"
+            and (row.get("properties") or {}).get("custom-line-edit")
+        ):
+            return row
+    return None
 
 def _live_layer_visible(call: Any, owner_name: str) -> bool:
     try:
@@ -683,6 +732,13 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
     out.add("live/magnifier/second-escape-returns",
             closed_focus.get("element_id") == mag_focus.get("element_id") or closed_focus.get("label") == "Toggle Magnifier",
             f"focus={closed_focus.get('label') or closed_focus.get('object_name')} widget={closed_focus.get('widget')}")
+    # Second Escape closed the flyout; step off the group button and back so the
+    # attached continuation re-opens, then walk its panel rows for the options check.
+    _focus_after(call, "Right")
+    time.sleep(0.05)
+    _focus_after(call, "Left")
+    time.sleep(0.1)
+    out.add("live/magnifier/reopened-on-focus", _live_layer_visible(call, "MagnifierSettingsFlyout"), "attached settings layer re-opened when focus returns to the group")
     expected, after = ("Slider", "Slider", "Slider", "ScrollableComboBox"), {}
     for i in range(4):
         after, _step = _focus_after(call, "Down")
@@ -698,7 +754,12 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
     state_focus = (call("ui_nav_state", {}) or {}).get("focus") or {}
     observed: list[str] = []
     landings: list[dict[str, Any]] = []
-    if state_focus.get("label") in INTERPOLATION_OPTIONS:
+    # Opening the interpolation dropdown keeps focus on the combo; option rows
+    # are reached by Down. A landing counts only when it is a surface-rows option.
+    if (
+        state_focus.get("owned_by_section") == SURFACE_ROWS_REGION
+        and state_focus.get("label") in INTERPOLATION_OPTIONS
+    ):
         observed.append(state_focus["label"]); landings.append(state_focus)
     while len(observed) < len(INTERPOLATION_OPTIONS):
         after, _step = _focus_after(call, "Down")
@@ -722,49 +783,68 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
 def _live_find_action(call: Any, out: ScenarioOutcome) -> None:
     call("run_action", {"action_id": "platform.find_action"})
     time.sleep(0.25)
-    state = call("ui_nav_state", {}) or {}
-    focus = state.get("focus") or {}
-    opened = str(focus.get("object_name") or "") == "palette-search"
-    if not out.add("live/find-action/opened", opened, f"focus={focus.get('object_name')} widget={focus.get('widget')}"):
+    search = _live_find_action_search(call)
+    focused, search_text = _live_layout_search_state(call)
+    opened = bool(search) and _live_find_action_open(call) and focused
+    if not out.add("live/find-action/opened", opened,
+                   f"search={bool(search)} layer={_live_find_action_open(call)} search_focused={focused} text={search_text!r}"):
         try:
-            call("nav_key", {"keys": "Escape"})
+            if search:
+                call("nav_key", {"keys": "Escape", "anchor": _point_anchor(search) or search["id"]})
+            else:
+                call("nav_key", {"keys": "Escape"})
         except Exception:
             pass
         return
-    search_id = focus.get("element_id")
-    after, _ = _focus_after(call, "Down")
+    search_id = search["id"]
+    after, _ = _focus_after(call, "Down", anchor=search_id)
     out.add("live/find-action/down-first-row",
             after.get("widget") == "ActionPaletteRow" and after.get("owned_by_section") == "find-action" and after.get("keyboard_ring") is True,
             f"focus={after.get('label') or after.get('object_name')} widget={after.get('widget')} owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')}")
-    first_id = after.get("element_id")
-    second, _ = _focus_after(call, "Down")
+    first_rect = list(after.get("screen_rect") or [])
+    second, _ = _focus_after(call, "Down", anchor=_point_anchor(after))
+    second_rect = list(second.get("screen_rect") or [])
     out.add("live/find-action/down-second-row",
-            str(second.get("element_id")) != str(first_id)
-            and second.get("widget") == "ActionPaletteRow"
+            second.get("widget") == "ActionPaletteRow"
             and second.get("owned_by_section") == "find-action"
-            and second.get("keyboard_ring") is True,
-            f"first={first_id} second={second.get('element_id')}")
-    back, _ = _focus_after(call, "Up")
-    out.add("live/find-action/up-walks-back", back.get("element_id") == first_id, f"back={back.get('element_id')} expected={first_id}")
+            and second.get("keyboard_ring") is True
+            and (second_rect != first_rect or str(second.get("element_id")) != str(after.get("element_id"))),
+            f"first={first_rect or after.get('element_id')} second={second_rect or second.get('element_id')} "
+            f"widget={second.get('widget')} owner={second.get('owned_by_section')} ring={second.get('keyboard_ring')}")
+    back, _ = _focus_after(call, "Up", anchor=_point_anchor(second))
+    out.add("live/find-action/up-walks-back",
+            back.get("widget") == "ActionPaletteRow" and list(back.get("screen_rect") or []) == first_rect,
+            f"back={list(back.get('screen_rect') or [])} expected={first_rect} widget={back.get('widget')}")
     call("ui_focus", {"id": search_id})
-    call("press_keys", {"keys": "s e s s i o n space p i c k e r"})
-    time.sleep(0.25)
-    typed_state = call("ui_nav_state", {}) or {}
-    typed_focus = typed_state.get("focus") or {}
     typed = "session picker"
+    call("press_keys", {"keys": ",".join("space" if ch == " " else ch for ch in typed), "target": search_id})
+    time.sleep(0.25)
+    typed_focus, typed_text = _live_layout_search_state(call)
     out.add(
         "live/find-action/typing-spaces",
-        str(typed_focus.get("object_name") or "") == "palette-search" and str(typed_focus.get("label") or "") == typed,
-        f"focus={typed_focus.get('object_name')} label={typed_focus.get('label')!r} want={typed!r}",
+        typed_focus and typed_text == typed,
+        f"search_focused={typed_focus} text={typed_text!r} want={typed!r}",
     )
-    call("nav_key", {"keys": "Return"})
+    call("nav_key", {"keys": "Return", "anchor": search_id})
     time.sleep(0.5)
     out.add("live/find-action/return-activates", not _live_find_action_open(call), "find-action layer closed after Return activation")
     call("run_action", {"action_id": "platform.find_action"})
-    time.sleep(0.25)
-    call("nav_key", {"keys": "Escape"})
+    time.sleep(0.5)
+    reopened = _live_find_action_search(call)
+    escape_anchor = _point_anchor(reopened) if reopened else ""
+    if not escape_anchor and reopened:
+        escape_anchor = reopened["id"]
+    escape_error = ""
+    if escape_anchor:
+        try:
+            call("nav_key", {"keys": "Escape", "anchor": escape_anchor})
+        except Exception as exc:
+            # Escape closes and destroys the dialog before nav_key snapshots
+            # post-key focus; the layer check below is the verdict.
+            escape_error = f"{type(exc).__name__}: {exc}"
     time.sleep(0.2)
-    out.add("live/find-action/escape-closes", not _live_find_action_open(call), "find-action layer closed after Escape")
+    out.add("live/find-action/escape-closes", not _live_find_action_open(call),
+            f"find-action layer closed after Escape anchor={escape_anchor!r} error={escape_error}")
 
 def _live_shell_recent(call: Any, out: ScenarioOutcome) -> None:
     try:
