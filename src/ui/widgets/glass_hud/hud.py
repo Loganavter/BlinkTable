@@ -7,6 +7,7 @@ from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QWidget
 
+from sli_ui_toolkit.ui.surfaces import SurfaceFocus, SurfaceKind, SurfacePolicy
 from sli_ui_toolkit.ui.widgets.composite.base_flyout import BaseFlyout
 
 from engine.gpu.glass_panel import GlassPanelSpec
@@ -96,22 +97,21 @@ class GlassHUD(BaseFlyout):
     the display widget.
     """
 
+    #: Both current subclasses (InfoHUD, ZoomIndicator) are purely
+    #: informational corner chips -- read-only labels plus, at most, a
+    #: NoFocus reset button -- with nothing for keyboard navigation to
+    #: reach. The declared policy keeps them pinned (never dismissed by
+    #: another flyout) and focus-less: show() neither grabs focus nor
+    #: registers a canonical navigation layer, so a resync while already
+    #: visible cannot steal keyboard focus from the base controls.
+    surface_policy = SurfacePolicy(
+        kind=SurfaceKind.FLYOUT,
+        pinned=True,
+        focus=SurfaceFocus.NONE,
+    )
+
     def __init__(self, parent: QWidget):
-        super().__init__(parent, pinned=True)
-        # Both current subclasses (InfoHUD, ZoomIndicator) are purely
-        # informational corner chips -- read-only labels plus, at most, a
-        # NoFocus reset button -- with nothing for keyboard navigation to
-        # reach. Skip BaseFlyout.show()'s focus grab and navigation-surface
-        # registration here, once, rather than requiring every subclass to
-        # remember it: without this, a resync while already visible steals
-        # keyboard focus from whatever the user was actually doing. Set
-        # _skip_nav_register explicitly because Surface.__init__ runs
-        # _apply_surface_policy_attrs() *before* this body and resets both
-        # flags to False; show() reads _skip_nav_register first, so setting
-        # only _skip_focus_grab still pushed an empty canonical nav layer
-        # that took arrow routing and focused this NoFocus owner.
-        self._skip_focus_grab = True
-        self._skip_nav_register = True
+        super().__init__(parent)
         # BaseFlyout.__init__ (create_shadow_surface) reserves an 8px
         # SHADOW_RADIUS margin around `container` on every side by default,
         # meant for the CPU drop-shadow gradient other (non-GPU) flyouts

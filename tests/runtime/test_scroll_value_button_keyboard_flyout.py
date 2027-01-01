@@ -1,8 +1,8 @@
 """ScrollValueButton: change the value without Enter (sv-button-ux).
 
 Owner's decisions:
-- the value pill is a **preview on focus** (keyboard or mouse) — it never
-  steals focus (``grab_focus=False, register_nav_section=True``); hover alone
+- the value pill is a **preview on focus** (keyboard or mouse) — it is a
+  linked canonical preview layer that never steals focus; hover alone
   shows the digit inside the button and raises no flyout
   (``test_hover_alone_shows_digit_not_flyout``);
 - **Up** moves the keyboard *into* the pill, ``Left``/``Right`` step the value

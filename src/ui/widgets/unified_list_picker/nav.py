@@ -247,6 +247,15 @@ def _vertical_move(picker: QWidget, panel: QWidget, widget: QWidget, delta: int)
     return _step_virtual_row(picker, panel, rows, row_index, delta, widget, reason)
 
 
+def _dismiss_picker(picker: QWidget) -> bool:
+    """Canonical Escape action for the picker's base-layer regions."""
+    try:
+        picker.hide()
+    except RuntimeError:
+        return False
+    return True
+
+
 def _panel_controls(picker: QWidget, panel: QWidget, panel_name: str):
     rows_controls: list[list[NavigationControl]] = []
     for row in _panel_rows(panel):
@@ -283,6 +292,7 @@ def _panel_controls(picker: QWidget, panel: QWidget, panel_name: str):
                     cell,
                     capabilities={ControlCapability.SELECTION_CURSOR},
                     on_caret=_selection_key,
+                    on_escape=lambda _picker=picker: _dismiss_picker(_picker),
                 )
             )
         if controls:
@@ -347,6 +357,7 @@ def register_picker_navigation(picker: QWidget) -> object | None:
                         owner=left,
                         rows=lambda: _panel_controls(picker, left, "left"),
                         edges=left_edges,
+                        on_escape=lambda _picker=picker: _dismiss_picker(_picker),
                     ),
                 )
             )
@@ -364,6 +375,7 @@ def register_picker_navigation(picker: QWidget) -> object | None:
                             "down": "consume",
                             "up": "consume",
                         },
+                        on_escape=lambda _picker=picker: _dismiss_picker(_picker),
                     ),
                 )
             )

@@ -1,11 +1,14 @@
 """Host navigation scenarios over toolkit devtools (offscreen + live sweep).
+Audit-Meta: pattern=devtools-pipeline reason="one host navigation scenario/sweep module: offscreen real-widget scenarios, live control-channel sweep and shared ScenarioOutcome checks stay in one vocabulary so offscreen and live probes cannot drift"
 
 Live sweep recipe (private display, control channel on; English locale, clean
 recent shelf): ``ControlClient(discover_socket(), timeout=30).call`` ->
 ``run_live_sweep(client.call)``; assert ``result["ok"]``. It clears onboarding,
-opens Image Compare, walks magnifier options via Enter, then runs Session Picker
-geometry checks from ``dump_ui_layout`` with non-activating checks before any
-card-interior click.
+opens Image Compare, walks magnifier toolbar continuation + slider edit Escape
+precedence and interpolation options, checks Find Action focus rows/typing/
+activation/Escape, then runs Session Picker geometry and recent-shelf checks
+from ``dump_ui_layout`` with non-activating checks before any card-interior
+click.
 """
 
 from __future__ import annotations
@@ -266,6 +269,268 @@ def run_magnifier_scenario(app: Any, host: Any, interp_controller: Any, Qt: Any,
     out.add("interpolation.walk-no-pane", walk.invariants.get("no-pane-focus") is True and "pane-focus" not in walk.outcomes, f"outcomes={walk.outcomes}")
     return out
 
+def _pump_app(app: Any, rounds: int = 4) -> None:
+    for _ in range(rounds):
+        app.processEvents()
+
+def run_shell_recent_scenario(app: Any, window: Any, picker: Any, strip: Any, Qt: Any, QTest: Any) -> ScenarioOutcome:
+    """Assembled shell: recent card Up -> header -> create card -> tab strip."""
+    from PySide6.QtWidgets import QApplication
+    from core.nav_surfaces import widget_region_id
+    out = ScenarioOutcome("shell-recent")
+    panel = getattr(picker, "_recent_panel", None)
+    items = getattr(panel, "_items", None)
+    header = getattr(panel, "_header", None)
+    if panel is None or items is None or header is None:
+        out.add("host/shell/setup", False, "picker recent shelf missing")
+        return out
+    try:
+        cards = [card for _index, card in items._ordered_live_cards() if card.isVisible()]
+    except Exception:
+        cards = []
+    if not out.add("host/shell/recent-cards", bool(cards), f"recent cards={len(cards)}"):
+        return out
+    first_recent = cards[0]
+    header_buttons = [
+        button
+        for button in (
+            getattr(header, "sort_button", None),
+            getattr(header, "sort_order_button", None),
+            getattr(header, "view_button", None),
+        )
+        if button is not None and button.isVisible()
+    ]
+    create_cards = [card for _kind, card in picker._card_entries() if card.isVisible()]
+    strip_controls = tuple(
+        control
+        for control in (
+            getattr(strip, "tab_bar", None),
+            getattr(strip, "add_button", None),
+        )
+        if control is not None
+    )
+    if not out.add("host/shell/header-controls", bool(header_buttons), f"header buttons={len(header_buttons)}"):
+        return out
+    if not out.add("host/shell/create-cards", bool(create_cards), f"create cards={len(create_cards)}"):
+        return out
+    first_recent.clearFocus()
+    QTest.keyClick(first_recent, Qt.Key.Key_F1)
+    first_recent.setFocus(Qt.FocusReason.OtherFocusReason)
+    _pump_app(app)
+    out.add("host/shell/start-focus", QApplication.focusWidget() is first_recent, f"focus={_label(QApplication.focusWidget())}")
+
+    QTest.keyClick(first_recent, Qt.Key.Key_Up)
+    _pump_app(app)
+    focused = QApplication.focusWidget()
+    out.add("host/shell/up-to-header/target", focused in header_buttons, f"expected header control, got {_label(focused)}")
+    out.add("host/shell/up-to-header/region", widget_region_id(focused) == "session-recent-header", f"region={widget_region_id(focused)!r}")
+    out.add("host/shell/up-to-header/ring", _ring_on(focused), f"_keyboard_focus={getattr(focused, '_keyboard_focus', None)!r}")
+    if focused not in header_buttons:
+        return out
+
+    QTest.keyClick(focused, Qt.Key.Key_Up)
+    _pump_app(app)
+    focused = QApplication.focusWidget()
+    out.add("host/shell/up-to-create/target", focused in create_cards, f"expected create card, got {_label(focused)}")
+    out.add("host/shell/up-to-create/region", widget_region_id(focused) == "session-picker", f"region={widget_region_id(focused)!r}")
+    out.add("host/shell/up-to-create/ring", _ring_on(focused), f"_keyboard_focus={getattr(focused, '_keyboard_focus', None)!r}")
+    if focused not in create_cards:
+        return out
+
+    last_create = focused
+    steps = 0
+    while focused in create_cards and steps <= len(create_cards) + 2:
+        last_create = focused
+        QTest.keyClick(focused, Qt.Key.Key_Up)
+        _pump_app(app)
+        nxt = QApplication.focusWidget()
+        if nxt is focused:
+            break
+        focused = nxt
+        steps += 1
+    out.add("host/shell/create-to-tab-strip/target", focused in strip_controls, f"expected tab strip, got {_label(focused)} after {steps} Up steps")
+    out.add("host/shell/create-to-tab-strip/region", widget_region_id(focused) == "tab-strip", f"region={widget_region_id(focused)!r}")
+    out.add("host/shell/create-to-tab-strip/ring", _ring_on(focused), f"_keyboard_focus={getattr(focused, '_keyboard_focus', None)!r}")
+    out.add("host/shell/not-stuck-on-last-create", focused is not last_create, f"last_create={_label(last_create)} focused={_label(focused)}")
+    return out
+
+def run_find_action_scenario(app: Any, dialog_factory: Any, Qt: Any, QTest: Any, *, space_query: str = "session picker", activated: list[str] | None = None) -> ScenarioOutcome:
+    """Find Action: focus rows/ring, Up/Down walk, Return activates, Escape closes, spaces kept."""
+    from PySide6.QtWidgets import QApplication
+    from core.nav_surfaces import widget_region_id
+    out = ScenarioOutcome("find-action")
+    activated = activated if activated is not None else []
+
+    def _make():
+        dialog = dialog_factory()
+        dialog.show()
+        if not dialog.isActiveWindow():
+            dialog.activateWindow()
+        for _ in range(60):
+            _pump_app(app)
+            QTest.qWait(10)
+            if QApplication.focusWidget() is dialog._search:
+                break
+        _pump_app(app, 8)
+        return dialog
+
+    def _cleanup(dialog: Any) -> None:
+        try:
+            if dialog.isVisible():
+                dialog.close()
+            dialog.deleteLater()
+        except Exception:
+            pass
+        _pump_app(app)
+
+    dialog = _make()
+    try:
+        search = dialog._search
+        _pump_app(app, 5)
+        out.add("host/find-action/search-focus", QApplication.focusWidget() is search, f"focus={_label(QApplication.focusWidget())}")
+        QTest.keyClicks(search, space_query)
+        QTest.qWait(80)
+        _pump_app(app)
+        out.add(
+            "host/find-action/typing-spaces-preserved",
+            search.text() == space_query and " " in space_query,
+            f"text={search.text()!r} expected={space_query!r}",
+        )
+        search.setText("")
+        QTest.qWait(80)
+        _pump_app(app)
+        rows = [row for row in getattr(dialog, "_rows", []) if row.isVisible()]
+        if not out.add("host/find-action/rows", len(rows) >= 2, f"rows={len(rows)}"):
+            return out
+        QTest.keyClick(search, Qt.Key.Key_Down)
+        _pump_app(app)
+        first = QApplication.focusWidget()
+        out.add("host/find-action/down-first-row/target", first is rows[0], f"expected {_label(rows[0])}, got {_label(first)}")
+        out.add("host/find-action/down-first-row/ring", _ring_on(first), f"_keyboard_focus={getattr(first, '_keyboard_focus', None)!r}")
+        out.add("host/find-action/down-first-row/region", widget_region_id(first) == "find-action", f"region={widget_region_id(first)!r}")
+        QTest.keyClick(first, Qt.Key.Key_Down)
+        _pump_app(app)
+        second = QApplication.focusWidget()
+        out.add("host/find-action/down-walks/target", second is rows[1], f"expected {_label(rows[1])}, got {_label(second)}")
+        QTest.keyClick(second, Qt.Key.Key_Up)
+        _pump_app(app)
+        back = QApplication.focusWidget()
+        out.add("host/find-action/up-walks-back/target", back is rows[0], f"expected {_label(rows[0])}, got {_label(back)}")
+        QTest.keyClick(back, Qt.Key.Key_Return)
+        for _ in range(60):
+            _pump_app(app)
+            QTest.qWait(10)
+            if activated and not dialog.isVisible():
+                break
+        out.add(
+            "host/find-action/return-activates",
+            bool(activated) and not dialog.isVisible(),
+            f"activated={activated} visible={dialog.isVisible()}",
+        )
+    finally:
+        _cleanup(dialog)
+
+    dialog2 = _make()
+    try:
+        search2 = dialog2._search
+        _pump_app(app, 5)
+        QTest.keyClick(search2, Qt.Key.Key_Escape)
+        _pump_app(app)
+        out.add("host/find-action/escape-closes", not dialog2.isVisible(), f"visible={dialog2.isVisible()}")
+    finally:
+        _cleanup(dialog2)
+    return out
+
+def run_magnifier_continuation_scenario(app: Any, host: Any, Qt: Any, QTest: Any, *, group_button: Any = None, toolbar_buttons: list[Any] | None = None) -> ScenarioOutcome:
+    """Assembled magnifier flyout: toolbar continuation and slider edit Escape precedence."""
+    from PySide6.QtWidgets import QApplication
+    from core.nav_surfaces import widget_region_id
+    out = ScenarioOutcome("magnifier-continuation")
+    flyout = getattr(host, "magnifier_settings_flyout", None)
+    group = getattr(host, "magnifier_group_container", None)
+    if flyout is None or group is None:
+        out.add("magnifier/setup", False, "missing flyout or group container")
+        return out
+    btn = group_button if group_button is not None else getattr(host, "btn_guides", None)
+    if btn is None:
+        out.add("magnifier/setup", False, "missing group button")
+        return out
+    if toolbar_buttons is None:
+        toolbar_buttons = [
+            button
+            for name in ("btn_before", "btn_magnifier", "btn_guides", "btn_freeze", "btn_after")
+            if (button := getattr(host, name, None)) is not None
+        ]
+    panel_controls = [
+        control
+        for name in ("slider_size", "slider_capture", "slider_speed", "combo_interpolation")
+        if (control := getattr(host, name, None)) is not None
+    ]
+    btn.clearFocus()
+    QTest.keyClick(btn, Qt.Key.Key_F1)
+    btn.setFocus(Qt.FocusReason.OtherFocusReason)
+    _pump_app(app, 5)
+    out.add("magnifier/flyout-visible", flyout.isVisible(), f"flyout visible={flyout.isVisible()}")
+    out.add("magnifier/start-focus", QApplication.focusWidget() is btn, f"focus={_label(QApplication.focusWidget())}")
+
+    if btn in toolbar_buttons and len(toolbar_buttons) > 1:
+        index = list(toolbar_buttons).index(btn)
+        expected_left = toolbar_buttons[index - 1] if index > 0 else btn
+        QTest.keyClick(btn, Qt.Key.Key_Left)
+        _pump_app(app)
+        left = QApplication.focusWidget()
+        out.add("magnifier/left/toolbar", left in toolbar_buttons and left not in panel_controls, f"focus={_label(left)}")
+        out.add("magnifier/left/stays-visible", flyout.isVisible(), f"flyout visible={flyout.isVisible()}")
+        out.add("magnifier/left/no-focus-steal", left is expected_left, f"expected {_label(expected_left)}, got {_label(left)}")
+        out.add("magnifier/left/ring", _ring_on(left), f"_keyboard_focus={getattr(left, '_keyboard_focus', None)!r}")
+        if left is not None:
+            QTest.keyClick(left, Qt.Key.Key_Right)
+            _pump_app(app)
+            back = QApplication.focusWidget()
+            out.add("magnifier/right-returns/target", back is btn, f"expected {_label(btn)}, got {_label(back)}")
+            out.add("magnifier/right-returns/stays-visible", flyout.isVisible(), f"flyout visible={flyout.isVisible()}")
+            out.add("magnifier/right-returns/no-panel-focus", back not in panel_controls, f"focus={_label(back)}")
+
+    QTest.keyClick(btn, Qt.Key.Key_Down)
+    _pump_app(app)
+    slider = getattr(host, "slider_size", None)
+    entered = QApplication.focusWidget()
+    out.add("magnifier/down-enters/target", slider is not None and entered is slider, f"expected {_label(slider)}, got {_label(entered)}")
+    out.add("magnifier/down-enters/region", widget_region_id(entered) == MAGNIFIER_SETTINGS_REGION, f"region={widget_region_id(entered)!r}")
+    out.add("magnifier/down-enters/stays-visible", flyout.isVisible(), f"flyout visible={flyout.isVisible()}")
+    if slider is None or entered is not slider:
+        return out
+
+    if hasattr(slider, "setRange"):
+        slider.setRange(0, 100)
+    if hasattr(slider, "setValue"):
+        slider.setValue(50)
+    entry = slider.value()
+    QTest.keyClick(slider, Qt.Key.Key_Return)
+    _pump_app(app)
+    out.add("magnifier/slider-enter-edit", bool(slider.is_editing()), f"is_editing={slider.is_editing()}")
+    QTest.keyClick(slider, Qt.Key.Key_Right)
+    _pump_app(app)
+    out.add(
+        "magnifier/slider-right-adjusts",
+        bool(slider.is_editing()) and slider.value() != entry,
+        f"is_editing={slider.is_editing()} value={slider.value()} entry={entry}",
+    )
+    QTest.keyClick(slider, Qt.Key.Key_Escape)
+    _pump_app(app)
+    out.add(
+        "magnifier/slider-escape-reverts",
+        not slider.is_editing() and slider.value() == entry,
+        f"is_editing={slider.is_editing()} value={slider.value()} entry={entry}",
+    )
+    out.add("magnifier/slider-escape-keeps-flyout", flyout.isVisible(), f"flyout visible={flyout.isVisible()}")
+    out.add("magnifier/slider-escape-keeps-focus", QApplication.focusWidget() is slider, f"focus={_label(QApplication.focusWidget())}")
+    QTest.keyClick(slider, Qt.Key.Key_Escape)
+    _pump_app(app)
+    out.add("magnifier/second-escape-closes", not flyout.isVisible(), f"flyout visible={flyout.isVisible()}")
+    out.add("magnifier/second-escape-returns", QApplication.focusWidget() is btn, f"expected {_label(btn)}, got {_label(QApplication.focusWidget())}")
+    return out
+
 def _layout_nodes(node: dict[str, Any], ox: int = 0, oy: int = 0, top: bool = True):
     x, y, w, h = (int(value) for value in (node.get("geometry") or [0, 0, 0, 0])[:4])
     gx, gy = (x, y) if top else (ox + x, oy + y); yield node, (gx, gy, w, h)
@@ -282,6 +547,47 @@ def _center(rect: Any) -> tuple[int, int]:
 def _focus_after(call: Any, keys: str) -> tuple[dict[str, Any], dict[str, Any]]:
     result = call("nav_key", {"keys": keys}); step = (result.get("steps") or [{}])[-1]
     return step.get("focus_after") or {}, step
+
+def _live_layer_visible(call: Any, owner_name: str) -> bool:
+    try:
+        state = call("ui_nav_state", {}) or {}
+        layers = state.get("layers") or []
+        return any(layer.get("owner") == owner_name and layer.get("visible") is True for layer in layers)
+    except Exception:
+        return False
+
+def _live_find_action_open(call: Any) -> bool:
+    try:
+        state = call("ui_nav_state", {}) or {}
+        return any(
+            region.get("id") == "find-action"
+            for layer in state.get("layers") or []
+            for region in layer.get("regions") or []
+        )
+    except Exception:
+        return False
+
+def _live_focused_range_value(call: Any) -> Any:
+    try:
+        dump = call("dump_ui_layout", {})
+        path = dump.get("path") if isinstance(dump, dict) else None
+        if not path or not Path(path).is_file():
+            return None
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        for window in data.get("windows") or []:
+            for node, _rect in _layout_nodes(window):
+                if node.get("has_focus") and isinstance(node.get("range"), dict):
+                    return node["range"].get("value")
+    except Exception:
+        return None
+    return None
+
+def _rect_contains(rect: Any, point: tuple[int, int]) -> bool:
+    try:
+        x, y, w, h = (int(value) for value in list(rect)[:4])
+    except Exception:
+        return False
+    return x <= point[0] < x + w and y <= point[1] < y + h
 
 def _dismiss_onboarding(call: Any, attempts: int = 20) -> bool:
     time.sleep(0.1)
@@ -326,6 +632,57 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
     if not out.add("live/magnifier/button", mag is not None, f"elements={len(elements)}"):
         return
     call("ui_focus", {"id": mag["id"]})
+    state = call("ui_nav_state", {}) or {}
+    mag_focus = state.get("focus") or {}
+    out.add("live/magnifier/flyout-visible", _live_layer_visible(call, "MagnifierSettingsFlyout"), "attached settings layer visible on group focus")
+    left, _ = _focus_after(call, "Left")
+    out.add("live/magnifier/toolbar-left",
+            left.get("owned_by_layer") is not None
+            and left.get("owned_by_section") != MAGNIFIER_SETTINGS_REGION
+            and "Slider" not in str(left.get("widget"))
+            and left.get("keyboard_ring") is True
+            and left.get("element_id") != mag_focus.get("element_id"),
+            f"focus={left.get('label') or left.get('object_name')} widget={left.get('widget')} owner={left.get('owned_by_section')} ring={left.get('keyboard_ring')}")
+    out.add("live/magnifier/toolbar-left/stays-visible", _live_layer_visible(call, "MagnifierSettingsFlyout"), "flyout stays visible across Left")
+    right, _ = _focus_after(call, "Right")
+    out.add("live/magnifier/toolbar-right",
+            right.get("owned_by_layer") is not None
+            and right.get("owned_by_section") != MAGNIFIER_SETTINGS_REGION
+            and "Slider" not in str(right.get("widget"))
+            and right.get("keyboard_ring") is True
+            and right.get("element_id") == mag_focus.get("element_id"),
+            f"focus={right.get('label') or right.get('object_name')} widget={right.get('widget')} owner={right.get('owned_by_section')} ring={right.get('keyboard_ring')}")
+    out.add("live/magnifier/toolbar-right/stays-visible", _live_layer_visible(call, "MagnifierSettingsFlyout"), "flyout stays visible across Right")
+    entered, _ = _focus_after(call, "Down")
+    slider_focus = entered
+    out.add("live/magnifier/down-enters-panel",
+            "Slider" in str(entered.get("widget")) and entered.get("owned_by_section") == MAGNIFIER_SETTINGS_REGION and entered.get("keyboard_ring") is True,
+            f"widget={entered.get('widget')} owner={entered.get('owned_by_section')} ring={entered.get('keyboard_ring')}")
+    entry = _live_focused_range_value(call)
+    call("nav_key", {"keys": "Return"})
+    time.sleep(0.05)
+    call("nav_key", {"keys": "Right"})
+    time.sleep(0.05)
+    adjusted = _live_focused_range_value(call)
+    out.add("live/magnifier/slider-right-adjusts", entry is not None and adjusted is not None and adjusted != entry, f"entry={entry} adjusted={adjusted}")
+    call("nav_key", {"keys": "Escape"})
+    time.sleep(0.05)
+    reverted = _live_focused_range_value(call)
+    after_escape_state = call("ui_nav_state", {}) or {}
+    after_escape_focus = after_escape_state.get("focus") or {}
+    out.add("live/magnifier/slider-escape-reverts", reverted is not None and reverted == entry, f"entry={entry} reverted={reverted}")
+    out.add("live/magnifier/slider-escape-keeps-flyout", _live_layer_visible(call, "MagnifierSettingsFlyout"), "first Escape keeps the flyout open")
+    out.add("live/magnifier/slider-escape-keeps-focus",
+            after_escape_focus.get("element_id") == slider_focus.get("element_id") or "Slider" in str(after_escape_focus.get("widget")),
+            f"focus={after_escape_focus.get('label') or after_escape_focus.get('object_name')} widget={after_escape_focus.get('widget')}")
+    call("nav_key", {"keys": "Escape"})
+    time.sleep(0.05)
+    closed_state = call("ui_nav_state", {}) or {}
+    closed_focus = closed_state.get("focus") or {}
+    out.add("live/magnifier/second-escape-closes", not _live_layer_visible(call, "MagnifierSettingsFlyout"), "second Escape closes the flyout")
+    out.add("live/magnifier/second-escape-returns",
+            closed_focus.get("element_id") == mag_focus.get("element_id") or closed_focus.get("label") == "Toggle Magnifier",
+            f"focus={closed_focus.get('label') or closed_focus.get('object_name')} widget={closed_focus.get('widget')}")
     expected, after = ("Slider", "Slider", "Slider", "ScrollableComboBox"), {}
     for i in range(4):
         after, _step = _focus_after(call, "Down")
@@ -361,6 +718,116 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
             call("nav_key", {"keys": "Escape"})
         except Exception:
             break
+
+def _live_find_action(call: Any, out: ScenarioOutcome) -> None:
+    call("run_action", {"action_id": "platform.find_action"})
+    time.sleep(0.25)
+    state = call("ui_nav_state", {}) or {}
+    focus = state.get("focus") or {}
+    opened = str(focus.get("object_name") or "") == "palette-search"
+    if not out.add("live/find-action/opened", opened, f"focus={focus.get('object_name')} widget={focus.get('widget')}"):
+        try:
+            call("nav_key", {"keys": "Escape"})
+        except Exception:
+            pass
+        return
+    search_id = focus.get("element_id")
+    after, _ = _focus_after(call, "Down")
+    out.add("live/find-action/down-first-row",
+            after.get("widget") == "ActionPaletteRow" and after.get("owned_by_section") == "find-action" and after.get("keyboard_ring") is True,
+            f"focus={after.get('label') or after.get('object_name')} widget={after.get('widget')} owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')}")
+    first_id = after.get("element_id")
+    second, _ = _focus_after(call, "Down")
+    out.add("live/find-action/down-second-row",
+            str(second.get("element_id")) != str(first_id)
+            and second.get("widget") == "ActionPaletteRow"
+            and second.get("owned_by_section") == "find-action"
+            and second.get("keyboard_ring") is True,
+            f"first={first_id} second={second.get('element_id')}")
+    back, _ = _focus_after(call, "Up")
+    out.add("live/find-action/up-walks-back", back.get("element_id") == first_id, f"back={back.get('element_id')} expected={first_id}")
+    call("ui_focus", {"id": search_id})
+    call("press_keys", {"keys": "s e s s i o n space p i c k e r"})
+    time.sleep(0.25)
+    typed_state = call("ui_nav_state", {}) or {}
+    typed_focus = typed_state.get("focus") or {}
+    typed = "session picker"
+    out.add(
+        "live/find-action/typing-spaces",
+        str(typed_focus.get("object_name") or "") == "palette-search" and str(typed_focus.get("label") or "") == typed,
+        f"focus={typed_focus.get('object_name')} label={typed_focus.get('label')!r} want={typed!r}",
+    )
+    call("nav_key", {"keys": "Return"})
+    time.sleep(0.5)
+    out.add("live/find-action/return-activates", not _live_find_action_open(call), "find-action layer closed after Return activation")
+    call("run_action", {"action_id": "platform.find_action"})
+    time.sleep(0.25)
+    call("nav_key", {"keys": "Escape"})
+    time.sleep(0.2)
+    out.add("live/find-action/escape-closes", not _live_find_action_open(call), "find-action layer closed after Escape")
+
+def _live_shell_recent(call: Any, out: ScenarioOutcome) -> None:
+    try:
+        dump = call("dump_ui_layout", {})
+        path = dump.get("path") if isinstance(dump, dict) else None
+        if not out.add("live/shell-recent/layout", bool(path and Path(path).is_file()), f"path={path}"):
+            return
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        nodes = [item for window in data.get("windows") or [] for item in _layout_nodes(window)]
+        picker = next(((node, rect) for node, rect in nodes
+                       if node.get("object_name") == "SessionPickerPage" or "SessionPicker" in str(node.get("class"))), None)
+        if not out.add("live/shell-recent/picker", bool(picker is not None and picker[0].get("visible") is True), "picker visible"):
+            return
+        pnode, prect = picker
+        recent_cards = [
+            (node, rect)
+            for node, rect in _descendants(pnode, prect)
+            if str(node.get("object_name") or "").startswith("recent-card-")
+            and node.get("visible") is not False
+        ]
+        if not recent_cards:
+            out.add("live/shell-recent/cards", True, "no recent cards in this session; offscreen scenario covers populated shelf")
+            return
+        card_node, card_rect = recent_cards[0]
+        center = _center(card_rect)
+        elements = call("ui_elements", {}).get("elements") or []
+        candidates = []
+        for row in elements:
+            role = str(row.get("role") or "")
+            if role == "canvas" or not _rect_contains(row.get("screen_rect"), center):
+                continue
+            try:
+                area = int(list(row.get("screen_rect") or [0, 0, 0, 0])[2]) * int(list(row.get("screen_rect") or [0, 0, 0, 0])[3])
+            except Exception:
+                area = 0
+            candidates.append((0 if role in ("card", "button") else 1, area, row))
+        match = min(candidates, key=lambda item: (item[0], item[1]))[2] if candidates else None
+        if not out.add("live/shell-recent/card-element", match is not None, f"center={center} card={card_node.get('object_name')}"):
+            return
+        result = call("nav_key", {"keys": "Up", "anchor": match["id"]})
+        after = (result.get("steps") or [{}])[-1].get("focus_after") or {}
+        out.add("live/shell-recent/up-to-header",
+                after.get("owned_by_section") == "session-recent-header" and after.get("keyboard_ring") is True,
+                f"focus={after.get('label') or after.get('object_name')} owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')}")
+        if after.get("owned_by_section") != "session-recent-header":
+            return
+        second, _ = _focus_after(call, "Up")
+        out.add("live/shell-recent/up-to-create",
+                second.get("owned_by_section") == SESSION_PICKER_REGION and second.get("widget") == "Button" and second.get("keyboard_ring") is True,
+                f"focus={second.get('label') or second.get('object_name')} widget={second.get('widget')} owner={second.get('owned_by_section')}")
+        focused = second
+        steps = 0
+        while focused.get("owned_by_section") == SESSION_PICKER_REGION and steps <= 6:
+            nxt, _ = _focus_after(call, "Up")
+            if nxt.get("element_id") == focused.get("element_id"):
+                break
+            focused = nxt
+            steps += 1
+        out.add("live/shell-recent/up-to-tab-strip",
+                focused.get("owned_by_section") == "tab-strip" and focused.get("keyboard_ring") is True,
+                f"focus={focused.get('label') or focused.get('object_name')} widget={focused.get('widget')} owner={focused.get('owned_by_section')} steps={steps}")
+    except Exception as exc:
+        out.add("live/shell-recent/error", False, f"{type(exc).__name__}: {exc}")
 
 def _session_picker_state(call: Any, out: ScenarioOutcome, prefix: str = ""):
     call("run_action", {"action_id": "workspace.open_session_picker"})
@@ -424,6 +891,7 @@ def _live_session_picker(call: Any, out: ScenarioOutcome) -> None:
     state = _session_picker_state(call, out)
     if state is None:
         return
+    _live_shell_recent(call, out)
 
     def _card_check(name: str, point: tuple[int, int], key: str, index: int, current: dict) -> None:
         cards, labels = current["cards"], current["labels"]
@@ -492,7 +960,12 @@ def run_live_sweep(call: Any) -> dict[str, Any]:
         out.add("live/onboarding/dismissed", _dismiss_onboarding(call), "first-run onboarding cleared before measuring")
     except Exception as exc:
         out.add("live/onboarding/error", False, f"{type(exc).__name__}: {exc}")
-    for name, runner in (("image-compare", _live_image_compare), ("magnifier", _live_magnifier), ("session-picker", _live_session_picker)):
+    for name, runner in (
+        ("image-compare", _live_image_compare),
+        ("magnifier", _live_magnifier),
+        ("find-action", _live_find_action),
+        ("session-picker", _live_session_picker),
+    ):
         try:
             runner(call, out)
         except Exception as exc:

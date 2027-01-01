@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import Qt
 from core.log_names import APP_LOGGER_NAME
 
 logger = logging.getLogger(APP_LOGGER_NAME)
@@ -70,7 +69,7 @@ def key_press_event(owner, event) -> None:
 
         fw = QApplication.focusWidget()
         filter_edit = getattr(owner, "_filter_edit", None)
-        if fw is not None and fw is filter_edit and event.key() != Qt.Key.Key_Escape:
+        if fw is not None and fw is filter_edit:
             return triage_ui.handle_key(owner, event)
     except Exception:
         pass

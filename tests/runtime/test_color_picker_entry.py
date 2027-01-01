@@ -9,7 +9,7 @@ missing is the handoff: entering a *linked* continuation requires
 ``extension.focus_first_child()`` at the opener's boundary row, so an opener with
 no link and a dialog with no ``focus_first_child`` left Down declining on the
 toolbar's last row. Canonical layers no longer walk that link themselves; the
-canonical ``with_linked_extension_entry`` CARET capability declared on the
+canonical ``with_linked_extension_entry`` ``DRILL_IN`` capability declared on the
 opener row control restores the boundary hand-off.
 
 Falsification (run during this change, recorded): against the pre-change graph

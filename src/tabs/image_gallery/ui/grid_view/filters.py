@@ -99,10 +99,9 @@ class _CardPressDragFilter(QObject):
 class _CardKeyFilter(QObject):
     """Card-focused keyboard policy (installed on every pooled card).
 
-    Mirrors the session-picker card grid (``tabs.session_picker.recent
-    .items_view`` — ``navigate_focus`` / ``activate_focused_card`` /
-    ``_ensure_index_visible``): arrows/Home/End/Menu drive focus inside the
-    grid and Return activates the focused card. This filter runs *before*
+    Mirrors the session-picker card grid's canonical focus rows: arrows /
+    Home / End / Menu drive focus inside the grid and Return activates the
+    focused card. This filter runs *before*
     the toolkit ``Button``'s own ``keyPressEvent``, which would otherwise
     treat Space/Return as an activation click — Space must stay
     "remove from view" for the gallery, so it is routed back to the owner
@@ -158,10 +157,10 @@ class _CardKeyFilter(QObject):
             Qt.Key.Key_Space,
             Qt.Key.Key_Delete,
             Qt.Key.Key_Backspace,
-            Qt.Key.Key_Escape,
         ):
-            # Preserve the gallery's remove-from-view / close semantics: the
-            # Button would otherwise activate the card on Space.
+            # Preserve the gallery's remove-from-view semantics: the Button
+            # would otherwise activate the card on Space. Escape is declared
+            # canonically on the grid navigation controls' on_escape.
             try:
                 return bool(self._view.forward_key_to_owner(event))
             except Exception:

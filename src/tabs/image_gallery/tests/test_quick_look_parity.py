@@ -1896,7 +1896,6 @@ def test_pinned_close_policy_x_only(qtbot):
     minimize/restore must still leave the card open.
     """
     from PySide6.QtCore import QEvent, Qt
-    from PySide6.QtGui import QKeyEvent
 
     item = _item("v.png", metrics={})
     ov = _make_overlay(qtbot)
@@ -1924,8 +1923,10 @@ def test_pinned_close_policy_x_only(qtbot):
     QApplication.processEvents()
     QApplication.processEvents()
     assert ov.isVisible() is True
-    # Esc closes (W11 Esc ban reversed).
-    ov.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
+    # Esc closes through the canonical navigation layer (real key press).
+    from PySide6.QtTest import QTest
+
+    QTest.keyClick(QApplication.focusWidget() or ov, Qt.Key.Key_Escape)
     QApplication.processEvents()
     assert ov.isVisible() is False
     # X button path still closes.

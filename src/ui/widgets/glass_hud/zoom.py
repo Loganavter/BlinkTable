@@ -59,7 +59,7 @@ class ZoomIndicator(GlassHUD):
         reset_icon: AppIcon | QIcon | None = None,
     ):
         super().__init__(parent)
-        # _skip_focus_grab is set once in GlassHUD.__init__.
+        # Focus is disabled by GlassHUD's declared SurfacePolicy.
         self._lang_provider = lang_provider
         if target_widget is not None:
             self._connect_zoom_refresh(target_widget)

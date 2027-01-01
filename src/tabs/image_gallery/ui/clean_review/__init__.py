@@ -1252,13 +1252,3 @@ class CleanReviewOverlay(TopLevelInWindowOverlay):
             except Exception:
                 pass
         return None
-
-    def keyPressEvent(self, event) -> None:  # noqa: N802
-        try:
-            if event.key() == Qt.Key.Key_Escape:
-                self.hide()
-                event.accept()
-                return
-        except Exception:
-            pass
-        super().keyPressEvent(event)

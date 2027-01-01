@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QWidget
 
 
 def hide_magnifier_settings_flyout(widget, *, clear_focus: bool = False) -> None:
-    """Dismiss the tab's magnifier settings flyout and its declared nav region."""
+    """Dismiss the tab's magnifier settings flyout and its canonical layer."""
     try:
         flyout = getattr(widget, "magnifier_settings_flyout", None)
         if flyout is None:
@@ -15,17 +15,17 @@ def hide_magnifier_settings_flyout(widget, *, clear_focus: bool = False) -> None
             visible = bool(flyout.isVisible())
         except RuntimeError:
             return
-        if not visible and getattr(flyout, "_nav_handle", None) is None:
+        if not visible:
             return
         controller = getattr(widget, "_magnifier_settings_hover", None)
-        hide_now = getattr(controller, "_hide_immediately", None)
-        if callable(hide_now):
-            hide_now()
+        hide_preview = getattr(controller, "_hide_preview", None)
+        if callable(hide_preview):
+            hide_preview()
         try:
             visible = bool(flyout.isVisible())
         except RuntimeError:
             return
-        if visible or getattr(flyout, "_nav_handle", None) is not None:
+        if visible:
             flyout.hide()
         if clear_focus:
             focused = QApplication.focusWidget()
