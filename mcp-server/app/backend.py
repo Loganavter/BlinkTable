@@ -1133,16 +1133,22 @@ class AppBackend:
 
     # -- keyboard navigation (live-only) -------------------------------------
 
-    def ui_nav_state(self) -> dict:
-        """The live navigation model — sections, focus, overlays (read)."""
+    def ui_nav_state(self, *, traces: int | None = None) -> dict:
+        """The live navigation model — sections, focus, overlays, recent traces (read)."""
         return self._live_only(
-            "ui_nav_state", self._nav_need_live(), mutating=False
+            "ui_nav_state", self._nav_need_live(), mutating=False, traces=traces
         )
 
     def nav_key(self, *, keys: str, anchor: str | None = None) -> dict:
         """Deliver keys through the app's own navigation (see MCP.md)."""
         return self._live_only(
             "nav_key", self._nav_need_live(), keys=keys, anchor=anchor
+        )
+
+    def nav_hit_test(self, *, point: Any) -> dict:
+        """Canonical hit-test for one global point — read-only, live-only."""
+        return self._live_only(
+            "nav_hit_test", self._nav_need_live(), mutating=False, point=point
         )
 
     @staticmethod

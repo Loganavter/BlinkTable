@@ -67,7 +67,7 @@ the server.
 
 ## Surface at a glance
 
-30 tools — 12 read-only, 18 mutating (reads and writes never share a tool):
+32 tools — 13 read-only, 19 mutating (reads and writes never share a tool):
 
 | Tool | Kind | What it does |
 |---|---|---|
@@ -79,7 +79,8 @@ the server.
 | `dump_ui_layout` | read | widget tree JSON (geometry, colors, bound action ids) |
 | `list_surfaces` | read | capture-surface names for `capture_surface` (live/capturable flags) |
 | `ui_elements` | read | live inventory of interactive elements (id, role, label, rects, enabled, properties bag; role/label/properties/limit filters) |
-| `ui_nav_state` | read | live keyboard-navigation model: canonical layers/regions + focus + overlay children no region owns (live-only) |
+| `ui_nav_state` | read | live keyboard-navigation model: canonical layers/regions + focus + overlay children no region owns + `trace_count`; pass `traces=N` for recent canonical decision traces (live-only) |
+| `nav_hit_test` | read | canonical hit-test for a global logical point (raw hit, layer/region/control claim, parent chain, focusable/would_focus, why); no click delivered (live-only) |
 | `jobs_list` | read | live in-flight long passes (kind, status, progress, elapsed_s, message) |
 | `wait_for` | read | block until one expectation holds (element id visible+enabled, role+label exists, or jobs settle); a timeout returns the last observed state (live-only) |
 | `get_canvas_scene` | read | one tab's canvas scene as deterministic JSON: panes, dividers, every magnifier instance (hidden ones flagged), canvas size, camera/projection transform; every geometry field names its coordinate space and its source (live-only) |
@@ -102,7 +103,7 @@ Use it instead of hand-rolled `sleep`+`grep` sequences: those report a result wh
 folder ever opened (2026-10-26).
 
 | `press_keys` | write | inject keyboard combos (`target=` aims them at one element); the window is activated first and the result reports `activated`/`focus_is_ours` |
-| `nav_key` | write | press keys through the app's canonical navigation layers/regions and report what took them (live-only) |
+| `nav_key` | write | press keys through the app's canonical navigation layers/regions and report what took them; each step carries the canonical key `trace` (live-only) |
 | `ui_click` | write | click an element by id, in-process (live-only) |
 | `ui_batch` | write | run an ordered list of the single-action verbs in ONE call (`ui_click`/`ui_hover`/`ui_focus`/`ui_press`/`ui_wheel`/`press_keys`/`wait_for`/`run_action`/`set_setting`); per-item results, stops at the first failure unless `stop_on_error=false`, no rollback (each item is as live-only as its own tool) |
 | `ui_hover` | write | hover an element by id, in-process (live-only) |
@@ -362,7 +363,7 @@ page is OPEN right now, so `capture_surface surface=<name>` can grab it).
 A registered-but-closed kind is `live: true, capturable: false` — open it
 first. Devtool demo names are `live: false, capturable: false`.
 
-### Judging keyboard reachability (`ui_nav_state` + `nav_key`)
+### Judging keyboard reachability (`ui_nav_state` + `nav_key` + `nav_hit_test`)
 
 The app's keyboard cursor is **not** `QApplication.focusWidget()`. Arrow keys
 belong to `sli_ui_toolkit`'s `NavigationManager`, which keeps an ordered stack
@@ -378,16 +379,20 @@ nowhere". It does make the window OS-active first and report
 `activated`/`focus_is_ours` (the same two fields `nav_key` reports), so a
 delivered key is at least distinguishable from one the window system dropped.
 
-Two tools close that gap; both are **live-only**:
+Three tools close that gap; all are **live-only**:
 
 | Call | What it answers |
 |---|---|
-| `ui_nav_state {}` | the model itself: ordered `layers` → `regions` (canonical regions, ids and owners), `focus`, `last_keyboard_focus`, `modality`, and every open in-window `overlays` entry with its focusable `children` — each child carrying `owned_by_section` (retained channel key for the owning region id; `null` = Qt could focus it, no region drives it: the honest "a key cannot reach this" signal) and `keyboard_ring` (the toolkit's own cursor-visibility flag) |
-| `nav_key {keys, anchor?}` | what a key *does*: the event goes to the widget a user's key would reach (optionally focusing `anchor=<element id>` first, with the app's own focus-reason policy) and travels through the app's real filters; each `steps[]` entry reports `handled` — `section:<region-id>` (the canonical owning region acted; retained label), `focus` (Qt moved focus, no region), `surface` (the widget/surface's own `keyPressEvent` took it without moving focus), `unhandled` (the key was lost) — plus `accepted`, `focus_before`/`focus_after` and the owner before/after. `activated: false` means the app window could not be made OS-active, so the measurement describes an app a real keyboard could not reach either |
+| `ui_nav_state {traces?}` | the model itself: ordered `layers` → `regions` (canonical regions, ids and owners), `focus`, `last_keyboard_focus`, `modality`, every open in-window `overlays` entry with its focusable `children` — each child carrying `owned_by_section` (retained channel key for the owning region id; `null` = Qt could focus it, no region drives it: the honest "a key cannot reach this" signal) and `keyboard_ring` (the toolkit's own cursor-visibility flag) — plus `trace_count` always. With `traces=N` (0..100, clamped) it also returns `traces`: the newest N canonical `key`/`click`/`focus` decision traces oldest→newest (key traces include `steps`, `selection` candidate verdicts and `miss_reason`; click traces include global/window position, hit, claim and `why`) |
+| `nav_key {keys, anchor?}` | what a key *does*: the event goes to the widget a user's key would reach (optionally focusing `anchor=<element id>` first, with the app's own focus-reason policy) and travels through the app's real filters; each `steps[]` entry reports `handled` — `section:<region-id>` (the canonical owning region acted; retained label), `focus` (Qt moved focus, no region), `surface` (the widget/surface's own `keyPressEvent` took it without moving focus), `unhandled` (the key was lost) — plus `accepted`, `focus_before`/`focus_after`, the owner before/after, and `trace` (the canonical toolkit key trace produced by that press, or `null` when no canonical key trace was produced, e.g. a dropped key or a dialog destroyed before dispatch). `activated: false` means the app window could not be made OS-active, so the measurement describes an app a real keyboard could not reach either |
+| `nav_hit_test {point}` | canonical hit-test for one global logical point (`[x, y]`, `{"x": x, "y": y}` or `"x,y"`; no click is delivered): the raw `QApplication.widgetAt` hit row, its canonical `claim` (`layer_id`, `layer_kind`, `region_id`, `control_name`, `owned`) or `null`, `parent_chain` (up to 8 ancestors with their owning layer/region), `focus_policy`, `focusable` (keyboard-focusable predicate), `enabled`, `visible`, `would_focus` (click-focus predicate), and a deterministic `why` sentence (e.g. `owned by title-bar/close; focusable StrongFocus`, `not declared in any canonical layer; focusable StrongFocus`, `not focusable: NoFocus`, `hidden/disabled`, `no widget at point`). Use it to explain why a click focused or missed a control |
 
 Reachability is therefore *measured*, not assumed: `ui_nav_state` shows which
-controls no region owns, and `nav_key` shows whether a key aimed at one of
-them changes anything (an `unhandled` step is the evidence, not a guess). Do not
+controls no region owns, `nav_key` shows whether a key aimed at one of them
+changes anything (an `unhandled` step is the evidence, not a guess), its
+`step.trace` / `ui_nav_state traces=N` carry the canonical key trace with the
+exact route and miss reason, and `nav_hit_test` explains a pointer hit's claim
+and focus predicates without clicking. Do not
 substitute `ui_click` for this judgement — it delivers in-process, so it fires
 a handler even for a widget a real mouse or keyboard cannot reach. Conversely,
 `ui_click`'s in-process path cannot *reveal* a keyboard gap: `nav_key` is the
@@ -525,7 +530,7 @@ resilience — but it is what stops an agent from double-applying an edit:
 
 - **Reads retry exactly once** when the wire times out (`list_actions`,
   `list_sessions`, `get_state`, `read_log`, `query_trace`, `dump_ui_layout`,
-  `list_surfaces`, `ui_elements`, `ui_nav_state`, `jobs_list`); a second timeout
+  `list_surfaces`, `ui_elements`, `ui_nav_state`, `nav_hit_test`, `jobs_list`); a second timeout
   falls back like any other transport failure.
 - **Mutations never auto-retry** (`open_tab`, `run_action`, `open_folder`,
   `set_theme`, `set_language`, `capture_surface`, `press_keys`, `nav_key`,
@@ -788,7 +793,7 @@ fabricated result:
 | unknown control-channel method | live app | `ok: false` + hint, connection survives |
 | foreign uid | live app (`SO_PEERCRED`, before reading a byte) | connection closed → the call falls back |
 | non-live `open_file` | this server (`_fallback_open_file`) | `isError` "no live instance; open_file routes a file into a running tab" (the path is validated first; there is no headless fallback that opens anything — a `slot`/`side` hint never turns this refusal into a success) |
-| non-live `press_keys` / `nav_key` / `ui_elements` / `ui_nav_state` / `ui_click` / `ui_hover` / `ui_focus` | this server | `isError` "needs a running app" (never a throwaway app faking a target) |
+| non-live `press_keys` / `nav_key` / `ui_elements` / `ui_nav_state` / `nav_hit_test` / `ui_click` / `ui_hover` / `ui_focus` | this server | `isError` "needs a running app" (never a throwaway app faking a target) |
 | live `press_keys` with no OS-active window | live app (`press_keys_into`) | `ok: false` "the app window is not the OS-active window, so the key would be dropped" + "activate it first (xdotool windowfocus <window-id>, …)" — never `ok` for a key the window system drops |
 | the app died while a request was in flight | this server (`death_message`) | `isError` "sent, no reply: the app died while request `'press_keys'` (`keys='ctrl+p'`) was in flight — pid … is gone; its exit status and signal are not observable" + a re-read hint; a request that hit the deadline is reported as possibly applied, and a missing instance as a death when the pointer/note say one existed — never a plain "no live instance" |
 | non-live `jobs_list` / `jobs_cancel` | this server | `isError` "no live instance; job state needs a running app" (never a fake empty list) |
@@ -813,16 +818,16 @@ teardown, no reply) and it names what the app died doing.
 The `annotations` hints were checked against what each handler actually does,
 because that is what lets a client auto-approve reads:
 
-- **Read-only tools really read.** All twelve (`list_actions`, `list_sessions`,
+- **Read-only tools really read.** All thirteen (`list_actions`, `list_sessions`,
   `get_state`, `read_log`, `query_trace`, `dump_ui_layout`, `list_surfaces`,
-  `ui_elements`, `ui_nav_state`, `jobs_list`, `wait_for`, `get_canvas_scene`)
-  carry `readOnlyHint: true, destructiveHint: false`
+  `ui_elements`, `ui_nav_state`, `nav_hit_test`, `jobs_list`, `wait_for`,
+  `get_canvas_scene`) carry `readOnlyHint: true, destructiveHint: false`
   and touch no app state — `ui_elements` only *inventories* the live window,
   `jobs_list` only reads the app's own counters (it never resolves a lazy tab
   service, which would materialize a tab as a side effect of listing), and
   `wait_for` only repeats those two observations until a predicate holds. Reads
   may retry once (above); none mutate.
-- **Mutating tools are honestly marked.** All eighteen carry `readOnlyHint: false`.
+- **Mutating tools are honestly marked.** All nineteen carry `readOnlyHint: false`.
   `run_action` alone advertises `destructiveHint: true` (it can run any
   registered action, including `platform.quit_app`). `press_keys`, `nav_key`,
   `ui_click`, `ui_wheel`, `ui_press` and

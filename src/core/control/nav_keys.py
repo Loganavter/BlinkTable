@@ -322,6 +322,22 @@ def _verdict(before: dict[str, Any], after: dict[str, Any]) -> str:
     return "unhandled"
 
 
+def _latest_key_trace(manager, since_seq: int | None) -> dict[str, Any] | None:
+    """Latest canonical key trace produced after *since_seq*, or ``None``."""
+    if manager is None or since_seq is None:
+        return None
+    try:
+        traces = manager.navigation_traces(limit=50, since_seq=since_seq)
+    except Exception:
+        return None
+    keys = [t for t in traces if isinstance(t, dict) and t.get("kind") == "key"]
+    return keys[-1] if keys else None
+
+def _last_trace_seq(manager) -> int | None:
+    try: return int(manager.last_trace_seq()) if manager is not None else None
+    except Exception: return None
+
+
 def deliver_nav_keys(
     *,
     registry: Any,
@@ -369,6 +385,7 @@ def deliver_nav_keys(
     for key, modifiers, label in sequence:
         before = _snapshot(manager, elements, window)
         delivered_row = widget_row(anchor, elements, manager) if _alive(anchor) else None
+        trace_seq = _last_trace_seq(manager)
         press = QKeyEvent(QEvent.Type.KeyPress, key, modifiers)
         try:
             QApplication.sendEvent(anchor, press)
@@ -400,6 +417,7 @@ def deliver_nav_keys(
                 "owner_before": before["owner"],
                 "owner_after": after["owner"],
                 "window_closed": not _alive(window),
+                "trace": _latest_key_trace(manager, trace_seq),
             }
         )
     window_alive = _alive(window)
@@ -422,26 +440,57 @@ def deliver_nav_keys(
 
 
 class NavMethodsMixin:
-    """``ui_nav_state`` / ``nav_key``, mixed into ``ControlHandlers``."""
+    """``ui_nav_state`` / ``nav_key`` / ``nav_hit_test``, mixed into ``ControlHandlers``."""
 
     def ui_nav_state(self, params: dict[str, Any]) -> dict[str, Any]:
         from .nav_state import nav_state_payload
 
         return nav_state_payload(
-            registry=self._registry(),  # type: ignore[attr-defined]
-            app=getattr(self, "_app", None),
-            window=getattr(self, "_window", None),
+            registry=self._registry(), app=getattr(self, "_app", None),  # type: ignore[attr-defined]
+            window=getattr(self, "_window", None), traces=_parse_traces(params.get("traces")),
         )
 
     def nav_key(self, params: dict[str, Any]) -> dict[str, Any]:
         return deliver_nav_keys(
-            registry=self._registry(),  # type: ignore[attr-defined]
-            app=getattr(self, "_app", None),
-            window=getattr(self, "_window", None),
-            keys=params.get("keys"),
+            registry=self._registry(), app=getattr(self, "_app", None),  # type: ignore[attr-defined]
+            window=getattr(self, "_window", None), keys=params.get("keys"),
             element_id=params.get("anchor") or params.get("from") or params.get("element_id"),
         )
 
+    def nav_hit_test(self, params: dict[str, Any]) -> dict[str, Any]:
+        from .nav_state import nav_hit_test_payload
+
+        try:
+            return nav_hit_test_payload(
+                registry=self._registry(), app=getattr(self, "_app", None),  # type: ignore[attr-defined]
+                window=getattr(self, "_window", None), point=params.get("point"),
+            )
+        except ValueError as exc:
+            raise MethodError(
+                str(exc), "pass point as [x, y], {'x': x, 'y': y} or 'x,y' in global coords"
+            ) from None
+
+
+def _parse_traces(raw: Any) -> int:
+    """Parse and clamp ``ui_nav_state {traces}`` to 0..100 (MethodError on junk)."""
+    hint = "pass traces=5 for the five most recent traces"
+    if raw is None:
+        return 0
+    if isinstance(raw, bool):
+        raise MethodError("ui_nav_state traces must be an integer between 0 and 100", hint)
+    if isinstance(raw, int):
+        value = raw
+    elif isinstance(raw, float) and raw.is_integer():
+        value = int(raw)
+    elif isinstance(raw, str):
+        try: value = int(raw.strip())
+        except ValueError:
+            raise MethodError(f"ui_nav_state traces must be an integer, got {raw!r}", hint) from None
+    elif isinstance(raw, float):
+        raise MethodError("ui_nav_state traces must be an integer between 0 and 100", hint)
+    else:
+        raise MethodError(f"ui_nav_state traces must be an integer, got {raw!r}", hint)
+    return max(0, min(100, value))
 
 __all__ = [
     "NavMethodsMixin",

@@ -1257,6 +1257,81 @@ TOOLS: list[dict] = [
         "handler": "press_keys",
     },
     {
+        "name": "nav_hit_test",
+        "title": "Hit-test a point against the navigation model",
+        "description": (
+            "Resolve one global logical screen point without clicking: the raw "
+            "widget under QApplication.widgetAt, its canonical claim (layer, "
+            "region, control, owned), its parent-ownership chain, focus "
+            "policy, focusable/would_focus flags and a deterministic why "
+            "sentence. Use it to explain why a click focused or missed a "
+            "control; it never delivers a click. Read-only and live-only."
+        ),
+        "inputSchema": _params(
+            {
+                "point": {
+                    "description": "Global logical point: [x, y], {'x': x, 'y': y} or 'x,y'.",
+                    "anyOf": [
+                        {
+                            "type": "array",
+                            "items": {"type": "number"},
+                            "minItems": 2,
+                            "maxItems": 2,
+                        },
+                        {
+                            "type": "object",
+                            "properties": {
+                                "x": {"type": "number"},
+                                "y": {"type": "number"},
+                            },
+                            "required": ["x", "y"],
+                            "additionalProperties": False,
+                        },
+                        {"type": "string"},
+                    ],
+                }
+            },
+            ["point"],
+        ),
+        "outputSchema": _object(
+            {
+                "point": {"type": "array", "items": _INT, "minItems": 2, "maxItems": 2},
+                "hit": _row_or_null("Raw widget under the point, or null outside every window."),
+                "claim": {
+                    "type": ["object", "null"],
+                    "description": "Canonical claim of the hit widget, or null when undeclared.",
+                    "properties": {
+                        "layer_id": {"type": ["string", "null"]},
+                        "layer_kind": {"type": ["string", "null"]},
+                        "region_id": {"type": ["string", "null"]},
+                        "control_name": {"type": ["string", "null"]},
+                        "owned": _BOOL,
+                    },
+                    "required": ["owned"],
+                },
+                "parent_chain": _array(_object(
+                    {
+                        "widget": _STR,
+                        "object_name": _STR,
+                        "owned_by_layer": {"type": ["string", "null"]},
+                        "owned_by_section": {"type": ["string", "null"]},
+                    },
+                    ["widget"],
+                )),
+                "focus_policy": _STR,
+                "focusable": _BOOL,
+                "enabled": _BOOL,
+                "visible": _BOOL,
+                "would_focus": _BOOL,
+                "why": _STR,
+                "source": _source(),
+            },
+            ["point", "hit", "claim", "why"],
+        ),
+        "annotations": READ_ONLY,
+        "handler": "nav_hit_test",
+    },
+    {
         "name": "nav_key",
         "title": "Press keys through the app's keyboard navigation",
         "description": (
@@ -1298,6 +1373,10 @@ TOOLS: list[dict] = [
                         "focus_after": _row_or_null("Focus after this key."),
                         "owner_before": {"type": ["string", "null"]},
                         "owner_after": {"type": ["string", "null"]},
+                        "trace": {
+                            "type": ["object", "null"],
+                            "description": "Canonical toolkit key trace produced by this press (kind=key; steps/miss_reason/selection), or null when no trace was produced.",
+                        },
                     },
                     ["key", "handled"],
                 )),
@@ -1312,14 +1391,25 @@ TOOLS: list[dict] = [
         "name": "ui_nav_state",
         "title": "Read the keyboard-navigation model",
         "description": (
-            "The live keyboard-navigation model: ordered sections (section, "
-            "owner, extra keys), the Qt focus widget, the last "
-            "keyboard-granted widget, input modality, and every open in-window "
-            "overlay with the children Qt could focus but no section owns — the "
-            "honest 'a key cannot reach this' signal. Read it before blaming a "
-            "control, and pair it with nav_key. Read-only and live-only."
+            "The live keyboard-navigation model: canonical layers/regions with "
+            "controls, the Qt focus widget, the last keyboard-granted widget, "
+            "input modality, overlay children no region owns, and the buffered "
+            "trace count; pass traces=N for the newest N key/click/focus "
+            "decision traces (oldest to newest). Read it before blaming a "
+            "control, and pair it with nav_key and nav_hit_test. Read-only, "
+            "live-only."
         ),
-        "inputSchema": _params(),
+        "inputSchema": _params(
+            {
+                "traces": {
+                    **_INT,
+                    "minimum": 0,
+                    "maximum": 100,
+                    "default": 0,
+                    "description": "Include the newest N canonical traces (0..100, clamped) oldest to newest; omit for none.",
+                }
+            }
+        ),
         "outputSchema": _object(
             {
                 "modality": _object(
@@ -1332,6 +1422,11 @@ TOOLS: list[dict] = [
                 "focus": _row_or_null("Widget holding Qt focus right now."),
                 "last_keyboard_focus": _row_or_null("Last widget the app granted focus to by keyboard."),
                 "owner_section": {"type": ["string", "null"]},
+                "layers": _array(_object({"index": _INT, "kind": _STR, "layer_id": _STR}, ["kind"])),
+                "layers_count": _INT,
+                "controls_count": _INT,
+                "trace_count": _INT,
+                "traces": _array(_object({"seq": _INT, "kind": _STR}, ["seq", "kind"])),
                 "sections": _array(_object(
                     {
                         "index": _INT,

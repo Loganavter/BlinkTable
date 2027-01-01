@@ -1,30 +1,40 @@
 from __future__ import annotations
 
 import logging
-import os
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent
 
 from tabs.registry import get_shared_tab_registry
 from core.log_names import APP_LOGGER_NAME
+from core.nav_debug import nav_debug
 
-# dnd-override/kbd-route trace lines fire on every mouse/key event once
-# --debug is on, drowning out other subsystems' debug output (e.g.
-# IMGSLI_RESIZE_DEBUG render tracing). Gated on its own opt-in flag, off by
-# default even under --debug -- same convention as
-# shared/rendering/render_debug.py's IMGSLI_RESIZE_DEBUG.
+# Routing decision lines are emitted through the env-gated host nav stream
+# (``core.nav_debug``): silent unless UI_NAV_DEBUG is set, WARNING when set so
+# the explicit trace is visible without --debug. No import-time level changes.
 logger = logging.getLogger(f"{APP_LOGGER_NAME}.nav")
-if os.environ.get("UI_NAV_DEBUG", "").strip().lower() in (
-    "",
-    "0",
-    "false",
-    "no",
-    "off",
-):
-    logger.setLevel(logging.WARNING)
-else:
-    logger.setLevel(logging.DEBUG)
+
+
+def _log_kbd_route(event_handler, event: QEvent, branch: str, *args) -> None:
+    """Log one Press decision per physical event, never KeyRelease.
+
+    The same event object reaches every installed filter target; the routing
+    decisions still run for each call, only the line is deduplicated by event
+    identity pinned on ``event_handler`` (strong ref, never ``id()``).
+    """
+    try:
+        if event.type() != QEvent.Type.KeyPress:
+            return
+        if getattr(event_handler, "_last_kbd_route_event", None) is event:
+            return
+        event_handler._last_kbd_route_event = event
+    except Exception:
+        return
+    try:
+        nav_debug("[kbd-route] Press -> " + branch, *args)
+    except Exception:
+        pass
+
 
 def _belongs_to_canvas(event_handler, watched_obj) -> bool:
     tab = get_shared_tab_registry().get_active_tab()
@@ -135,9 +145,10 @@ def route_global_keyboard_event(event_handler, watched_obj, event: QEvent) -> bo
             event_handler.canvas_keyboard_press_event_signal.emit(event)
         else:
             event_handler.canvas_keyboard_release_event_signal.emit(event)
-        logger.debug(
-            "[kbd-route] %s -> CANVAS (watched=%s owns_widget=True)",
-            "Press" if event_type == QEvent.Type.KeyPress else "Release",
+        _log_kbd_route(
+            event_handler,
+            event,
+            "CANVAS (watched=%s owns_widget=True)",
             type(watched_obj).__name__,
         )
         return True
@@ -151,28 +162,19 @@ def route_global_keyboard_event(event_handler, watched_obj, event: QEvent) -> bo
     from events.app_event.keyboard import active_tab_shortcut_owns_event
 
     if active_tab_shortcut_owns_event(event):
-        logger.debug(
-            "[kbd-route] %s -> TAB_SHORTCUT (watched=%s binder owns key=%s)",
-            "Press" if event_type == QEvent.Type.KeyPress else "Release",
+        _log_kbd_route(
+            event_handler,
+            event,
+            "TAB_SHORTCUT (watched=%s binder owns key=%s)",
             type(watched_obj).__name__,
             event.key() if isinstance(event, QKeyEvent) else "?",
         )
         return False
-    if logger.isEnabledFor(logging.DEBUG):
-        # A live "the tab chord died" report cannot be told apart from "the
-        # binder held no claim for it at that instant" without these values.
-        from events.app_event.keyboard import chord_claim_report
-
-        logger.debug(
-            "[kbd-route] %s -> veto-miss (watched=%s) %s",
-            "Press" if event_type == QEvent.Type.KeyPress else "Release",
-            type(watched_obj).__name__,
-            chord_claim_report(event),
-        )
     if not event_handler.keyboard_handler.should_route_globally(event, watched_obj):
-        logger.debug(
-            "[kbd-route] %s -> CONSUMED_BY_TAB (watched=%s should_route_globally=False)",
-            "Press" if event_type == QEvent.Type.KeyPress else "Release",
+        _log_kbd_route(
+            event_handler,
+            event,
+            "CONSUMED_BY_TAB (watched=%s should_route_globally=False)",
             type(watched_obj).__name__,
         )
         return False
@@ -180,9 +182,10 @@ def route_global_keyboard_event(event_handler, watched_obj, event: QEvent) -> bo
         event_handler.global_keyboard_press_event_signal.emit(event)
     else:
         event_handler.global_keyboard_release_event_signal.emit(event)
-    logger.debug(
-        "[kbd-route] %s -> GLOBAL (watched=%s key=%s)",
-        "Press" if event_type == QEvent.Type.KeyPress else "Release",
+    _log_kbd_route(
+        event_handler,
+        event,
+        "GLOBAL (watched=%s key=%s)",
         type(watched_obj).__name__,
         event.key() if isinstance(event, QKeyEvent) else "?",
     )
