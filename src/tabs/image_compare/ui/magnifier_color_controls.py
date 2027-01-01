@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import shiboken6 as sip
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QApplication, QWidget
+
+from core.nav_surfaces import attach_continuation_surface
 
 from core.constants import AppConstants
 from domain.qt_adapters import ensure_visible_qcolor
@@ -110,6 +113,40 @@ class MagnifierColorOptionsFlyout(IconActionFlyout):
             return
 
 
+    def _navigation_layer_regions(self):
+        from sli_ui_toolkit.ui.managers.nav_rows import (
+            accepts_navigation_focus,
+            group_visual_rows,
+        )
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            NavigationControl,
+            NavigationRegion,
+        )
+
+        def _rows():
+            try:
+                children = [
+                    child
+                    for child in self.findChildren(QWidget)
+                    if accepts_navigation_focus(child) and child.isVisible()
+                ]
+            except RuntimeError:
+                return []
+            return [
+                [NavigationControl(widget) for widget in row]
+                for row in group_visual_rows(children)
+            ]
+
+        return (
+            NavigationRegion(
+                layout="rows",
+                id="magnifier-color-options-rows",
+                rows=_rows,
+                container=self,
+            ),
+        )
+
+
 class ColorSettingsButton(Button):
     smartColorSetRequested = Signal()
     colorOptionClicked = Signal(str)
@@ -133,19 +170,14 @@ class ColorSettingsButton(Button):
         self._hide_timer = None
         self.clicked.connect(self.smartColorSetRequested.emit)
         self.flyout.actionTriggered.connect(self.colorOptionClicked.emit)
-        # Декларативно: side + nearest + exit на классе + auto-preview wiring
+        # Canonical side metadata for the DRILL_IN entry; hover is a host
+        # pointer hint and the flyout layer is an attached continuation.
         try:
-            from sli_ui_toolkit.managers import bind_auto_preview
+            from sli_ui_toolkit.managers import bind_flyout
 
-            bind_auto_preview(self, self.flyout, side="above")
+            bind_flyout(self, self.flyout, side="above")
         except Exception:
-            # fallback к старому фасаду
-            try:
-                from sli_ui_toolkit.managers import bind_flyout
-
-                bind_flyout(self, self.flyout, side="above")
-            except Exception:
-                pass
+            pass
         if self.store:
             self.store.state_changed.connect(self._on_store_state_changed)
             self._update_underline_colors()
@@ -298,15 +330,34 @@ class ColorSettingsButton(Button):
             except RuntimeError:
                 return
 
-    def _show_preview(self):
-        """Preview без кражи фокуса — Up входит через extension_below."""
-        self.flyout.show_aligned(
-            self, "top-center", "bottom-center", toggle=False, grab_focus=False, register_nav_section=False, animation="none"
+    def _attach_flyout_layer(self) -> None:
+        attach_continuation_surface(
+            self.flyout,
+            self,
+            side="above",
+            enter_policy="optional",
+            on_enter=lambda: QApplication.focusWidget() is self,
+            opener=self,
         )
 
+    def _show_preview(self):
+        """Preview без кражи фокуса — Up входит через canonical DRILL_IN."""
+        self.flyout.show_aligned(
+            self, "top-center", "bottom-center", toggle=False, grab_focus=False, animation="none"
+        )
+        self._attach_flyout_layer()
+
     def _show_interactive(self):
-        """Enter/Click — с захватом фокуса, _nearest_focus выберет ближайший к якорю."""
+        """Enter/Click — с захватом фокуса у первого действия."""
         self.flyout.show_aligned(self, "top-center", "bottom-center", toggle=False, animation="none")
+        self._attach_flyout_layer()
+
+    def activate(self) -> None:
+        """Canonical ACTIVATION (Enter/Space): open the interactive options flyout."""
+        self.flyout.update_state()
+        if self.flyout.has_visible_actions():
+            self._show_interactive()
+            self.flyout.cancel_auto_hide()
 
     def enterEvent(self, event):
         super().enterEvent(event)
@@ -331,7 +382,6 @@ class ColorSettingsButton(Button):
 
     def focusInEvent(self, event):
         super().focusInEvent(event)
-        from PySide6.QtCore import Qt
         reason = getattr(event, "reason", lambda: None)()
         is_keyboard = reason not in (Qt.FocusReason.MouseFocusReason, Qt.FocusReason.MenuBarFocusReason)
         if is_keyboard and getattr(self, "_keyboard_focus", False):
@@ -340,29 +390,6 @@ class ColorSettingsButton(Button):
                 self._show_preview()
                 self.flyout.cancel_auto_hide()
 
-    def keyPressEvent(self, event):
-        from PySide6.QtCore import Qt
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.flyout.update_state()
-            if self.flyout.has_visible_actions():
-                self._show_interactive()
-                self.flyout.cancel_auto_hide()
-                event.accept()
-                return
-        if event.key() == Qt.Key.Key_Escape and self.flyout.isVisible():
-            self.flyout.hide()
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
         self.elementHoverEnded.emit()
-        try:
-            from PySide6.QtWidgets import QApplication
-            new_focus = QApplication.focusWidget()
-            if new_focus is not None and self.flyout is not None and self.flyout.isAncestorOf(new_focus):
-                return
-        except Exception:
-            pass
-        self.flyout.schedule_auto_hide(AppConstants.TRANSIENT_AUTO_HIDE_DELAY_MS)

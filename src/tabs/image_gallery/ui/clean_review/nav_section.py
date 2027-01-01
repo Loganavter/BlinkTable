@@ -69,7 +69,7 @@ def layer_regions(overlay):
         strip_row = getattr(overlay, "_strip_row", None)
         action_bar = getattr(overlay, "_action_bar", None)
 
-        def _close_caret(key: int) -> bool:
+        def _close_selection_key(key: int) -> bool:
             key_int = int(key)
             if key_int not in (int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)):
                 return False
@@ -88,8 +88,8 @@ def layer_regions(overlay):
                 [
                     NavigationControl(
                         close_btn,
-                        capabilities={ControlCapability.CARET},
-                        on_caret=_close_caret,
+                        capabilities={ControlCapability.SELECTION_CURSOR},
+                        on_caret=_close_selection_key,
                     )
                 ]
             )
@@ -112,8 +112,6 @@ def layer_regions(overlay):
             edges={
                 "up": "wrap",
                 "down": "wrap",
-                "left": "consume",
-                "right": "consume",
             },
         ).to_navigation_region(),
     )

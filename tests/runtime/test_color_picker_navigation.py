@@ -687,6 +687,36 @@ def test_escape_reverts_to_the_value_captured_on_entering_edit_mode(
         dialog.deleteLater()
 
 
+def test_sv_edit_focus_out_reverts_through_canonical_value_edit(
+    qapp, store, host
+):
+    """Focus leaving an active edit cancels VALUE_EDIT (revert, not commit)."""
+    dialog = _make_dialog(qapp, store, host)
+    try:
+        sv = dialog._sv
+        _settled_color(dialog, qapp)
+        _focus_sv(dialog, qapp)
+        entry_state = _sv_state(sv)
+
+        QTest.keyClick(sv, Qt.Key.Key_Return)
+        qapp.processEvents()
+        assert sv.is_editing() is True
+        QTest.keyClick(sv, Qt.Key.Key_D)
+        qapp.processEvents()
+        assert _sv_state(sv) != entry_state
+
+        dialog._hue_slider.setFocus(Qt.FocusReason.OtherFocusReason)
+        qapp.processEvents()
+
+        assert sv.is_editing() is False
+        assert _sv_state(sv) == pytest.approx(entry_state), (
+            "focus loss must revert the edited value through cancel_value_edit"
+        )
+        assert dialog.isVisible()
+    finally:
+        dialog.deleteLater()
+
+
 def test_keyboard_focus_paints_the_shared_ring_and_mouse_focus_does_not(
     qapp, store, host, monkeypatch
 ):

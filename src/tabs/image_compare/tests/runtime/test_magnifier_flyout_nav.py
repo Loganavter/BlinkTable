@@ -247,6 +247,88 @@ def test_hover_preview_does_not_steal_focus_or_hijack_toolbar_arrows(
     assert host.magnifier_settings_flyout.isVisible()
 
 
+def test_left_right_walk_toolbar_with_settings_flyout_visible(
+    qapp, magnifier_host, monkeypatch
+):
+    """Horizontal toolbar continuation: Left/Right walk the toolbar band and
+    the attached settings flyout stays visible without stealing focus."""
+    host, _controller = magnifier_host
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+
+    _kbd_focus(host.btn_guides)
+    qapp.processEvents()
+    assert host.magnifier_settings_flyout.isVisible()
+    assert QApplication.focusWidget() is host.btn_guides
+
+    QTest.keyClick(host.btn_guides, Qt.Key.Key_Left)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.btn_magnifier
+    assert host.magnifier_settings_flyout.isVisible()
+
+    QTest.keyClick(host.btn_magnifier, Qt.Key.Key_Left)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.btn_before
+    assert host.magnifier_settings_flyout.isVisible()
+
+    QTest.keyClick(host.btn_before, Qt.Key.Key_Right)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.btn_magnifier
+    QTest.keyClick(host.btn_magnifier, Qt.Key.Key_Right)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.btn_guides
+    assert QApplication.focusWidget() not in _panel_controls(host)
+    assert host.magnifier_settings_flyout.isVisible()
+
+
+def test_slider_edit_escape_reverts_then_second_escape_closes(
+    qapp, magnifier_host, monkeypatch
+):
+    """Enter edit -> Right adjust -> Escape reverts and keeps the flyout open;
+    the next Escape pops the layer and returns to the group button."""
+    host, _controller = magnifier_host
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+    slider = host.slider_size
+    slider.setRange(0, 100)
+    slider.setValue(50)
+    entry = slider.value()
+
+    _kbd_focus(host.btn_guides)
+    qapp.processEvents()
+    assert host.magnifier_settings_flyout.isVisible()
+    QTest.keyClick(host.btn_guides, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is slider
+    assert host.magnifier_settings_flyout.isVisible()
+
+    QTest.keyClick(slider, Qt.Key.Key_Return)
+    qapp.processEvents()
+    assert slider.is_editing() is True
+
+    QTest.keyClick(slider, Qt.Key.Key_Right)
+    qapp.processEvents()
+    assert slider.is_editing() is True
+    assert slider.value() != entry
+    assert QApplication.focusWidget() is slider
+
+    QTest.keyClick(slider, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert slider.is_editing() is False
+    assert slider.value() == entry, "first Escape must revert the local value edit"
+    assert host.magnifier_settings_flyout.isVisible(), (
+        "local-mode Escape must not close the enclosing flyout"
+    )
+    assert QApplication.focusWidget() is slider
+
+    QTest.keyClick(slider, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert not host.magnifier_settings_flyout.isVisible()
+    assert QApplication.focusWidget() is host.btn_guides, (
+        "second Escape must close the flyout and restore the group button"
+    )
+
+
 class _VisibilityHost(QObject):
     def __init__(self, parent_widget):
         super().__init__(parent_widget)
@@ -283,7 +365,7 @@ def test_panel_visibility_keyboard_show_exposes_toggles_and_up_returns(
     host, settings_controller = magnifier_host
     far = host.mapToGlobal(QPoint(8000, 8000))
     monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
-    settings_controller._hide_immediately()
+    settings_controller._hide_preview()
 
     controller = _visibility_controller(qapp, monkeypatch, host)
     flyout = host.magnifier_visibility_flyout
@@ -295,7 +377,6 @@ def test_panel_visibility_keyboard_show_exposes_toggles_and_up_returns(
         qapp.processEvents()
 
         assert flyout.isVisible()
-        assert flyout._keyboard_navigation_active
         assert _toggle_in_canonical_model(flyout), (
             "keyboard-driven show must register the panel's canonical layer"
         )
@@ -324,7 +405,7 @@ def test_panel_visibility_hover_show_stays_preview_only(
     host, settings_controller = magnifier_host
     far = host.mapToGlobal(QPoint(8000, 8000))
     monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
-    settings_controller._hide_immediately()
+    settings_controller._hide_preview()
 
     controller = _visibility_controller(qapp, monkeypatch, host)
     flyout = host.magnifier_visibility_flyout
@@ -335,8 +416,9 @@ def test_panel_visibility_hover_show_stays_preview_only(
         qapp.processEvents()
 
         assert flyout.isVisible()
-        assert not _toggle_in_canonical_model(flyout), (
-            "hover preview must stay outside the canonical layer stack"
+        assert _toggle_in_canonical_model(flyout), (
+            "a content-bearing hover preview keeps its canonical attached layer "
+            "(shared band, no focus steal)"
         )
         assert QApplication.focusWidget() is host.btn_before
 

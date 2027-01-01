@@ -2,8 +2,9 @@
 
 The grid's live cards and series headers are published as visual row bands on
 the main window's base surface.  The toolkit manager owns row walking,
-Home/End (through a declared caret callback for exact first/last card) and
-cross-region hand-off to the tab toolbar above and whatever is below.
+Home/End (declared keys for exact first/last card) and cross-region hand-off
+to the tab toolbar above and whatever is below; the scroll pane is a local
+``SELECTION_CURSOR`` hook that lands on the first/last card.
 """
 
 from __future__ import annotations
@@ -17,24 +18,23 @@ from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus, group_vi
 __all__ = ["declare_grid_navigation", "grid_navigation_rows"]
 
 
-def _home_end_control(view, widget) -> NavigationControl:
-    def _caret(key: int) -> bool:
-        key_int = int(key)
-        if key_int == int(Qt.Key.Key_Home):
-            return bool(view.focus_first_card())
-        if key_int == int(Qt.Key.Key_End):
-            return bool(view.focus_last_card())
-        return False
+def _card_key_control(view, widget) -> NavigationControl:
+    def _home_end(key: int) -> None:
+        if int(key) == int(Qt.Key.Key_Home):
+            view.focus_first_card()
+        elif int(key) == int(Qt.Key.Key_End):
+            view.focus_last_card()
 
     return NavigationControl(
         widget,
-        capabilities={ControlCapability.CARET},
-        on_caret=_caret,
+        capabilities={ControlCapability.DECLARED_KEYS},
+        idle_keys=frozenset({int(Qt.Key.Key_Home), int(Qt.Key.Key_End)}),
+        on_idle_key=_home_end,
     )
 
 
-def _scroll_caret_control(view, scroll):
-    def _caret(key: int) -> bool:
+def _scroll_selection_control(view, scroll):
+    def _selection_key(key: int) -> bool:
         key_int = int(key)
         if key_int == int(Qt.Key.Key_Up):
             return bool(view.focus_first_card())
@@ -44,8 +44,8 @@ def _scroll_caret_control(view, scroll):
 
     return NavigationControl(
         scroll,
-        capabilities={ControlCapability.CARET},
-        on_caret=_caret,
+        capabilities={ControlCapability.SELECTION_CURSOR},
+        on_caret=_selection_key,
     )
 
 
@@ -62,7 +62,7 @@ def grid_navigation_rows(view):
         # Bootstrap row: first card or header even before layout settles.
         fallback = cards[:1] or headers[:1]
         rows = [[fallback[0]]] if fallback else []
-    return [[_home_end_control(view, w) for w in row] for row in rows]
+    return [[_card_key_control(view, w) for w in row] for row in rows]
 
 
 def declare_grid_navigation(view, *, root=None):
@@ -87,13 +87,7 @@ def declare_grid_navigation(view, *, root=None):
             NavRegion(
                 id="image-gallery-grid-scroll",
                 owner=scroll,
-                rows=lambda: [[_scroll_caret_control(view, scroll)]],
-                edges={
-                    "up": "consume",
-                    "down": "consume",
-                    "left": "consume",
-                    "right": "consume",
-                },
+                rows=lambda: [[_scroll_selection_control(view, scroll)]],
             ),
         )
     view._nav_scroll_section = scroll_handle

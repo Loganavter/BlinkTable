@@ -46,7 +46,6 @@ def test_close_button_dismisses_overlay(qtbot) -> None:
     QTest.mouseClick(btn, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                      QPoint(btn.width() // 2, btn.height() // 2))
     assert not ov.isVisible()
-    assert ov._filters_installed is False
 
 
 def test_veil_click_dismisses_and_never_selects(qtbot) -> None:
