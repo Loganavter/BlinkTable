@@ -2,29 +2,23 @@
 
 Title bar, tab strip and session picker are canonical ``NavRegion`` entries
 of the main window's base navigation surface.  The toolkit
-``NavigationManager`` routes keys between regions by geometry; this module
-only publishes the region data and a few focus helpers used by the shell and
-tests.
+``NavigationManager`` routes keys between regions by geometry and the strict
+directional band; this module publishes the region data only.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.managers import (
     ControlCapability,
     NavRegion,
     NavigationControl,
-    NavigationManager,
 )
 
 __all__ = [
     "register_picker_page_surface",
     "register_tab_strip_surface",
-    "TabStripSection",
-    "tab_strip_focus_first",
-    "tab_strip_focus_last",
 ]
 
 
@@ -41,10 +35,7 @@ def register_tab_strip_surface(tab_strip: QWidget, *, root: QWidget):
             row.append(
                 NavigationControl(
                     tab_bar,
-                    capabilities={
-                        ControlCapability.ACTIVATION,
-                        ControlCapability.CARET,
-                    },
+                    capabilities={ControlCapability.ACTIVATION},
                     on_activate=getattr(tab_bar, "activate", None),
                 )
             )
@@ -77,12 +68,6 @@ def register_picker_page_surface(page: QWidget, *, root: QWidget):
         id="session-picker",
         owner=page,
         rows=_create_rows,
-        edges={
-            "left": "consume",
-            "right": "consume",
-            "up": "consume",
-            "down": "session-recent-header",
-        },
     )
     create_handle = declare_surface_region(root, create_region)
 
@@ -102,48 +87,16 @@ def register_picker_page_surface(page: QWidget, *, root: QWidget):
             )
             if b is not None and b.isVisible()
         ]
-        controls = []
-        for button in buttons:
-            def _caret(key: int, _button=button) -> bool:
-                key_int = int(key)
-                if key_int == int(Qt.Key.Key_Up):
-                    fn = getattr(page, "focus_last_create_card", None)
-                    return bool(fn()) if callable(fn) else False
-                if key_int == int(Qt.Key.Key_Down):
-                    target = None
-                    try:
-                        live = items._ordered_live_cards() if items is not None else []
-                        target = live[0][1] if live else None
-                    except Exception:
-                        target = None
-                    if target is None:
-                        return False
-                    try:
-                        target.setFocus(NavigationManager.get_instance().current_focus_reason())
-                        return True
-                    except Exception:
-                        return False
-                return False
-
-            controls.append(
-                NavigationControl(
-                    button,
-                    capabilities={ControlCapability.CARET},
-                    on_caret=_caret,
-                )
-            )
-        return [controls] if controls else []
+        return [[NavigationControl(button) for button in buttons]] if buttons else []
 
     header_region = NavRegion(
         id="session-recent-header",
         owner=header,
         rows=_header_controls,
-        edges={
-            "left": "consume",
-            "right": "consume",
-            "up": "session-picker",
-            "down": "session-recent-items",
-        },
+        # The header controls sit right-aligned while grid cards start at the
+        # left margin; geometry alone cannot reach any card below at narrow
+        # widths, so the region id enters the shelf's first row.
+        edges={"down": "session-recent-items"},
     )
     declare_surface_region(root, header_region)
 
@@ -168,78 +121,9 @@ def register_picker_page_surface(page: QWidget, *, root: QWidget):
         id="session-recent-items",
         owner=items,
         rows=_recent_rows,
-        edges={
-            "left": "consume",
-            "right": "consume",
-            "up": "session-recent-header",
-            "down": "consume",
-        },
+        # Left-column cards do not overlap the right-aligned header controls,
+        # so Up must enter the header region explicitly.
+        edges={"up": "session-recent-header"},
     )
     declare_surface_region(root, items_region)
     return create_handle
-
-
-def tab_strip_focus_first(tab_strip: QWidget, ref_x: float | None = None, *, reason: Qt.FocusReason) -> bool:
-    """Focus the tab bar (nearest tab cursor) or the add button."""
-    tab_bar = getattr(tab_strip, "tab_bar", None)
-    add_btn = getattr(tab_strip, "add_button", None)
-    add_visible = add_btn is not None and add_btn.isVisible()
-    if tab_bar is None:
-        if add_visible:
-            add_btn.setFocus(reason)
-            return True
-        return False
-    if ref_x is not None and add_visible:
-        try:
-            tab_bar_x = tab_bar.mapToGlobal(tab_bar.rect().center()).x()
-            add_x = add_btn.mapToGlobal(add_btn.rect().center()).x()
-            if abs(add_x - ref_x) < abs(tab_bar_x - ref_x):
-                add_btn.setFocus(reason)
-                return True
-        except Exception:
-            pass
-    if ref_x is not None:
-        try:
-            count = len(getattr(tab_bar, "_tabs", None) or [])
-            if count:
-                local_x = tab_bar.mapFromGlobal(QPoint(int(ref_x), 0)).x()
-                idx = tab_bar.tabAt(QPoint(int(local_x), tab_bar.height() // 2))
-                if idx < 0:
-                    idx = 0 if local_x < 0 else count - 1
-                tab_bar._focused_index = idx
-                tab_bar._ensure_visible(idx)
-                tab_bar.update()
-        except Exception:
-            pass
-    try:
-        tab_bar.setFocus(reason)
-        return True
-    except Exception:
-        if add_visible:
-            add_btn.setFocus(reason)
-            return True
-        return False
-
-
-def tab_strip_focus_last(tab_strip: QWidget, ref_x: float | None = None, *, reason: Qt.FocusReason) -> bool:
-    """Entering the strip from below lands on the add button or nearest tab."""
-    if ref_x is not None:
-        return tab_strip_focus_first(tab_strip, ref_x, reason=reason)
-    add_btn = getattr(tab_strip, "add_button", None)
-    if add_btn is not None and add_btn.isVisible():
-        add_btn.setFocus(reason)
-        return True
-    return tab_strip_focus_first(tab_strip, None, reason=reason)
-
-
-class TabStripSection:
-    """Focus-placement helper for the workspace tab strip (no key routing)."""
-
-    def __init__(self, tab_strip: QWidget) -> None:
-        self._tab_strip = tab_strip
-
-    def focus_first(self, ref_x: float | None = None, *, reason: Qt.FocusReason) -> bool:
-        return tab_strip_focus_first(self._tab_strip, ref_x, reason=reason)
-
-    def focus_last(self, ref_x: float | None = None, *, reason: Qt.FocusReason) -> bool:
-        return tab_strip_focus_last(self._tab_strip, ref_x, reason=reason)

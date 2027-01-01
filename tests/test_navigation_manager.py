@@ -57,7 +57,7 @@ class _IdleCell(_Cell):
 
 declare_control_capabilities(
     _IdleCell,
-    capabilities={ControlCapability.IDLE_ARROWS},
+    capabilities={ControlCapability.DECLARED_KEYS},
     idle_keys={Qt.Key.Key_Left},
 )
 
@@ -450,12 +450,12 @@ class TestClickToArrowRealign:
                     [
                         NavigationControl(
                             idle,
-                            capabilities={ControlCapability.IDLE_ARROWS},
+                            capabilities={ControlCapability.DECLARED_KEYS},
                             idle_keys={Qt.Key.Key_Left},
                             on_idle_key=lambda key: idle_events.append(int(key)),
                         ),
                         NavigationControl(value, capabilities={ControlCapability.VALUE_EDIT}),
-                        NavigationControl(caret, capabilities={ControlCapability.CARET}),
+                        NavigationControl(caret, capabilities={ControlCapability.TEXT_CARET}),
                     ],
                     [NavigationControl(click_only)],
                 ],

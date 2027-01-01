@@ -276,13 +276,6 @@ class SessionPickerWidget(ThemedWidget, QWidget):
             # First paint: no filesystem work (see refresh.verify_disk_now).
             self._recent_panel.refresh(verify_disk=False)
             self._recent_panel.recover_opaque_surface()
-            # Up/Left past the first recent item → header controls.
-            # Up/Left past the first header control → create cards (not back
-            # to header — that would cycle). Return False to let the event
-            # propagate up to create cards.
-            self._recent_panel.set_keyboard_handoff(
-                lambda col: self._recent_panel.focus_header_control_near(col)
-            )
 
         translatable_callback(
             self, lambda _lang: self._retranslate(), defer_when_hidden=True
@@ -602,16 +595,3 @@ class SessionPickerWidget(ThemedWidget, QWidget):
             session_type,
             closing_session_id=picker_session.id if picker_session is not None else None,
         )
-
-    # ------------------------------------------------------------------
-    # Navigation
-    # ------------------------------------------------------------------
-
-    def focus_last_create_card(self) -> bool:
-        """Focus the last create-card.  Called by child widgets (e.g. the
-        recent shelf header bar) for internal section handoff."""
-        cards = self._card_entries()
-        if cards:
-            cards[-1][1].setFocus(Qt.FocusReason.OtherFocusReason)
-            return True
-        return False

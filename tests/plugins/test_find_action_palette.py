@@ -121,12 +121,25 @@ def test_find_action_dialog_is_non_modal_window(qtbot):
     qtbot.addWidget(dialog2)
     dialog2.show()
     qtbot.waitExposed(dialog2)
+    dialog2.activateWindow()
+    from PySide6.QtWidgets import QApplication
+
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is dialog2._search, timeout=2000)
     assert dialog2._current_index == 0
+    assert QApplication.focusWidget() is dialog2._search
     qtbot.keyClick(dialog2._search, Qt.Key.Key_Down)
-    assert dialog2._current_index == 1
-    qtbot.keyClick(dialog2._search, Qt.Key.Key_Up)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog2._rows[0]
     assert dialog2._current_index == 0
-    qtbot.keyClick(dialog2._search, Qt.Key.Key_Return)
+    qtbot.keyClick(dialog2._rows[0], Qt.Key.Key_Down)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog2._rows[1]
+    assert dialog2._current_index == 1
+    qtbot.keyClick(dialog2._rows[1], Qt.Key.Key_Up)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog2._rows[0]
+    assert dialog2._current_index == 0
+    qtbot.keyClick(dialog2._rows[0], Qt.Key.Key_Return)
     qtbot.waitUntil(lambda: ran == ["run"], timeout=1000)
     assert not dialog2.isVisible()
 
@@ -163,6 +176,8 @@ def test_find_action_dialog_lists_filters_and_runs(qtbot):
 
     dialog = FindActionDialog(None, query="")
     qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
     assert isinstance(dialog._scroll, SurfaceScrollArea)
     assert {a.action_id for a in dialog._actions} == {
         "platform.settings",
@@ -248,7 +263,9 @@ def test_find_action_dialog_empty_state(qtbot):
     assert dialog._rows == []
 
 
-def test_find_action_dialog_arrow_keys_move_selection(qtbot):
+def test_find_action_dialog_arrow_keys_move_focus(qtbot):
+    from PySide6.QtWidgets import QApplication
+
     reset_action_registry_for_tests()
     registry = get_action_registry()
     registry.register(
@@ -269,11 +286,83 @@ def test_find_action_dialog_arrow_keys_move_selection(qtbot):
     qtbot.addWidget(dialog)
     dialog.show()
     qtbot.waitExposed(dialog)
+    dialog.activateWindow()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is dialog._search, timeout=2000)
     assert dialog._current_index == 0
+    assert QApplication.focusWidget() is dialog._search
     qtbot.keyClick(dialog._search, Qt.Key.Key_Down)
-    assert dialog._current_index == 1
-    qtbot.keyClick(dialog._search, Qt.Key.Key_Up)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog._rows[0]
+    assert getattr(dialog._rows[0], "_keyboard_focus", False) is True
     assert dialog._current_index == 0
+    assert dialog._rows[0].is_current
+    qtbot.keyClick(dialog._rows[0], Qt.Key.Key_Down)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog._rows[1]
+    assert dialog._current_index == 1
+    assert dialog._rows[1].is_current
+    assert not dialog._rows[0].is_current
+    qtbot.keyClick(dialog._rows[1], Qt.Key.Key_Up)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog._rows[0]
+    assert dialog._current_index == 0
+    qtbot.keyClick(dialog._rows[0], Qt.Key.Key_Up)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog._search
+    assert dialog._current_index == 0
+
+
+def test_find_action_focus_walk_activates_focused_row_and_escape_closes(qtbot):
+    from PySide6.QtWidgets import QApplication
+
+    reset_action_registry_for_tests()
+    registry = get_action_registry()
+    ran: list[str] = []
+    registry.register(
+        ActionDescriptor(
+            action_id="a.first",
+            label_key="menu.settings",
+            run=lambda: ran.append("first"),
+        )
+    )
+    registry.register(
+        ActionDescriptor(
+            action_id="b.second",
+            label_key="menu.show_help",
+            run=lambda: ran.append("second"),
+        )
+    )
+    dialog = FindActionDialog(None, query="")
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    dialog.activateWindow()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is dialog._search, timeout=2000)
+    assert QApplication.focusWidget() is dialog._search
+    qtbot.keyClick(dialog._search, Qt.Key.Key_Down)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog._rows[0]
+    assert getattr(dialog._rows[0], "_keyboard_focus", False) is True
+    qtbot.keyClick(dialog._rows[0], Qt.Key.Key_Down)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog._rows[1]
+    qtbot.keyClick(dialog._rows[1], Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: ran == ["second"], timeout=2000)
+    assert not dialog.isVisible()
+
+    dialog2 = FindActionDialog(None, query="")
+    qtbot.addWidget(dialog2)
+    dialog2.show()
+    qtbot.waitExposed(dialog2)
+    dialog2.activateWindow()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is dialog2._search, timeout=2000)
+    assert QApplication.focusWidget() is dialog2._search
+    qtbot.keyClick(dialog2._search, Qt.Key.Key_Down)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog2._rows[0]
+    qtbot.keyClick(dialog2._rows[0], Qt.Key.Key_Escape)
+    qtbot.waitUntil(lambda: not dialog2.isVisible(), timeout=2000)
+    assert ran == ["second"]
 
 
 def test_find_action_typeahead_focuses_search(qtbot):
@@ -296,6 +385,41 @@ def test_find_action_typeahead_focuses_search(qtbot):
 
     qtbot.keyClick(dialog, Qt.Key.Key_H)
     assert dialog.focusWidget() is dialog._search
+    assert dialog._search.text() == "h"
+
+
+def test_find_action_typeahead_from_focused_result_row(qtbot):
+    """Typing while a result row holds focus jumps into the search field."""
+    from PySide6.QtWidgets import QApplication
+
+    reset_action_registry_for_tests()
+    registry = get_action_registry()
+    registry.register(
+        ActionDescriptor(
+            action_id="a.first",
+            label_key="menu.settings",
+            run=lambda: None,
+        )
+    )
+    registry.register(
+        ActionDescriptor(
+            action_id="b.second",
+            label_key="menu.show_help",
+            run=lambda: None,
+        )
+    )
+    dialog = FindActionDialog(None, query="")
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    dialog.activateWindow()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is dialog._search, timeout=2000)
+    qtbot.keyClick(dialog._search, Qt.Key.Key_Down)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog._rows[0]
+    qtbot.keyClick(dialog._rows[0], Qt.Key.Key_H)
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is dialog._search
     assert dialog._search.text() == "h"
 
 
@@ -394,6 +518,8 @@ def test_find_action_shift_enter_reveals(qtbot, monkeypatch):
 
     dialog = FindActionDialog(None, query="")
     qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
     assert dialog._current_index == 0
     qtbot.keyClick(
         dialog._search,
@@ -428,6 +554,8 @@ def test_find_action_ctrl_enter_learns_more(qtbot, monkeypatch):
 
     dialog = FindActionDialog(None, query="")
     qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
     assert dialog._rows[0].has_learn_more
     qtbot.keyClick(
         dialog._search,

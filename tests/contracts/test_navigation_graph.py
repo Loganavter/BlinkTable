@@ -132,51 +132,64 @@ def test_tab_strip_entry_lands_without_switching_tab(qapp):
     active tab is activation and must require Enter/Space, the same contract
     ``test_tab_strip_left_right_requires_enter`` pins for Left/Right.
 
-    ``TabStripSection.focus_first``/``focus_last`` are the entry points for
-    every cross-section hand-off into the strip (Down from the title bar, Up
-    from the session picker, ``focus_last`` after a tab closes).  They used to
-    run ``setCurrentIndex()`` on the nearest tab, so merely *arriving* switched
-    the active workspace session with no Enter — ``currentChanged`` fires and
-    the app switches sessions from it.
+    The strip is a canonical region on its window's base surface; Down from a
+    control above lands on the strip without running ``setCurrentIndex()`` or
+    switching the active workspace session, and the add button stays inert on
+    arrows.
     """
-    from core.navigation_sections import TabStripSection
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
+
+    from core.nav_surfaces import undeclare_all_for_root
+    from core.navigation_sections import register_tab_strip_surface
     from ui.icon_manager import AppIcon
     from ui.widgets.workspace_tab_strip import WorkspaceTabStrip
 
+    host = QWidget()
+    host.resize(700, 200)
+    layout = QVBoxLayout(host)
+    above = QPushButton("above", host)
+    above.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
     strip = WorkspaceTabStrip(add_icon=AppIcon.ADD, close_icon=AppIcon.CLOSE)
     for title in ("A", "B", "C"):
         strip.addTab(title)
     strip.setCurrentIndex(0)
-    strip.resize(700, strip.sizeHint().height())
-    strip.show()
+    layout.addWidget(above)
+    layout.addWidget(strip)
+    host.show()
     qapp.processEvents()
 
     switched: list[int] = []
     strip.currentChanged.connect(switched.append)
-
-    # ref_x over the *second* tab — what Up-from-picker / Down-from-title-bar
-    # hand over (the nearest-tab branch of ``_focus_nearest``).
-    ref_x = strip.tab_bar.mapToGlobal(strip.tab_bar.tabRect(1).center()).x()
-    section = TabStripSection(strip)
-    for entry in (section.focus_last, section.focus_first):
-        assert entry(ref_x=ref_x, reason=Qt.FocusReason.OtherFocusReason) is True
-
-    assert switched == [], (
-        "focusing the tab strip switched the active tab; activation must "
-        "require Enter/Space"
-    )
-    assert strip.currentIndex() == 0
-    # …but the keyboard cursor still lands on the nearest tab (the ring).
-    assert strip.tab_bar._focused_index == 1
-    # And the add button the report named stays inert on focus + arrows.
-    add_fired: list[int] = []
-    strip.addRequested.connect(add_fired.append)
-    assert section.focus_last(reason=Qt.FocusReason.OtherFocusReason) is True
-    assert QApplication.focusWidget() is strip.add_button
-    for key in (Qt.Key.Key_Down, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Left):
-        strip.add_button.setFocus(Qt.FocusReason.OtherFocusReason)
-        strip.add_button.keyPressEvent(
-            QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+    register_tab_strip_surface(strip, root=host)
+    try:
+        above.setFocus(Qt.FocusReason.OtherFocusReason)
+        qapp.processEvents()
+        assert QApplication.focusWidget() is above
+        QTest.keyClick(above, Qt.Key.Key_Down)
+        qapp.processEvents()
+        focused = QApplication.focusWidget()
+        assert focused in (strip.tab_bar, strip.add_button), focused
+        assert switched == [], (
+            "focusing the tab strip switched the active tab; activation must "
+            "require Enter/Space"
         )
-    assert add_fired == []
-    strip.hide()
+        assert strip.currentIndex() == 0
+
+        # And the add button the report named stays inert on focus + arrows.
+        add_fired: list[int] = []
+        strip.addRequested.connect(add_fired.append)
+        strip.add_button.setFocus(Qt.FocusReason.OtherFocusReason)
+        qapp.processEvents()
+        assert QApplication.focusWidget() is strip.add_button
+        for key in (Qt.Key.Key_Down, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Left):
+            strip.add_button.setFocus(Qt.FocusReason.OtherFocusReason)
+            strip.add_button.keyPressEvent(
+                QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
+            )
+        assert add_fired == []
+    finally:
+        undeclare_all_for_root(host)
+        host.close()
+        host.deleteLater()
+        qapp.processEvents()

@@ -247,7 +247,7 @@ def test_explicit_and_control_members_preserved(qtbot):
     escaped = []
     control_a = NavigationControl(
         a,
-        capabilities={ControlCapability.CARET},
+        capabilities={ControlCapability.TEXT_CARET},
         on_escape=lambda: escaped.append("a") or True,
     )
     control_b = NavigationControl(b)
