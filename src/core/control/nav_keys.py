@@ -49,6 +49,49 @@ from .elements.resolve import focus_target, key_target, resolve_element
 from .nav_state import element_map, focus_widget, nav_manager, owner_of, widget_row
 
 
+def _alive(widget: Any) -> bool:
+    """True while *widget* is a live Qt object (shiboken validity guard)."""
+    if widget is None:
+        return False
+    try:
+        import shiboken6
+
+        return bool(shiboken6.isValid(widget))
+    except Exception:
+        return True
+
+
+def _surviving_focus(window: Any, app: Any = None) -> QWidget | None:
+    """Focus on *window*, or on the active/main window when *window* was destroyed.
+
+    A key can legitimately close and delete the window it was delivered to
+    (Escape closing a dialog with WA_DeleteOnClose); reading focus from the dead
+    window afterwards raised RuntimeError. Fall back to the still-live active
+    window and finally QApplication.focusWidget().
+    """
+    inst = app if app is not None else QApplication.instance()
+    active = None
+    if inst is not None:
+        try:
+            active = inst.activeWindow()
+        except Exception:
+            active = None
+    for candidate in (window, active):
+        if not isinstance(candidate, QWidget) or not _alive(candidate):
+            continue
+        try:
+            child = candidate.focusWidget()
+        except RuntimeError:
+            child = None
+        if isinstance(child, QWidget) and _alive(child):
+            return child
+    try:
+        focus = QApplication.focusWidget()
+    except Exception:
+        focus = None
+    return focus if isinstance(focus, QWidget) and _alive(focus) else None
+
+
 def _activate_window(app: Any, window: Any) -> bool:
     """Make the app believe *window* holds OS focus — what a user's key implies.
 
@@ -240,7 +283,7 @@ def _focus_anchor(
 def _snapshot(
     manager, elements: dict[int, Element], window: Any, *, accepted: bool = False
 ) -> dict[str, Any]:
-    focus = focus_widget(window)
+    focus = _surviving_focus(window)
     last = None
     try:
         last = manager.last_keyboard_focus() if manager is not None else None
@@ -248,9 +291,9 @@ def _snapshot(
         last = None
     return {
         "focus": focus,
-        "focus_row": widget_row(focus, elements, manager),
+        "focus_row": widget_row(focus, elements, manager) if _alive(focus) else None,
         "last_keyboard_focus": last,
-        "owner": owner_of(manager, focus),
+        "owner": owner_of(manager, focus) if _alive(focus) else None,
         "accepted": bool(accepted),
     }
 
@@ -321,13 +364,16 @@ def deliver_nav_keys(
             "no live widget to receive keys",
             "focus a window first (e.g. open a tab), then retry",
         )
+    anchor_row = widget_row(anchor, elements, manager) if _alive(anchor) else None
     steps: list[dict[str, Any]] = []
     for key, modifiers, label in sequence:
         before = _snapshot(manager, elements, window)
+        delivered_row = widget_row(anchor, elements, manager) if _alive(anchor) else None
         press = QKeyEvent(QEvent.Type.KeyPress, key, modifiers)
         try:
             QApplication.sendEvent(anchor, press)
-            QApplication.sendEvent(anchor, QKeyEvent(QEvent.Type.KeyRelease, key, modifiers))
+            if _alive(anchor):
+                QApplication.sendEvent(anchor, QKeyEvent(QEvent.Type.KeyRelease, key, modifiers))
         except Exception as exc:
             raise MethodError(
                 f"could not deliver {label!r}: {exc}",
@@ -346,27 +392,31 @@ def deliver_nav_keys(
         steps.append(
             {
                 "key": label,
-                "delivered_to": widget_row(anchor, elements, manager),
+                "delivered_to": delivered_row,
                 "handled": _verdict(before, after),
                 "accepted": after["accepted"],
                 "focus_before": before["focus_row"],
                 "focus_after": after["focus_row"],
                 "owner_before": before["owner"],
                 "owner_after": after["owner"],
+                "window_closed": not _alive(window),
             }
         )
+    window_alive = _alive(window)
+    focus = _surviving_focus(window, app)
     return {
         "source": "live",
         "keys": [label for _key, _mods, label in sequence],
         "count": len(sequence),
-        "anchor": widget_row(anchor, elements, manager),
+        "anchor": anchor_row,
         # Which window was driven, and why that one — a dialog-anchored key must
         # be readable as the dialog's, not silently the main window's.
-        "window": widget_row(window, elements, manager),
+        "window": widget_row(window, elements, manager) if window_alive else None,
         "window_source": window_source,
+        "closed": not window_alive,
         "activated": activated,
         "focus_is_ours": focused_by_us,
-        "focus_after": widget_row(focus_widget(window), elements, manager),
+        "focus_after": widget_row(focus, elements, manager) if _alive(focus) else None,
         "steps": steps,
     }
 
