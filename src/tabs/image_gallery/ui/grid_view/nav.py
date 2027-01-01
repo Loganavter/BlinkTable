@@ -467,10 +467,10 @@ def select_all_cards(view) -> bool:
 def forward_key_to_owner(view, event) -> bool:
     """Route *event* to the owner widget's triage key handler.
 
-    Space/Delete remove-from-view and Escape live in
-    ``triage_ui.handle_key`` (reached through ``ImageGalleryWidget
-    .keyPressEvent``); forwarding keeps one implementation of those
-    semantics instead of a second copy here.
+    Space/Delete remove-from-view live in ``triage_ui.handle_key`` (reached
+    through ``ImageGalleryWidget.keyPressEvent``); forwarding keeps one
+    implementation of those semantics instead of a second copy here. Escape
+    is owned canonically through the grid controls' declared ``on_escape``.
     """
     self = view
     owner = getattr(self, "_gallery_widget", None)

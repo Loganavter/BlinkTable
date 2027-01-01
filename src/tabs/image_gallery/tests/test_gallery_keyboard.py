@@ -1,11 +1,9 @@
 """Keyboard interaction on the gallery tab — grid AND list.
 
 Focus navigation, activation, context-menu key, Home/End and
-focus-survives-rebuild. Mirrors the working sibling
-``tabs.session_picker.recent.items_view`` (``navigate_focus`` /
-``activate_focused_card`` / ``_ensure_index_visible`` + focus-preserving
-recycle) — cards keep real Qt focus, the toolkit Button ring is the only
-focus model.
+focus-survives-rebuild. Mirrors the working sibling session-picker card grid
+(canonical focus rows + focus-preserving recycle) — cards keep real Qt focus,
+the toolkit Button ring is the only focus model.
 
 Red-before/green-after: before GalleryGridView owned its keyboard, a
 focused card was a dead end — arrows fell through to ``triage_ui.handle_key``
@@ -203,6 +201,42 @@ def test_focus_survives_removing_the_focused_card(qtbot) -> None:
     # The neighbour that slid into the freed slot keeps the ring (pool cards are
     # rotated by the rebuild, so compare against the post-rebuild lookup).
     assert focused is gv.card_for(items[3].path)
+
+
+def test_card_escape_clears_selection_through_canonical_on_escape(
+    qtbot, monkeypatch
+) -> None:
+    """Escape on a focused card is owned by the grid control's on_escape.
+
+    The raw ``_CardKeyFilter`` must not forward Escape to the widget's
+    ``keyPressEvent``/triage handler any more.
+    """
+    from tabs.image_gallery.ui.grid_view.nav_section import declare_grid_navigation
+    from tabs.image_gallery.use_cases import triage_ui
+    from core.nav_surfaces import undeclare
+
+    w, gv, items = _shown_widget_with_state(qtbot, 8)
+    declare_grid_navigation(gv)
+    try:
+        w.state.selected_paths = {items[0].path, items[1].path}
+        w.state.selected_order = [items[0].path, items[1].path]
+        card = gv.card_for(items[0].path)
+        assert card is not None
+        assert gv.focus_card(card)
+        raw_calls: list[object] = []
+        monkeypatch.setattr(
+            triage_ui,
+            "handle_key",
+            lambda owner, event: raw_calls.append(event) or None,
+        )
+        QTest.keyClick(card, Qt.Key.Key_Escape)
+        QTest.qWait(20)
+        assert not w.state.selected_paths, "Escape must clear the triage selection"
+        assert raw_calls == [], (
+            "Escape must not reach the raw triage key handler on a card"
+        )
+    finally:
+        undeclare(gv)
 
 
 def test_move_focus_at_top_edge_yields(qtbot) -> None:

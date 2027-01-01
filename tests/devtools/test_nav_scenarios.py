@@ -251,7 +251,6 @@ class _LiveCallDouble:
         self.context = "none"
         self.stage = "none"
         self.options_open = False
-        self.magnifier_index = 0
         self.option_index = 0
         self.option_label = "Nearest Neighbor"
         self.broken_ring = False
@@ -269,6 +268,32 @@ class _LiveCallDouble:
         self.close_picker_before_right = False
         self._right_closed_once = False
         self.pending_card_close = False
+        # Find Action state
+        self.fa_open = False
+        self.fa_query = ""
+        self.fa_focus = "search"
+        # Magnifier continuation state
+        self.mag_toolbar_index = 1
+        self.mag_flyout_open = False
+        self.panel_index = 0
+        self.slider_value = 50
+        self.slider_entry = 50
+        self.slider_editing = False
+        # Assembled shell recent-shelf state
+        self.shell_active = False
+        self.shell_stage = None
+        # Negative-control switches (falsifiability of the live checks)
+        self.find_action_no_focus_move = False
+        self.find_action_no_ring = False
+        self.find_action_drop_spaces = False
+        self.find_action_return_noop = False
+        self.find_action_escape_noop = False
+        self.magnifier_left_to_panel = False
+        self.magnifier_left_hides_flyout = False
+        self.slider_no_revert = False
+        self.slider_escape_closes_flyout = False
+        self.second_escape_keeps_flyout = False
+        self.shell_stuck_on_create = False
         self._layout_doc = json.loads(self.layout_path.read_text(encoding="utf-8"))
 
     def _apply_picker_visibility(self):
@@ -277,6 +302,13 @@ class _LiveCallDouble:
         def _visit(node):
             if node.get("object_name") == "SessionPickerPage":
                 node["visible"] = self.picker_open
+            if node.get("object_name") == "ic.slider-size":
+                node["range"] = {"value": self.slider_value, "min": 0, "max": 100}
+                node["has_focus"] = bool(
+                    self.mag_flyout_open
+                    and self.context == "magnifier_panel"
+                    and self.panel_index == 0
+                )
             for child in node.get("children") or []:
                 _visit(child)
 
@@ -313,6 +345,7 @@ class _LiveCallDouble:
             "widget": "Button",
             "label": label,
             "owned_by_section": "session-picker",
+            "owned_by_layer": "base",
             "keyboard_ring": not self.broken_ring,
             "screen_rect": list(rect),
         }
@@ -349,20 +382,33 @@ class _LiveCallDouble:
         ))
         return candidates[0][0]
 
-    def _elements(self):
+    def _toolbar_row(self, index: int | None = None) -> dict:
         rows = [
-            {"id": "ic.canvas", "role": "canvas", "label": "", "screen_rect": [0, 150, 1000, 464]},
-            {
-                "id": "ic.mag",
-                "role": "button",
-                "label": "Toggle Magnifier",
-                "action_id": "image_compare.magnifier.enabled",
-                "screen_rect": [500, 96, 36, 36],
-            },
+            {"element_id": "ic.toolbar-prev", "widget": "Button", "label": "Image 1",
+             "owned_by_section": "image-compare", "owned_by_layer": "base",
+             "keyboard_ring": True, "screen_rect": [440, 96, 36, 36]},
+            {"element_id": "ic.mag", "widget": "Button", "label": "Toggle Magnifier",
+             "owned_by_section": "image-compare", "owned_by_layer": "base",
+             "keyboard_ring": True, "screen_rect": [500, 96, 36, 36]},
+            {"element_id": "ic.toolbar-next", "widget": "Button", "label": "Guides",
+             "owned_by_section": "image-compare", "owned_by_layer": "base",
+             "keyboard_ring": True, "screen_rect": [560, 96, 36, 36]},
         ]
-        if self.onboarding_clicks > 0:
-            rows.append({"id": "onb.start", "role": "button", "label": "Get Started"})
-        return rows
+        return dict(rows[self.mag_toolbar_index if index is None else index])
+
+    def _panel_row(self, index: int | None = None) -> dict:
+        rows = [
+            ("ic.slider-size", "ValueSlider", "", [450, 180, 160, 32]),
+            ("ic.slider-capture", "ValueSlider", "", [450, 214, 160, 32]),
+            ("ic.slider-speed", "ValueSlider", "", [450, 248, 160, 32]),
+            ("ic.interp", "ScrollableComboBox", "Nearest Neighbor", [450, 282, 160, 33]),
+        ]
+        element_id, widget, label, rect = rows[self.panel_index if index is None else index]
+        return {
+            "element_id": element_id, "widget": widget, "label": label,
+            "owned_by_section": "magnifier-settings", "owned_by_layer": "flyout",
+            "keyboard_ring": True, "screen_rect": list(rect),
+        }
 
     def _option_row(self, index: int, element_id: str):
         label = nav_scenarios.INTERPOLATION_OPTIONS[index]
@@ -375,6 +421,75 @@ class _LiveCallDouble:
             "screen_rect": [450, 240 + index * 34, 160, 32],
         }
 
+    def _fa_focus_row(self) -> dict:
+        if self.fa_focus == "search":
+            return {
+                "element_id": "fa.search", "widget": "CustomLineEdit",
+                "object_name": "palette-search", "label": self.fa_query,
+                "owned_by_section": "find-action", "owned_by_layer": "base",
+                "keyboard_ring": False, "screen_rect": [200, 100, 300, 30],
+            }
+        index = 1 if self.fa_focus == "row1" else 0
+        return {
+            "element_id": f"fa.row-{index}", "widget": "ActionPaletteRow",
+            "object_name": "", "label": f"Action {index}",
+            "owned_by_section": "find-action", "owned_by_layer": "base",
+            "keyboard_ring": not self.find_action_no_ring,
+            "screen_rect": [200, 150 + index * 48, 300, 44],
+        }
+
+    def _shell_row(self, stage: str | None = None) -> dict:
+        stage = self.shell_stage if stage is None else stage
+        if stage == "recent":
+            return {
+                "element_id": "sp.recent-0", "widget": "Button", "label": "recent0",
+                "owned_by_section": "session-recent-items", "owned_by_layer": "base",
+                "keyboard_ring": True, "screen_rect": [48, 500, 300, 120],
+            }
+        if stage == "header":
+            return {
+                "element_id": "sp.header-0", "widget": "Button", "label": "Date modified",
+                "owned_by_section": "session-recent-header", "owned_by_layer": "base",
+                "keyboard_ring": True, "screen_rect": [600, 420, 100, 28],
+            }
+        if stage == "tabstrip":
+            return {
+                "element_id": "sp.tabstrip", "widget": "Button",
+                "label": "Open Session Picker",
+                "owned_by_section": "tab-strip", "owned_by_layer": "base",
+                "keyboard_ring": True, "screen_rect": [600, 20, 140, 28],
+            }
+        if stage and stage.startswith("create-"):
+            index = int(stage.split("-", 1)[1])
+            return self._session_card_row(index)
+        return {}
+
+    def _elements(self):
+        rows = [
+            {"id": "ic.canvas", "role": "canvas", "label": "", "screen_rect": [0, 150, 1000, 464]},
+            {
+                "id": "ic.mag",
+                "role": "button",
+                "label": "Toggle Magnifier",
+                "action_id": "image_compare.magnifier.enabled",
+                "screen_rect": [500, 96, 36, 36],
+            },
+            {"id": "sp.recent-0", "role": "card", "label": "recent0", "screen_rect": [48, 500, 300, 120]},
+        ]
+        if self.onboarding_clicks > 0:
+            rows.append({"id": "onb.start", "role": "button", "label": "Get Started"})
+        return rows
+
+    def _close_find_action(self, after_row: dict | None = None) -> dict:
+        self.fa_open = False
+        self.fa_focus = "search"
+        after = after_row or {
+            "element_id": "main.window", "widget": "Window", "label": "",
+            "owned_by_section": None, "owned_by_layer": None,
+            "keyboard_ring": None, "screen_rect": [0, 0, 1000, 700],
+        }
+        return after
+
     def __call__(self, method: str, params: dict | None = None):
         params = dict(params or {})
         self.calls.append((method, params))
@@ -383,9 +498,16 @@ class _LiveCallDouble:
             self.context = "none"
             return {"launched": False, "reused": True}
         if method == "run_action":
-            if params.get("action_id") == "workspace.open_session_picker":
+            action_id = params.get("action_id")
+            if action_id == "platform.find_action":
+                self.fa_open = True
+                self.fa_query = ""
+                self.fa_focus = "search"
+            elif action_id == "workspace.open_session_picker":
                 self.stage = "session_picker"
                 self.context = "none"
+                self.shell_active = False
+                self.shell_stage = None
                 if self._picker_opened_once and not self.reopen_picker:
                     self.picker_open = False
                 else:
@@ -401,11 +523,23 @@ class _LiveCallDouble:
             rows = self._elements()
             self.element_roles.update(str(row.get("role")) for row in rows)
             return {"elements": rows, "total": len(rows)}
+        if method == "press_keys":
+            keys = str(params.get("keys") or "")
+            if self.fa_open:
+                tokens = keys.split()
+                text = "".join(" " if token.lower() == "space" else token for token in tokens)
+                if self.find_action_drop_spaces:
+                    text = text.replace(" ", "")
+                self.fa_query += text
+                self.fa_focus = "search"
+            return {"pressed": keys.split(), "count": len(keys.split()), "activated": False, "focus_is_ours": True}
         if method == "ui_click":
             target = params.get("id", "")
             if target == "onb.start":
                 self.onboarding_clicks = max(0, self.onboarding_clicks - 1)
             elif str(target).startswith("point:"):
+                self.shell_active = False
+                self.shell_stage = None
                 self.context = "canvas" if self.stage == "image_compare" else "session"
                 if self.context == "session":
                     x, y = (int(part) for part in str(target)[6:].split(",", 1))
@@ -420,27 +554,175 @@ class _LiveCallDouble:
                                           else {"element_id": "sp.page", "widget": "SessionPickerWidget"})
             return {"clicked": True, "id": target}
         if method == "ui_focus":
-            self.context = "magnifier"
-            self.magnifier_index = 0
-            return {"focused": True, "id": params.get("id")}
+            target = params.get("id")
+            if self.fa_open and target == "fa.search":
+                self.fa_focus = "search"
+                return {"focused": True, "id": target}
+            self.context = "magnifier_toolbar"
+            self.mag_toolbar_index = 1
+            self.mag_flyout_open = True
+            self.options_open = False
+            return {"focused": True, "id": target}
         if method == "ui_nav_state":
-            if self.options_open:
+            layers: list[dict] = []
+            if self.fa_open:
+                focus = self._fa_focus_row()
+                layers.append({
+                    "owner": "FindActionDialog", "visible": True,
+                    "regions": [{"id": "find-action"}],
+                })
+            elif self.shell_active and self.shell_stage:
+                focus = self._shell_row()
+            elif self.options_open:
                 focus = self._option_row(self.option_index, f"ic.option-{self.option_index}")
                 focus["element_id"] = f"ic.option-{self.option_index}"
+            elif self.context == "magnifier_panel":
+                focus = self._panel_row()
+            elif self.context == "magnifier_toolbar":
+                focus = self._toolbar_row()
             else:
                 focus = {}
-            return {"focus": focus, "modality": {"last_input_was_keyboard": True}}
+            if self.mag_flyout_open:
+                layers.append({
+                    "owner": "MagnifierSettingsFlyout", "visible": True,
+                    "regions": [{"id": "magnifier-settings"}],
+                })
+            return {"focus": focus, "layers": layers, "modality": {"last_input_was_keyboard": True}}
         if method == "nav_key":
             key = params.get("keys", "Down")
-            if key == "Escape":
-                self.options_open = False
-                if self.context == "options":
-                    self.context = "magnifier"
-                after = {
-                    "element_id": "ic.interp", "widget": "ScrollableComboBox",
-                    "label": "Nearest Neighbor", "owned_by_section": "magnifier-settings",
-                    "keyboard_ring": True, "screen_rect": [450, 300, 160, 33],
-                }
+            anchor = params.get("anchor")
+            if anchor == "sp.recent-0":
+                self.shell_active = True
+                self.shell_stage = "recent"
+            if self.shell_active:
+                before = self._shell_row()
+                if key == "Up":
+                    if self.shell_stage == "recent":
+                        self.shell_stage = "header"
+                    elif self.shell_stage == "header":
+                        self.shell_stage = f"create-{max(0, len(self._session_cards()) - 1)}"
+                    elif self.shell_stage and self.shell_stage.startswith("create-"):
+                        index = int(self.shell_stage.split("-", 1)[1])
+                        if self.shell_stuck_on_create and index == max(0, len(self._session_cards()) - 1):
+                            self.shell_stage = f"create-{index}"
+                        elif index <= 0:
+                            self.shell_stage = "tabstrip"
+                        else:
+                            self.shell_stage = f"create-{index - 1}"
+                after = self._shell_row()
+                return {"focus_after": after,
+                        "steps": [{"key": key, "focus_before": before, "focus_after": after}]}
+            if self.fa_open:
+                before = self._fa_focus_row()
+                if key == "Down":
+                    if not self.find_action_no_focus_move:
+                        if self.fa_focus == "search":
+                            self.fa_focus = "row0"
+                        else:
+                            self.fa_focus = "row1"
+                elif key == "Up":
+                    if not self.find_action_no_focus_move:
+                        self.fa_focus = "search" if self.fa_focus == "row0" else "row0"
+                elif key in ("Return", "Enter"):
+                    if not self.find_action_return_noop:
+                        after = self._close_find_action()
+                        return {"focus_after": after,
+                                "steps": [{"key": key, "focus_before": before, "focus_after": after}]}
+                elif key == "Escape":
+                    if not self.find_action_escape_noop:
+                        after = self._close_find_action()
+                        return {"focus_after": after,
+                                "steps": [{"key": key, "focus_before": before, "focus_after": after}]}
+                after = self._fa_focus_row()
+                return {"focus_after": after,
+                        "steps": [{"key": key, "focus_before": before, "focus_after": after}]}
+            if self.context == "magnifier_toolbar":
+                before = self._toolbar_row()
+                if key == "Left":
+                    if self.magnifier_left_to_panel:
+                        self.context = "magnifier_panel"
+                        self.panel_index = 0
+                    else:
+                        self.mag_toolbar_index = max(0, self.mag_toolbar_index - 1)
+                    if self.magnifier_left_hides_flyout:
+                        self.mag_flyout_open = False
+                    after = self._panel_row() if self.magnifier_left_to_panel else self._toolbar_row()
+                elif key == "Right":
+                    self.mag_toolbar_index = min(2, self.mag_toolbar_index + 1)
+                    after = self._toolbar_row()
+                elif key == "Down":
+                    self.context = "magnifier_panel"
+                    self.panel_index = 0
+                    self.slider_editing = False
+                    if not self.magnifier_left_hides_flyout:
+                        self.mag_flyout_open = True
+                    after = self._panel_row()
+                else:
+                    after = dict(before)
+                return {"focus_after": after,
+                        "steps": [{"key": key, "focus_before": before, "focus_after": after}]}
+            if self.context == "magnifier_panel":
+                before = self._panel_row()
+                if key in ("Enter", "Return") and self.panel_index == 3:
+                    self.options_open = True
+                    self.context = "options"
+                    self.option_index = 0
+                    after = self._option_row(0, "ic.option-0")
+                    return {"focus_after": after,
+                            "steps": [{"key": key, "focus_before": before, "focus_after": after}]}
+                if key in ("Enter", "Return") and self.panel_index == 0:
+                    self.slider_editing = True
+                    self.slider_entry = self.slider_value
+                    after = self._panel_row()
+                elif key == "Right" and self.panel_index == 0 and self.slider_editing:
+                    self.slider_value += 1
+                    after = self._panel_row()
+                elif key == "Down":
+                    self.panel_index = min(3, self.panel_index + 1)
+                    after = self._panel_row()
+                elif key == "Up":
+                    self.panel_index = max(0, self.panel_index - 1)
+                    after = self._panel_row()
+                elif key == "Escape":
+                    if self.slider_editing:
+                        if not self.slider_no_revert:
+                            self.slider_value = self.slider_entry
+                        self.slider_editing = False
+                        if self.slider_escape_closes_flyout:
+                            self.mag_flyout_open = False
+                            self.context = "magnifier_toolbar"
+                            self.mag_toolbar_index = 1
+                            after = self._toolbar_row()
+                        else:
+                            after = self._panel_row()
+                    elif self.second_escape_keeps_flyout:
+                        after = self._panel_row()
+                    else:
+                        self.mag_flyout_open = False
+                        self.context = "magnifier_toolbar"
+                        self.mag_toolbar_index = 1
+                        after = self._toolbar_row()
+                else:
+                    after = dict(before)
+                return {"focus_after": after,
+                        "steps": [{"key": key, "focus_before": before, "focus_after": after}]}
+            if self.options_open:
+                before = self._option_row(self.option_index, f"ic.option-{self.option_index}")
+                if key == "Escape":
+                    self.options_open = False
+                    self.context = "magnifier_panel"
+                    self.panel_index = 3
+                    after = self._panel_row()
+                else:
+                    self.option_index = min(
+                        self.option_index + 1, len(nav_scenarios.INTERPOLATION_OPTIONS) - 1
+                    )
+                    self.option_label = nav_scenarios.INTERPOLATION_OPTIONS[self.option_index]
+                    after = self._option_row(self.option_index, f"ic.option-{self.option_index}")
+                return {"focus_after": after,
+                        "steps": [{"key": key, "focus_before": before, "focus_after": after}]}
+            if key == "Escape" and self.context not in ("canvas", "session"):
+                after = self._panel_row(3)
                 return {"focus_after": after,
                         "steps": [{"key": key, "focus_before": after, "focus_after": after}]}
             if self.context == "canvas":
@@ -469,36 +751,7 @@ class _LiveCallDouble:
                         "owned_by_section": "image-compare",
                         "keyboard_ring": not self.broken_ring, "screen_rect": rect,
                     }
-            elif self.context == "magnifier":
-                if key == "Enter":
-                    self.options_open = True
-                    self.context = "options"
-                    self.option_index = 0
-                    after = self._option_row(0, "ic.option-0")
-                    before = {"element_id": "ic.interp"}
-                else:
-                    rows = [
-                        ("ic.slider-size", "ValueSlider", ""),
-                        ("ic.slider-capture", "ValueSlider", ""),
-                        ("ic.slider-speed", "ValueSlider", ""),
-                        ("ic.interp", "ScrollableComboBox", "Nearest Neighbor"),
-                    ]
-                    element_id, widget, label = rows[self.magnifier_index]
-                    self.magnifier_index += 1
-                    after = {
-                        "element_id": element_id, "widget": widget, "label": label,
-                        "owned_by_section": "magnifier-settings", "keyboard_ring": True,
-                        "screen_rect": [450, 180 + self.magnifier_index * 34, 160, 32],
-                    }
-                    before = {"element_id": "ic.mag"}
-            elif self.context == "options":
-                self.option_index = min(
-                    self.option_index + 1, len(nav_scenarios.INTERPOLATION_OPTIONS) - 1
-                )
-                self.option_label = nav_scenarios.INTERPOLATION_OPTIONS[self.option_index]
-                after = self._option_row(self.option_index, f"ic.option-{self.option_index}")
-                before = {"element_id": "ic.interp"}
-            else:
+            elif self.context == "session":
                 before = dict(self.session_focus)
                 if not self.picker_open or (
                     key == "Right" and self.close_picker_before_right and not self._right_closed_once
@@ -547,6 +800,12 @@ class _LiveCallDouble:
                         self.picker_open = False
                         self._apply_picker_visibility()
                 self.session_focus = dict(after)
+            else:
+                if key == "Escape":
+                    after = self._panel_row(3)
+                else:
+                    after = {}
+                before = {}
             return {
                 "focus_after": after,
                 "steps": [{"key": key, "focus_before": before, "focus_after": after}],
@@ -568,6 +827,13 @@ def _layout_file(tmp_path):
                         "class": "MainWindow",
                         "geometry": [0, 0, 1040, 784],
                         "children": [
+                            {
+                                "class": "ValueSlider",
+                                "object_name": "ic.slider-size",
+                                "geometry": [450, 180, 160, 32],
+                                "visible": False,
+                                "range": {"value": 50, "min": 0, "max": 100},
+                            },
                             {
                                 "class": "SessionPickerWidget",
                                 "object_name": "SessionPickerPage",
@@ -607,7 +873,21 @@ def _layout_file(tmp_path):
                                                 ],
                                             }
                                         ],
-                                    }
+                                    },
+                                    {
+                                        "class": "RecentProjectsPanel",
+                                        "object_name": "RecentProjectsPanel",
+                                        "geometry": [0, 400, 1040, 360],
+                                        "visible": True,
+                                        "children": [
+                                            {
+                                                "class": "Button",
+                                                "object_name": "recent-card-test",
+                                                "text": "recent0",
+                                                "geometry": [48, 100, 300, 120],
+                                            }
+                                        ],
+                                    },
                                 ],
                             }
                         ],
@@ -782,3 +1062,437 @@ def test_live_sweep_fails_when_old_center_heuristic_lands_wrong_card(tmp_path):
     by_name = {check["name"]: check for check in result["checks"]}
     assert "expected_card=1 expected_label='Image Compare'" in by_name["live/session-picker/cards/blank-down"]["detail"]
     assert "focus=Image Gallery" in by_name["live/session-picker/cards/blank-down"]["detail"]
+
+
+# ---------------------------------------------------------------------------
+# Assembled real-widget scenarios for the four user-visible regressions
+# ---------------------------------------------------------------------------
+
+
+def _shell_with_recent(qapp, qtbot, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from core.app_shell_navigation import register_app_shell_navigation
+    from core.store import INITIAL_WORKSPACE_SESSION_TYPE
+    from services.io.recent_projects import RecentProjectRecord, VIEW_GRID
+    from tabs.registry import TabRegistry
+    from tabs.session_picker.widget import SessionPickerWidget
+    from ui.icon_manager import AppIcon
+    from ui.widgets.workspace_tab_strip import WorkspaceTabStrip
+
+    records: list[RecentProjectRecord] = []
+    for index in range(4):
+        path = tmp_path / f"scenario_shell_{index}.imgsli"
+        path.write_text("{}", encoding="utf-8")
+        records.append(
+            RecentProjectRecord(
+                path=str(path),
+                display_name=f"scenario_shell_{index}",
+                opened_at="2026-01-01T00:00:00+00:00",
+                session_types=("image_compare",),
+            )
+        )
+    monkeypatch.setattr(f"{_PANEL}.list_recent_projects", lambda **kwargs: list(records))
+    monkeypatch.setattr(
+        f"{_PANEL}.sort_recent_projects", lambda recs, **kwargs: list(recs)
+    )
+    monkeypatch.setattr(f"{_PANEL}.get_recent_view_mode", lambda **kwargs: VIEW_GRID)
+
+    window = QWidget()
+    window.resize(900, 760)
+    layout = QVBoxLayout(window)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    strip = WorkspaceTabStrip(add_icon=AppIcon.ADD, close_icon=AppIcon.CLOSE)
+    for title in ("Session Picker", "Image Compare"):
+        strip.addTab(title)
+    strip.setCurrentIndex(0)
+    picker = SessionPickerWidget(context=_Context())
+    layout.addWidget(strip)
+    layout.addWidget(picker, 1)
+    window.ui = SimpleNamespace(workspace_tabs=strip)
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.waitExposed(window)
+    QTest.qWait(80)
+    picker._recent_panel._items.reflow_columns_now()
+    QApplication.setActiveWindow(window)
+    qapp.processEvents()
+    monkeypatch.setattr(
+        TabRegistry,
+        "get_page",
+        lambda self, session_type: (
+            picker if session_type == INITIAL_WORKSPACE_SESSION_TYPE else None
+        ),
+    )
+    register_app_shell_navigation(window)
+    from core.nav_surfaces import widget_region_id
+
+    qtbot.waitUntil(
+        lambda: widget_region_id(picker._card_entries()[0][1]) == "session-picker",
+        timeout=3000,
+    )
+    return window, picker, strip
+
+
+def _cleanup_shell(window, picker) -> None:
+    from core.nav_surfaces import undeclare_all_for_root
+
+    undeclare_all_for_root(window)
+    try:
+        undeclare(picker)
+        panel = picker._recent_panel
+        if panel is not None:
+            undeclare(panel._header)
+            undeclare(panel._items)
+    except Exception:
+        pass
+    window.close()
+    window.deleteLater()
+    QApplication.processEvents()
+
+
+def test_assembled_shell_recent_scenario_real_widgets(qapp, qtbot, tmp_path, monkeypatch):
+    window, picker, strip = _shell_with_recent(qapp, qtbot, tmp_path, monkeypatch)
+    try:
+        outcome = nav_scenarios.run_shell_recent_scenario(
+            qapp, window, picker, strip, Qt, QTest
+        )
+        assert outcome.ok, json.dumps(outcome.as_dict(), indent=2, default=str)
+        names = {check.name for check in outcome.checks}
+        for name in (
+            "host/shell/up-to-header/target",
+            "host/shell/up-to-header/region",
+            "host/shell/up-to-create/target",
+            "host/shell/create-to-tab-strip/target",
+            "host/shell/not-stuck-on-last-create",
+        ):
+            assert name in names, name
+    finally:
+        _cleanup_shell(window, picker)
+
+
+def test_assembled_shell_scenario_falsified_without_header_region(qapp, qtbot, tmp_path, monkeypatch):
+    window, picker, strip = _shell_with_recent(qapp, qtbot, tmp_path, monkeypatch)
+    try:
+        undeclare(picker._recent_panel._header)
+        qapp.processEvents()
+        outcome = nav_scenarios.run_shell_recent_scenario(
+            qapp, window, picker, strip, Qt, QTest
+        )
+        assert outcome.ok is False
+        failed = {check.name for check in outcome.checks if not check.ok}
+        assert "host/shell/up-to-header/target" in failed, failed
+    finally:
+        _cleanup_shell(window, picker)
+
+
+def _find_action_actions():
+    from core.actions.types import ActionDescriptor
+    from ui.actions.registry import get_action_registry, reset_action_registry_for_tests
+
+    reset_action_registry_for_tests()
+    registry = get_action_registry()
+    activated: list[str] = []
+    label_keys = ("menu.settings", "menu.show_help", "menu.file")
+    for index, label_key in enumerate(label_keys):
+        registry.register(
+            ActionDescriptor(
+                action_id=f"scenario.find_action.{index}",
+                label_key=label_key,
+                run=lambda i=index: activated.append(f"action-{i}"),
+            )
+        )
+    return activated
+
+
+def test_find_action_scenario_real_widgets(qapp, qtbot):
+    from ui.actions.palette.dialog import FindActionDialog
+    from ui.actions.registry import reset_action_registry_for_tests
+
+    activated = _find_action_actions()
+    try:
+        outcome = nav_scenarios.run_find_action_scenario(
+            qapp,
+            lambda: FindActionDialog(None, query=""),
+            Qt,
+            QTest,
+            activated=activated,
+        )
+        assert outcome.ok, json.dumps(outcome.as_dict(), indent=2, default=str)
+        assert activated, "Return must activate the focused action"
+        names = {check.name for check in outcome.checks}
+        for name in (
+            "host/find-action/typing-spaces-preserved",
+            "host/find-action/down-first-row/target",
+            "host/find-action/down-first-row/ring",
+            "host/find-action/down-walks/target",
+            "host/find-action/up-walks-back/target",
+            "host/find-action/return-activates",
+            "host/find-action/escape-closes",
+        ):
+            assert name in names, name
+    finally:
+        reset_action_registry_for_tests()
+
+
+def test_find_action_scenario_falsified_without_canonical_region(qapp, qtbot):
+    from core.nav_surfaces import undeclare
+    from ui.actions.palette.dialog import FindActionDialog
+    from ui.actions.registry import reset_action_registry_for_tests
+
+    activated = _find_action_actions()
+
+    def _broken_factory():
+        dialog = FindActionDialog(None, query="")
+        undeclare(dialog)
+        return dialog
+
+    try:
+        outcome = nav_scenarios.run_find_action_scenario(
+            qapp, _broken_factory, Qt, QTest, activated=activated
+        )
+        assert outcome.ok is False
+        failed = {check.name for check in outcome.checks if not check.ok}
+        assert "host/find-action/down-first-row/target" in failed, failed
+    finally:
+        reset_action_registry_for_tests()
+
+
+class _ScenarioMagHost(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.resize(900, 480)
+        outer = QVBoxLayout(self)
+        outer.addStretch(1)
+        from PySide6.QtWidgets import QHBoxLayout
+
+        row = QWidget(self)
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(8)
+        from sli_ui_toolkit.widgets import Button, ButtonGroup, ComboBox, Slider
+
+        self.checkbox_widget = row
+        self.btn_before = Button("before", parent=row)
+        self.btn_magnifier = Button("magnifier", parent=row)
+        self.btn_guides = Button("guides", parent=row)
+        self.btn_after = Button("after", parent=row)
+        self.magnifier_group_container = ButtonGroup(
+            [self.btn_magnifier, self.btn_guides], label="magnifier", parent=row
+        )
+        row_layout.addWidget(self.btn_before)
+        row_layout.addWidget(self.magnifier_group_container)
+        row_layout.addWidget(self.btn_after)
+        outer.addWidget(row)
+        outer.addStretch(1)
+        panel = QWidget(self)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(4, 4, 4, 4)
+        self.slider_size = Slider(parent=panel)
+        self.slider_capture = Slider(parent=panel)
+        self.slider_speed = Slider(parent=panel)
+        self.combo_interpolation = ComboBox(parent=panel)
+        for widget in (
+            self.slider_size,
+            self.slider_capture,
+            self.slider_speed,
+            self.combo_interpolation,
+        ):
+            panel_layout.addWidget(widget)
+        self.magnifier_settings_panel = panel
+        from tabs.image_compare.ui.magnifier_settings_flyout import (
+            MagnifierSettingsFlyout,
+        )
+
+        self.magnifier_settings_flyout = MagnifierSettingsFlyout(self, panel)
+
+
+def _magnifier_continuation_host(qapp, qtbot, monkeypatch):
+    from PySide6.QtCore import QPoint
+
+    from core.nav_surfaces import with_linked_extension_entry
+    from sli_ui_toolkit.managers import bind_group_flyout
+    import tabs.image_compare.ui.transient_magnifier_settings as transient_settings
+
+    host = _ScenarioMagHost()
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    qapp.processEvents()
+    bind_group_flyout(
+        host.magnifier_group_container,
+        host.magnifier_settings_flyout,
+        side="below",
+    )
+    controller = transient_settings.MagnifierSettingsHoverController(host)
+    toolbar_buttons = [
+        host.btn_before,
+        host.btn_magnifier,
+        host.btn_guides,
+        host.btn_after,
+    ]
+    handle = declare_surface_region(
+        host,
+        NavRegion(
+            id="magnifier-continuation-scenario",
+            owner=host.checkbox_widget,
+            rows=lambda: [[with_linked_extension_entry(button) for button in toolbar_buttons]],
+        ),
+    )
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+    qapp.processEvents()
+    return host, controller, handle, toolbar_buttons
+
+
+def _cleanup_magnifier_continuation(host, controller, handle) -> None:
+    from core.nav_surfaces import undeclare
+
+    undeclare(host.checkbox_widget)
+    undeclare(host.magnifier_settings_flyout)
+    try:
+        handle.unregister()
+    except Exception:
+        pass
+    controller.deleteLater()
+    host.magnifier_settings_flyout.hide()
+    host.close()
+    host.deleteLater()
+    QApplication.processEvents()
+
+
+def test_magnifier_continuation_scenario_real_widgets(qapp, qtbot, monkeypatch):
+    host, controller, handle, toolbar_buttons = _magnifier_continuation_host(
+        qapp, qtbot, monkeypatch
+    )
+    try:
+        outcome = nav_scenarios.run_magnifier_continuation_scenario(
+            qapp,
+            host,
+            Qt,
+            QTest,
+            group_button=host.btn_guides,
+            toolbar_buttons=toolbar_buttons,
+        )
+        assert outcome.ok, json.dumps(outcome.as_dict(), indent=2, default=str)
+        names = {check.name for check in outcome.checks}
+        for name in (
+            "magnifier/left/stays-visible",
+            "magnifier/left/no-focus-steal",
+            "magnifier/right-returns/target",
+            "magnifier/down-enters/target",
+            "magnifier/slider-enter-edit",
+            "magnifier/slider-right-adjusts",
+            "magnifier/slider-escape-reverts",
+            "magnifier/slider-escape-keeps-flyout",
+            "magnifier/second-escape-closes",
+            "magnifier/second-escape-returns",
+        ):
+            assert name in names, name
+    finally:
+        _cleanup_magnifier_continuation(host, controller, handle)
+
+
+def test_magnifier_continuation_scenario_falsified_by_toolbar_focus_hide(
+    qapp, qtbot, monkeypatch
+):
+    host, controller, handle, toolbar_buttons = _magnifier_continuation_host(
+        qapp, qtbot, monkeypatch
+    )
+
+    def _hide_on_maggle_focus(_old, new):
+        if new is host.btn_magnifier:
+            host.magnifier_settings_flyout.hide()
+
+    qapp.focusChanged.connect(_hide_on_maggle_focus)
+    try:
+        outcome = nav_scenarios.run_magnifier_continuation_scenario(
+            qapp,
+            host,
+            Qt,
+            QTest,
+            group_button=host.btn_guides,
+            toolbar_buttons=toolbar_buttons,
+        )
+        assert outcome.ok is False
+        failed = {check.name for check in outcome.checks if not check.ok}
+        assert "magnifier/left/stays-visible" in failed, failed
+    finally:
+        qapp.focusChanged.disconnect(_hide_on_maggle_focus)
+        _cleanup_magnifier_continuation(host, controller, handle)
+
+
+def test_magnifier_continuation_scenario_falsified_by_slider_no_revert(
+    qapp, qtbot, monkeypatch
+):
+    host, controller, handle, toolbar_buttons = _magnifier_continuation_host(
+        qapp, qtbot, monkeypatch
+    )
+    host.slider_size.revertEdit = lambda: None  # type: ignore[method-assign]
+    try:
+        outcome = nav_scenarios.run_magnifier_continuation_scenario(
+            qapp,
+            host,
+            Qt,
+            QTest,
+            group_button=host.btn_guides,
+            toolbar_buttons=toolbar_buttons,
+        )
+        assert outcome.ok is False
+        failed = {check.name for check in outcome.checks if not check.ok}
+        assert "magnifier/slider-escape-reverts" in failed, failed
+    finally:
+        _cleanup_magnifier_continuation(host, controller, handle)
+
+
+def test_live_sweep_stub_covers_four_regressions_and_falsifies_defects(tmp_path):
+    double = _LiveCallDouble(_layout_file(tmp_path))
+    result = nav_scenarios.run_live_sweep(double)
+    assert result["ok"], json.dumps(result, indent=2, default=str)
+    names = {check["name"] for check in result["checks"]}
+    for name in (
+        "live/shell-recent/up-to-header",
+        "live/shell-recent/up-to-create",
+        "live/shell-recent/up-to-tab-strip",
+        "live/find-action/down-first-row",
+        "live/find-action/down-second-row",
+        "live/find-action/up-walks-back",
+        "live/find-action/typing-spaces",
+        "live/find-action/return-activates",
+        "live/find-action/escape-closes",
+        "live/magnifier/toolbar-left",
+        "live/magnifier/toolbar-right",
+        "live/magnifier/toolbar-left/stays-visible",
+        "live/magnifier/down-enters-panel",
+        "live/magnifier/slider-right-adjusts",
+        "live/magnifier/slider-escape-reverts",
+        "live/magnifier/slider-escape-keeps-flyout",
+        "live/magnifier/second-escape-closes",
+        "live/magnifier/second-escape-returns",
+    ):
+        assert name in names, name
+        assert next(c for c in result["checks"] if c["name"] == name)["ok"], name
+
+    mutations = (
+        ("shell_stuck_on_create", "live/shell-recent/up-to-tab-strip"),
+        ("find_action_no_focus_move", "live/find-action/down-first-row"),
+        ("find_action_no_ring", "live/find-action/down-first-row"),
+        ("find_action_drop_spaces", "live/find-action/typing-spaces"),
+        ("find_action_return_noop", "live/find-action/return-activates"),
+        ("find_action_escape_noop", "live/find-action/escape-closes"),
+        ("magnifier_left_to_panel", "live/magnifier/toolbar-left"),
+        ("magnifier_left_hides_flyout", "live/magnifier/toolbar-left/stays-visible"),
+        ("slider_no_revert", "live/magnifier/slider-escape-reverts"),
+        ("slider_escape_closes_flyout", "live/magnifier/slider-escape-keeps-flyout"),
+        ("second_escape_keeps_flyout", "live/magnifier/second-escape-closes"),
+    )
+    for attribute, expected_failure in mutations:
+        subdir = tmp_path / attribute
+        subdir.mkdir()
+        broken = _LiveCallDouble(_layout_file(subdir))
+        setattr(broken, attribute, True)
+        broken_result = nav_scenarios.run_live_sweep(broken)
+        failed = {check["name"] for check in broken_result["checks"] if not check["ok"]}
+        assert broken_result["ok"] is False, attribute
+        assert expected_failure in failed, (attribute, expected_failure, failed)

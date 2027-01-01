@@ -188,6 +188,16 @@
       }
     },
     {
+      "path": "src/devtools/nav_scenarios.py",
+      "limit": 500,
+      "marker": "Audit-Meta:",
+      "raw": "pattern=devtools-pipeline reason=\"one host navigation scenario/sweep module: offscreen real-widget scenarios, live control-channel sweep and shared ScenarioOutcome checks stay in one vocabulary so offscreen and live probes cannot drift\"",
+      "parsed": {
+        "pattern": "devtools-pipeline",
+        "reason": "one host navigation scenario/sweep module: offscreen real-widget scenarios, live control-channel sweep and shared ScenarioOutcome checks stay in one vocabulary so offscreen and live probes cannot drift"
+      }
+    },
+    {
       "path": "src/devtools/scenario_cost.py",
       "limit": 500,
       "marker": "Audit-Meta:",

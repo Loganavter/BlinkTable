@@ -2,8 +2,9 @@
 
 The grid's live cards and series headers are published as visual row bands on
 the main window's base surface.  The toolkit manager owns row walking,
-Home/End (declared keys for exact first/last card) and cross-region hand-off
-to the tab toolbar above and whatever is below; the scroll pane is a local
+Home/End (declared keys for exact first/last card), Escape (declared
+``on_escape`` semantic gallery action) and cross-region hand-off to the tab
+toolbar above and whatever is below; the scroll pane is a local
 ``SELECTION_CURSOR`` hook that lands on the first/last card.
 """
 
@@ -18,6 +19,54 @@ from sli_ui_toolkit.ui.managers.nav_rows import accepts_keyboard_focus, group_vi
 __all__ = ["declare_grid_navigation", "grid_navigation_rows"]
 
 
+def _gallery_escape(view) -> bool:
+    """Base-layer Escape semantics declared as the grid controls' on_escape.
+
+    Closes a visible gallery overlay, closes pending flyouts, or clears the
+    triage selection; yields when none of those apply.
+    """
+    owner = getattr(view, "_gallery_widget", None)
+    if owner is None:
+        return False
+    try:
+        overlay = getattr(owner, "_quick_look_overlay", None)
+        if overlay is not None and overlay.isVisible():
+            overlay.hide()
+            return True
+    except Exception:
+        pass
+    try:
+        overlay = getattr(owner, "_clean_overlay", None)
+        if overlay is not None and overlay.isVisible():
+            overlay.hide()
+            return True
+    except Exception:
+        pass
+    try:
+        from sli_ui_toolkit.managers import FlyoutManager
+
+        if FlyoutManager.get_instance().close_all():
+            return True
+    except Exception:
+        pass
+    try:
+        from tabs.image_gallery.use_cases import action_scope, triage_ui
+
+        triage_owner = triage_ui.owner_for_triage(owner)
+        if action_scope.selected_paths(triage_owner):
+            setter = getattr(triage_owner, "set_selection", None)
+            if callable(setter):
+                setter([])
+            else:
+                from tabs.image_gallery.use_cases import selection
+
+                selection.clear_selection(triage_owner)
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _card_key_control(view, widget) -> NavigationControl:
     def _home_end(key: int) -> None:
         if int(key) == int(Qt.Key.Key_Home):
@@ -30,6 +79,7 @@ def _card_key_control(view, widget) -> NavigationControl:
         capabilities={ControlCapability.DECLARED_KEYS},
         idle_keys=frozenset({int(Qt.Key.Key_Home), int(Qt.Key.Key_End)}),
         on_idle_key=_home_end,
+        on_escape=lambda _view=view: _gallery_escape(_view),
     )
 
 
@@ -46,6 +96,7 @@ def _scroll_selection_control(view, scroll):
         scroll,
         capabilities={ControlCapability.SELECTION_CURSOR},
         on_caret=_selection_key,
+        on_escape=lambda _view=view: _gallery_escape(_view),
     )
 
 
