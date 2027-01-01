@@ -255,13 +255,21 @@ with `allow_up_down=True` for explicit widget Up/Down commands.
 ## 6. Host interaction shapes (current)
 
 - **App shell** (`core/app_shell_navigation.py`, `core/navigation_sections.py`):
-  main-window base surface with regions `title-bar`, `tab-strip` (left/right
-  `wrap`), `session-picker`, `session-recent-header` (`up` →
-  `session-picker`, `down` → `session-recent-items`), and
-  `session-recent-items` (grid rows). Recent card Up reaches the shelf header,
-  header Up reaches a create card, create-card Up walks to `tab-strip`;
-  Left/Right in the strip wraps and never switches the active tab;
-  Enter/Space activates.
+  main-window base surface with regions `title-bar` (`down` → `tab-strip`),
+  `tab-strip` (left/right `wrap`, `up` → `title-bar`), `session-picker`,
+  `session-recent-header` (`up` → `session-picker`, `down` →
+  `session-recent-items`), and `session-recent-items` (grid rows). Recent card
+  Up reaches the shelf header, header Up reaches a create card, create-card Up
+  walks to `tab-strip`; Up from the tab bar or add button reaches the CSD bar
+  through the explicit region-id edge, and Down from the bar returns to the
+  strip. Reachability no longer depends on strict-band x-overlap with the
+  left File/menu strip or right-aligned window controls. Tab bar Left/Right/
+  Home/End stay the local selection cursor, add-button Left keeps the tab-bar
+  handoff and Down/Right keep `navigateOut`, while Up on both controls is
+  canonical region routing. Left/Right in the strip wraps and never switches
+  the active tab; Enter/Space activates. For key/click/focus diagnosis, set
+  `UI_NAV_DEBUG=1` (`[nav-trace]` lines in the host log), inspect the `nav_key`
+  step trace, and query `nav_hit_test` for a global point (measured 2027-01-01).
 - **Find Action** (`ui/actions/palette/dialog.py`): one `find-action` base
   region on the dialog root — search field declares `TEXT_CARET` +
   `ACTIVATION`, every materialized result row declares `ACTIVATION` and is a
@@ -383,8 +391,9 @@ Focused host nav tests:
   order, Escape actions, claim precedence, exactness.
 - `tests/test_navigation_manager.py` — canonical layer/region/control
   contract, click-origin, capabilities.
-- `tests/test_app_shell_navigation.py` — assembled shell order and
-  recent→header→create→tab-strip walk.
+- `tests/test_app_shell_navigation.py` — assembled shell order,
+  recent→header→create→tab-strip walk, and assembled CSD title-bar ↔ tab-strip
+  Up/Down with and without a leading menu-strip button.
 - `tests/plugins/test_find_action_palette.py` — Find Action focus rows, ring,
   Return activation, Escape close, space-preserving typing.
 - `tests/test_nav_coverage_contract.py` — app-wide ownership contract over
@@ -421,8 +430,9 @@ scenarios (`run_shell_recent_scenario`, `run_find_action_scenario`,
 `run_image_compare_canvas_scenario`, `run_magnifier_scenario`) and
 `run_live_sweep(call)` over the in-app control channel. The live sweep covers
 image-compare canvas geometry, magnifier toolbar continuation + Slider edit
-Escape precedence, Find Action focus rows/typing/activation/Escape, and
-Session Picker geometry + recent→header→create→tab-strip.
+Escape precedence, Find Action focus rows/typing/activation/Escape,
+Session Picker geometry + recent→header→create→tab-strip, and CSD shell
+Up from tab-strip → title-bar / Down → tab-strip with ownership checks.
 
 Live proof (leased Xvfb, supervisor): four user regressions — recent shelf
 Up→header→create→tab-strip in the assembled shell; Find Action Down focuses

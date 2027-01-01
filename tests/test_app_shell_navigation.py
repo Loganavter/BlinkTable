@@ -9,6 +9,10 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+from sli_ui_toolkit import CustomTitleBar
+from sli_ui_toolkit.widgets import Button
+
 
 def test_app_shell_navigation_declares_in_order(qtbot):
     from core.app_shell_navigation import register_app_shell_navigation
@@ -181,6 +185,128 @@ def test_assembled_shell_recent_up_walks_header_create_then_tab_strip(
         assert widget_region_id(focused) == "tab-strip"
         assert getattr(focused, "_keyboard_focus", False) is True
     finally:
+        undeclare_all_for_root(window)
+        window.close()
+        window.deleteLater()
+        QApplication.processEvents()
+
+
+def _csd_shell_window(qapp, qtbot, monkeypatch, *, with_leading_file: bool):
+    """Assembled CSD shell: real CustomTitleBar + WorkspaceTabStrip only."""
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+
+    from core.app_shell_navigation import register_app_shell_navigation
+    from core.nav_surfaces import widget_region_id
+    from tabs.registry import TabRegistry
+    from ui.icon_manager import AppIcon
+    from ui.widgets.workspace_tab_strip import WorkspaceTabStrip
+
+    monkeypatch.setattr(TabRegistry, "get_page", lambda self, session_type: None)
+
+    window = QWidget()
+    window.resize(1000, 600)
+    layout = QVBoxLayout(window)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+
+    bar = CustomTitleBar(
+        window,
+        title="CSD shell",
+        show_minimize=True,
+        show_maximize=True,
+        show_close=True,
+    )
+    if with_leading_file:
+        file_btn = Button("File", parent=bar)
+        file_btn.setObjectName("csd.file")
+        bar.add_buttons([file_btn], zone="leading")
+    layout.addWidget(bar)
+
+    strip = WorkspaceTabStrip(add_icon=AppIcon.ADD, close_icon=AppIcon.CLOSE)
+    strip.addTab("Session Picker")
+    strip.addTab("Image Compare")
+    strip.setCurrentIndex(0)
+    layout.addWidget(strip)
+    layout.addStretch(1)
+
+    window._custom_title_bar = bar
+    window.ui = SimpleNamespace(workspace_tabs=strip)
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.waitExposed(window)
+    QTest.qWait(80)
+    QApplication.setActiveWindow(window)
+    qapp.processEvents()
+    register_app_shell_navigation(window)
+    qtbot.waitUntil(
+        lambda: widget_region_id(strip.tab_bar) == "tab-strip"
+        and widget_region_id(bar._controls._min_btn) == "title-bar",
+        timeout=3000,
+    )
+    return window, bar, strip
+
+
+def _csd_up_down_assertions(qapp, strip, bar, *, with_leading_file: bool):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    from core.nav_surfaces import widget_region_id
+
+    title_controls = [
+        getattr(bar._controls, name, None)
+        for name in ("_min_btn", "_max_btn", "_close_btn")
+    ]
+    if with_leading_file:
+        title_controls.append(bar.findChild(Button, "csd.file"))
+    title_controls = [control for control in title_controls if control is not None]
+    strip_controls = (strip.tab_bar, strip.add_button)
+
+    for name, control in zip(("tab_bar", "add_button"), strip_controls):
+        control.setFocus(Qt.FocusReason.OtherFocusReason)
+        qapp.processEvents()
+        assert QApplication.focusWidget() is control
+        QTest.keyClick(control, Qt.Key.Key_Up)
+        qapp.processEvents()
+        up_focused = QApplication.focusWidget()
+        assert up_focused is not strip, "Up must never land on the undeclared tab strip parent"
+        assert up_focused is not control, f"Up from {name} left focus unchanged"
+        assert up_focused in title_controls, (
+            f"Up from {name} must reach a title-bar control, got {up_focused!r}"
+        )
+        assert widget_region_id(up_focused) == "title-bar"
+
+        QTest.keyClick(up_focused, Qt.Key.Key_Down)
+        qapp.processEvents()
+        down_focused = QApplication.focusWidget()
+        assert down_focused is not strip, "Down must never land on the undeclared tab strip parent"
+        assert down_focused in strip_controls, (
+            f"Down from title bar must reach a tab-strip control, got {down_focused!r}"
+        )
+        assert widget_region_id(down_focused) == "tab-strip"
+
+
+@pytest.mark.parametrize("with_leading_file", [False, True])
+def test_assembled_csd_shell_tab_strip_up_reaches_title_bar(
+    qapp, qtbot, monkeypatch, with_leading_file
+):
+    """CSD shell: Up from tab bar/add reaches title bar even without x-overlap."""
+    from core.nav_surfaces import undeclare_all_for_root
+
+    window, bar, strip = _csd_shell_window(
+        qapp, qtbot, monkeypatch, with_leading_file=with_leading_file
+    )
+    try:
+        _csd_up_down_assertions(
+            qapp, strip, bar, with_leading_file=with_leading_file
+        )
+    finally:
+        from PySide6.QtWidgets import QApplication
+
         undeclare_all_for_root(window)
         window.close()
         window.deleteLater()

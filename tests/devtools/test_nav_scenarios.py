@@ -296,6 +296,10 @@ class _LiveCallDouble:
         self.slider_escape_closes_flyout = False
         self.second_escape_keeps_flyout = False
         self.shell_stuck_on_create = False
+        # Assembled shell CSD title-bar/tab-strip state
+        self.shell_csd_stage = None
+        self.shell_csd_no_up = False
+        self.shell_csd_unowned = False
         self._layout_doc = json.loads(self.layout_path.read_text(encoding="utf-8"))
 
     def _apply_picker_visibility(self):
@@ -489,6 +493,25 @@ class _LiveCallDouble:
             return self._session_card_row(index)
         return {}
 
+    def _shell_csd_row(self) -> dict:
+        if self.shell_csd_stage == "titlebar":
+            return {
+                "element_id": "shell.titlebar-min", "widget": "CustomTitleBarButton",
+                "label": "Minimize", "owned_by_section": "title-bar", "owned_by_layer": "base",
+                "keyboard_ring": True, "screen_rect": [920, 8, 46, 36],
+            }
+        if self.shell_csd_stage == "unowned":
+            return {
+                "element_id": "shell.parent", "widget": "WorkspaceTabStrip",
+                "label": "", "owned_by_section": None, "owned_by_layer": None,
+                "keyboard_ring": None, "screen_rect": [0, 0, 1000, 700],
+            }
+        return {
+            "element_id": "shell.tabstrip-tab", "widget": "_AdaptiveTabBar",
+            "label": "Session Picker", "owned_by_section": "tab-strip", "owned_by_layer": "base",
+            "keyboard_ring": True, "screen_rect": [8, 44, 140, 28],
+        }
+
     def _elements(self):
         rows = [
             {"id": "ic.canvas", "role": "canvas", "label": "", "screen_rect": [0, 150, 1000, 464]},
@@ -500,6 +523,7 @@ class _LiveCallDouble:
                 "screen_rect": [500, 96, 36, 36],
             },
             {"id": "sp.recent-0", "role": "card", "label": "recent0", "screen_rect": [48, 500, 300, 120]},
+            {"id": "shell.tab-0", "role": "tab", "label": "Session Picker", "screen_rect": [8, 44, 140, 28]},
         ]
         if self.fa_open:
             rows.append(
@@ -602,7 +626,16 @@ class _LiveCallDouble:
             return {"focused": True, "id": target}
         if method == "ui_nav_state":
             layers: list[dict] = []
-            if self.fa_open:
+            layers.append({
+                "owner": "MainWindow", "visible": True,
+                "regions": [
+                    {"id": "title-bar", "edges": {"down": "tab-strip"}},
+                    {"id": "tab-strip", "edges": {"left": "wrap", "right": "wrap", "up": "title-bar"}},
+                ],
+            })
+            if self.shell_csd_stage is not None:
+                focus = self._shell_csd_row()
+            elif self.fa_open:
                 focus = self._fa_focus_row()
                 layers.append({
                     "owner": "FindActionDialog", "visible": True,
@@ -634,6 +667,24 @@ class _LiveCallDouble:
         if method == "nav_key":
             key = params.get("keys", "Down")
             anchor = params.get("anchor")
+            if anchor == "shell.tab-0":
+                self.shell_active = False
+                self.shell_stage = None
+                self.shell_csd_stage = "tabstrip"
+            if self.shell_csd_stage is not None:
+                before = self._shell_csd_row()
+                if key == "Up" and self.shell_csd_stage == "tabstrip":
+                    if self.shell_csd_no_up:
+                        self.shell_csd_stage = "tabstrip"
+                    elif self.shell_csd_unowned:
+                        self.shell_csd_stage = "unowned"
+                    else:
+                        self.shell_csd_stage = "titlebar"
+                elif key == "Down" and self.shell_csd_stage == "titlebar":
+                    self.shell_csd_stage = "tabstrip"
+                after = self._shell_csd_row()
+                return {"focus_after": after,
+                        "steps": [{"key": key, "focus_before": before, "focus_after": after}]}
             if anchor == "sp.recent-0":
                 self.shell_active = True
                 self.shell_stage = "recent"
@@ -1514,6 +1565,10 @@ def test_live_sweep_stub_covers_four_regressions_and_falsifies_defects(tmp_path)
     assert result["ok"], json.dumps(result, indent=2, default=str)
     names = {check["name"] for check in result["checks"]}
     for name in (
+        "live/shell-csd/regions",
+        "live/shell-csd/tab-anchor",
+        "live/shell-csd/up-to-title-bar",
+        "live/shell-csd/down-to-tab-strip",
         "live/shell-recent/up-to-header",
         "live/shell-recent/up-to-create",
         "live/shell-recent/up-to-tab-strip",
@@ -1538,6 +1593,8 @@ def test_live_sweep_stub_covers_four_regressions_and_falsifies_defects(tmp_path)
         assert next(c for c in result["checks"] if c["name"] == name)["ok"], name
 
     mutations = (
+        ("shell_csd_no_up", "live/shell-csd/up-to-title-bar"),
+        ("shell_csd_unowned", "live/shell-csd/up-to-title-bar"),
         ("shell_stuck_on_create", "live/shell-recent/up-to-tab-strip"),
         ("find_action_no_focus_move", "live/find-action/down-first-row"),
         ("find_action_no_ring", "live/find-action/down-first-row"),

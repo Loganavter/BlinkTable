@@ -47,7 +47,7 @@ def register_tab_strip_surface(tab_strip: QWidget, *, root: QWidget):
         id="tab-strip",
         owner=tab_strip,
         rows=_rows,
-        edges={"left": "wrap", "right": "wrap"},
+        edges={"left": "wrap", "right": "wrap", "up": "title-bar"},
     )
     return declare_surface_region(root, region)
 
