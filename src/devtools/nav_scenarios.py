@@ -1032,6 +1032,53 @@ def _live_session_picker(call: Any, out: ScenarioOutcome) -> None:
         return
     _card_check("live/session-picker/cards/lower-down", reopened["lower"], "Down", 1, reopened)
 
+def _live_shell_csd(call: Any, out: ScenarioOutcome) -> None:
+    """CSD shell: Up from the tab strip reaches title-bar, Down returns."""
+    try:
+        state = call("ui_nav_state", {}) or {}
+        regions = {
+            region.get("id"): region
+            for layer in state.get("layers") or []
+            for region in layer.get("regions") or []
+        }
+        tab_region, title_region = regions.get("tab-strip"), regions.get("title-bar")
+        if not out.add("live/shell-csd/regions", bool(tab_region and title_region),
+                       f"regions={sorted(regions)}"):
+            return
+        elements = call("ui_elements", {}).get("elements") or []
+        tab_rows = [
+            row for row in elements
+            if row.get("role") == "tab" and row.get("visible", True) is not False
+            and (row.get("screen_rect") or [0, 0, 0, 0])[2] > 0
+        ]
+        if not out.add("live/shell-csd/tab-anchor", bool(tab_rows), f"tab elements={len(tab_rows)}"):
+            return
+        anchor = tab_rows[0]
+        up, _step = _focus_after(call, "Up", anchor=anchor["id"])
+        up_owned = bool(up.get("owned_by_section") and up.get("owned_by_layer"))
+        out.add("live/shell-csd/up-to-title-bar",
+                up.get("owned_by_section") == "title-bar"
+                and up.get("keyboard_ring") is True
+                and up_owned
+                and up.get("widget") != "WorkspaceTabStrip",
+                f"anchor={anchor['id']} focus={up.get('label') or up.get('object_name')} "
+                f"widget={up.get('widget')} owner={up.get('owned_by_section')} ring={up.get('keyboard_ring')}")
+        if up.get("owned_by_section") != "title-bar" or not up_owned:
+            return
+        down_anchor = _point_anchor(up) or up.get("element_id")
+        down, _step2 = _focus_after(call, "Down", anchor=down_anchor)
+        down_owned = bool(down.get("owned_by_section") and down.get("owned_by_layer"))
+        out.add("live/shell-csd/down-to-tab-strip",
+                down.get("owned_by_section") == "tab-strip"
+                and down.get("keyboard_ring") is True
+                and down_owned
+                and down.get("widget") != "WorkspaceTabStrip",
+                f"anchor={down_anchor!r} focus={down.get('label') or down.get('object_name')} "
+                f"widget={down.get('widget')} owner={down.get('owned_by_section')} ring={down.get('keyboard_ring')}")
+    except Exception as exc:
+        out.add("live/shell-csd/error", False, f"{type(exc).__name__}: {exc}")
+
+
 def run_live_sweep(call: Any) -> dict[str, Any]:
     """Run the host nav scenarios over the app control surface."""
     out = ScenarioOutcome("live-sweep")
@@ -1045,6 +1092,7 @@ def run_live_sweep(call: Any) -> dict[str, Any]:
         ("magnifier", _live_magnifier),
         ("find-action", _live_find_action),
         ("session-picker", _live_session_picker),
+        ("shell-csd", _live_shell_csd),
     ):
         try:
             runner(call, out)

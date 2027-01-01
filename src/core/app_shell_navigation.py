@@ -26,7 +26,7 @@ def register_app_shell_navigation(window: "QWidget") -> None:
     if title_bar is not None:
         from ui.main_window.title_bar_navigation import declare_title_bar_surface
 
-        declare_title_bar_surface(title_bar, root=window)
+        declare_title_bar_surface(title_bar, root=window, edges={"down": "tab-strip"})
         nav_debug("[nav-titlebar] declared title bar surface")
 
     # 2. Workspace tab strip — below title bar, above session picker.
