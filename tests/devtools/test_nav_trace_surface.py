@@ -529,39 +529,43 @@ def test_event_handler_no_longer_logs_focus_or_key_spam(monkeypatch, caplog) -> 
     app = _qapp()
     monkeypatch.delenv("UI_NAV_DEBUG", raising=False)
     doc = SimpleNamespace(image_list1=[], image_list2=[])
-    DragAndDropService(
+    dnd_service = DragAndDropService(
         SimpleNamespace(get_session_state_slot=lambda _slot: doc), parent=None
     )
-    store = SimpleNamespace(
-        viewport=SimpleNamespace(
-            view_state=SimpleNamespace(showing_single_image_mode=0),
-            interaction_state=SimpleNamespace(
-                pressed_keys=set(),
-                space_bar_pressed=False,
-                last_horizontal_movement_key=None,
-                last_vertical_movement_key=None,
-                last_spacing_movement_key=None,
+    try:
+        store = SimpleNamespace(
+            viewport=SimpleNamespace(
+                view_state=SimpleNamespace(showing_single_image_mode=0),
+                interaction_state=SimpleNamespace(
+                    pressed_keys=set(),
+                    space_bar_pressed=False,
+                    last_horizontal_movement_key=None,
+                    last_vertical_movement_key=None,
+                    last_spacing_movement_key=None,
+                ),
             ),
-        ),
-        emit_viewport_change=lambda *_a, **_k: None,
-    )
-    presenter = SimpleNamespace(main_window_app=None, image_label_handler=None)
-    handler = EventHandler(store, presenter)
-    style_object = QObject()
-    focus_in = QFocusEvent(QEvent.Type.FocusIn, Qt.FocusReason.OtherFocusReason)
-    focus_out = QFocusEvent(QEvent.Type.FocusOut, Qt.FocusReason.OtherFocusReason)
-    key_press = QKeyEvent(
-        QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier
-    )
-    caplog.clear()
-    with caplog.at_level(logging.DEBUG, logger=APP_LOGGER_NAME):
-        handler.eventFilter(style_object, focus_in)
-        handler.eventFilter(style_object, focus_out)
-        handler.eventFilter(style_object, key_press)
-    messages = [record.getMessage() for record in caplog.records]
-    assert not any("FOCUS →" in msg or "FOCUS ←" in msg for msg in messages), messages
-    assert not any(msg.strip().startswith("KEY ") for msg in messages), messages
-    del app
+            emit_viewport_change=lambda *_a, **_k: None,
+        )
+        presenter = SimpleNamespace(main_window_app=None, image_label_handler=None)
+        handler = EventHandler(store, presenter)
+        style_object = QObject()
+        focus_in = QFocusEvent(QEvent.Type.FocusIn, Qt.FocusReason.OtherFocusReason)
+        focus_out = QFocusEvent(QEvent.Type.FocusOut, Qt.FocusReason.OtherFocusReason)
+        key_press = QKeyEvent(
+            QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier
+        )
+        caplog.clear()
+        with caplog.at_level(logging.DEBUG, logger=APP_LOGGER_NAME):
+            handler.eventFilter(style_object, focus_in)
+            handler.eventFilter(style_object, focus_out)
+            handler.eventFilter(style_object, key_press)
+        messages = [record.getMessage() for record in caplog.records]
+        assert not any("FOCUS →" in msg or "FOCUS ←" in msg for msg in messages), messages
+        assert not any(msg.strip().startswith("KEY ") for msg in messages), messages
+    finally:
+        DragAndDropService._instance = None
+        dnd_service.deleteLater()
+        del app
 
 
 def test_router_kbd_route_press_only_and_single_line(monkeypatch, caplog) -> None:
