@@ -6,7 +6,7 @@ Owner's decisions:
   shows the digit inside the button and raises no flyout
   (``test_hover_alone_shows_digit_not_flyout``);
 - **Up** moves the keyboard *into* the pill, ``Left``/``Right`` step the value
-  there (the pill's own ``keyPressEvent`` → ``anchor._step_value``);
+  there (the pill's canonical ``DECLARED_KEYS`` hook → ``anchor._step_value``);
 - **Down**/*Esc* leave the pill;
 - **Enter** is the secondary action (owner rule 2026-10-20): it emits
   ``rightClicked`` — the mouse right-click signal wired to the colour pickers

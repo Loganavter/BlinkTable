@@ -1,7 +1,7 @@
 # Audit-Meta: pattern=single-owner reason="one hover/auto-hide state machine: show, hide, focus, cursor-zone and the decision journal all mutate the same controller fields, and the unit-zone predicates share them; a use_cases split would thread that state through a new boundary. Growing by the popup-inside-unit fix (2026-10-26); extracting the unit-zone helpers into their own module is the planned split."
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -10,26 +10,6 @@ from sli_ui_toolkit.managers import DecisionJournal, DelayedActionTimer
 
 
 _HOVER_ZONE_PADDING_PX = 10
-
-
-def _value_pill_inside(controller, new_focus) -> bool:
-    """True when *new_focus* is a value pill of one of the group's buttons.
-
-    Up out of a magnifier-group button enters that button's own value preview
-    (``ScrollValueButton`` → ``_ScrollValueFlyout``); the panel is part of the
-    same unit, so the button's FocusOut must not hide it. The pill is resolved
-    through ``NavigationManager.extension_owner`` (the member the keyboard
-    entered from) — no coupling to the pill's class.
-    """
-    if new_focus is None:
-        return False
-    try:
-        from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-
-        owner = NavigationManager.get_instance().extension_owner(new_focus)
-        return owner is not None and owner in controller._group_buttons
-    except Exception:
-        return False
 
 
 class MagnifierSettingsHoverController(QObject):
@@ -67,6 +47,10 @@ class MagnifierSettingsHoverController(QObject):
         self._orphan_watch = False
         self._mode_picker_flyouts_wired: set = set()
         self._group_buttons: set = set()
+        # Focus restored to the opener by a canonical layer pop (Escape) must
+        # not immediately re-open the preview through the FocusIn handler; the
+        # flag lives only for the synchronous close/focus-restore call stack.
+        self._suppress_focus_show = False
         # Decision journal (shared toolkit helper): every show/hide/schedule
         # lands here with cursor pos + zone reason — one log excerpt shows
         # the full causal chain for "panel hangs open" post-mortems.
@@ -186,8 +170,11 @@ class MagnifierSettingsHoverController(QObject):
         elif watched is getattr(widget, "magnifier_settings_flyout", None):
             self._handle_flyout_event(event)
         elif watched in self._group_buttons:
-            self._handle_button_focus_event(event)
+            self._handle_button_focus_event(event, watched)
         return False
+
+    def _clear_focus_show_suppression(self) -> None:
+        self._suppress_focus_show = False
 
     def _handle_hover_event(self, event) -> None:
         et = event.type()
@@ -216,7 +203,7 @@ class MagnifierSettingsHoverController(QObject):
                 reason = self._combined_reason()
                 if reason is None:
                     self._note("hover-move:outside", "")
-                    self._hide_immediately()
+                    self._hide_preview()
                 else:
                     self._note(f"hover-move:inside-{reason}", "")
                     self._schedule_hide()
@@ -225,7 +212,7 @@ class MagnifierSettingsHoverController(QObject):
             reason = self._combined_reason()
             if reason is None:
                 self._note("leave:outside", "")
-                self._hide_immediately()
+                self._hide_preview()
             else:
                 # Leave fires on widget exit but the sampled cursor may still
                 # sit in the padding rim (no second Leave fires for the rim
@@ -235,92 +222,34 @@ class MagnifierSettingsHoverController(QObject):
                 self._note(f"leave:inside-{reason}", "")
                 self._schedule_hide()
 
-    def _handle_button_focus_event(self, event) -> None:
+    def _handle_button_focus_event(self, event, watched=None) -> None:
         et = event.type()
-        if et == QEvent.Type.FocusIn:
-            reason = getattr(event, "reason", lambda: None)()
-            is_keyboard = reason not in (
-                Qt.FocusReason.MouseFocusReason,
-                Qt.FocusReason.MenuBarFocusReason,
-            )
-            if is_keyboard:
-                self._cancel_hide()
-                flyout = getattr(self.widget, "magnifier_settings_flyout", None)
-                if flyout is None or not flyout.isVisible():
-                    self._hover_timer.stop()
-                    # Binary without timer for keyboard (user request)
-                    self._show()
-                else:
-                    self._hover_timer.stop()
-                    self._cancel_hide()
-        elif et == QEvent.Type.FocusOut:
-            self._hover_timer.stop()
-            # Down from a group button can move focus straight into this
-            # panel's own content (NavigationManager.extension_below /
-            # BaseFlyout.focus_first_child) -- that's still "inside" the
-            # combined group+panel unit, not a reason to auto-hide. Without
-            # this check, the button's FocusOut alone would schedule a
-            # hide that nothing then cancels (the mouse-hover Enter that
-            # normally cancels it never fires for a keyboard-only move),
-            # closing the panel out from under the focus that just entered it.
-            # Also, if PanelVisibilityFlyout is open via keyboard (Enter) and
-            # has focus, keep MagnifierSettingsFlyout open as well — they
-            # are meant to coexist when magnifier is enabled via keyboard.
-            new_focus = QApplication.focusWidget()
-            flyout = getattr(self.widget, "magnifier_settings_flyout", None)
-            panel_flyout = getattr(self.widget, "magnifier_visibility_flyout", None)
-            if panel_flyout is not None and getattr(panel_flyout, "_keyboard_navigation_active", False):
-                # Panel flyout open via keyboard — keep settings flyout open
+        if et != QEvent.Type.FocusIn:
+            # Focus movement never cancels a hover/keyboard preview; pointer
+            # leave owns hover dismissal and the canonical layer owns Escape.
+            return
+        reason = getattr(event, "reason", lambda: None)()
+        is_keyboard = reason not in (
+            Qt.FocusReason.MouseFocusReason,
+            Qt.FocusReason.MenuBarFocusReason,
+        )
+        flyout = getattr(self.widget, "magnifier_settings_flyout", None)
+        if flyout is None:
+            return
+        if watched in self._group_buttons:
+            setter = getattr(flyout, "set_focus_owner", None)
+            if callable(setter):
+                setter(watched)
+        if is_keyboard:
+            if self._suppress_focus_show:
                 return
-            # Top flyouts (PanelVisibility, ColorOptions) are part of the same
-            # magnifier unit — entering them via Down should not hide the bottom
-            # panel, otherwise the bottom would flicker when navigating to top.
-            top_inside = False
-            try:
-                for attr in ("magnifier_visibility_flyout",):
-                    tf = getattr(self.widget, attr, None)
-                    if tf is not None and tf.isAncestorOf(new_focus):
-                        top_inside = True
-                        break
-                for attr in ("btn_magnifier_color_settings", "btn_magnifier_color_settings_beginner"):
-                    btn = getattr(self.widget, attr, None)
-                    tf = getattr(btn, "flyout", None) if btn is not None else None
-                    if tf is not None and tf.isAncestorOf(new_focus):
-                        top_inside = True
-                        break
-            except Exception:
-                pass
-            # A combo dropdown opened from a control in the panel takes focus
-            # while the user picks an entry; that is still our unit.
-            popup_focus = False
-            if new_focus is not None:
-                try:
-                    popup_focus = self._widget_is_unit_overlay(new_focus, flyout)
-                except Exception:
-                    popup_focus = False
-            still_inside = new_focus is not None and (
-                new_focus in self._group_buttons
-                or (flyout is not None and flyout.isAncestorOf(new_focus))
-                or top_inside
-                or popup_focus
-                or _value_pill_inside(self, new_focus)
-            )
-            if not still_inside:
-                # Immediate hide when focus leaves group+flyout or ring disappears
-                # (user request: "сразу как пропадает focus ring")
-                try:
-                    from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
-
-                    has_ring = any(
-                        getattr(btn, "_keyboard_focus", False) and btn.hasFocus()
-                        for btn in self._group_buttons
-                    )
-                    if not has_ring or not NavigationManager.get_instance().last_input_was_keyboard():
-                        self._hide_immediately()
-                        return
-                except Exception:
-                    pass
-                self._hide_immediately()
+            self._cancel_hide()
+            if not flyout.isVisible():
+                self._hover_timer.stop()
+                self._show()
+            else:
+                self._hover_timer.stop()
+                self._cancel_hide()
 
     def _anchors_in_unit(self, anchors, flyout) -> bool:
         """True when any of *anchors* lives inside this magnifier unit."""
@@ -500,7 +429,7 @@ class MagnifierSettingsHoverController(QObject):
         chain = self._cursor_chain().strip()
         if reason is None:
             self._note("hide:backstop:outside", chain)
-            self._hide_immediately()
+            self._hide_preview()
         else:
             self._note(f"hide:backstop:still-{reason}", chain)
             if self._orphan_watch:
@@ -508,7 +437,7 @@ class MagnifierSettingsHoverController(QObject):
                 # (or a real hover event takes over, see _cancel_hide).
                 self._backstop.start(AppConstants.TRANSIENT_AUTO_HIDE_DELAY_MS)
 
-    def _hide_immediately(self) -> None:
+    def _hide_preview(self) -> None:
         self._orphan_watch = False
         flyout = getattr(self.widget, "magnifier_settings_flyout", None)
         if flyout is not None and flyout.isVisible():
@@ -521,9 +450,12 @@ class MagnifierSettingsHoverController(QObject):
             self._cancel_hide()
         elif et in (QEvent.Type.HoverLeave, QEvent.Type.Leave):
             if not self._is_cursor_in_combined_zone():
-                self._hide_immediately()
+                self._hide_preview()
             else:
                 self._schedule_hide()
+        elif et == QEvent.Type.Hide:
+            self._suppress_focus_show = True
+            QTimer.singleShot(0, self._clear_focus_show_suppression)
 
     def _show(self) -> None:
         widget = self.widget
@@ -539,9 +471,6 @@ class MagnifierSettingsHoverController(QObject):
         # mouse-hover open -- instead of being stolen onto the panel's own
         # first slider, so arrow-key/Tab navigation across the whole group
         # keeps working while this panel is open.
-        focused = QApplication.focusWidget()
-        if focused in self._group_buttons:
-            flyout._nav_return_owner = focused
         flyout.show_for_group(group)
         flyout.cancel_auto_hide()
         self._note("show", "")

@@ -14,7 +14,7 @@ from sli_ui_toolkit.widgets import IndexedToggleFlyout
 
 class PanelVisibilityFlyout(IndexedToggleFlyout):
     _nearest_focus = True  # Up→ближайший к якорю, не всегда левый
-    _nav_side = "above"  # opener above the panel: Up→opener edge, Down from opener enters
+    _nav_side = "above"  # visual side metadata; canonical attachment drives enter/return
 
     def __init__(self, parent_widget: QWidget, *, slot_icon: str):
         super().__init__(parent_widget, slot_count=3, slot_icon=slot_icon)
@@ -22,37 +22,39 @@ class PanelVisibilityFlyout(IndexedToggleFlyout):
         self.btn_center = self.buttons[1]
         self.btn_right = self.buttons[2]
         self.btn_laser = None
-        self._keyboard_navigation_active = False
 
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        # Only activate keyboard navigation if opened via keyboard (Enter)
-        # — hover opens should not intercept arrow keys.
-        try:
-            from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager
+    def _navigation_layer_regions(self):
+        from sli_ui_toolkit.ui.managers.nav_rows import (
+            accepts_navigation_focus,
+            group_visual_rows,
+        )
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+            NavigationControl,
+            NavigationRegion,
+        )
 
-            if NavigationManager.get_instance().last_input_was_keyboard():
-                self._keyboard_navigation_active = True
-            else:
-                self._keyboard_navigation_active = False
-        except Exception:
-            self._keyboard_navigation_active = False
+        def _rows():
+            try:
+                children = [
+                    child
+                    for child in self.findChildren(QWidget)
+                    if accepts_navigation_focus(child) and child.isVisible()
+                ]
+            except RuntimeError:
+                return []
+            return [
+                [NavigationControl(widget) for widget in row]
+                for row in group_visual_rows(children)
+            ]
 
-    def hideEvent(self, event) -> None:
-        self._keyboard_navigation_active = False
-        super().hideEvent(event)
-
-    def focus_first_child(self) -> bool:
-        self._keyboard_navigation_active = True
-        return super().focus_first_child()
-
-    def focus_last_child(self) -> bool:
-        self._keyboard_navigation_active = True
-        return super().focus_last_child()
-
-    def keyPressEvent(self, event) -> None:
-        # No keyboard handling — pure hover preview, arrow/Enter/Esc go to toolbar
-        super().keyPressEvent(event)
+        return (
+            NavigationRegion(
+                layout="rows",
+                id="panel-visibility-rows",
+                rows=_rows,
+                container=self,
+            ),
+        )
 
     def set_mode_and_states(
         self,

@@ -116,16 +116,15 @@ def test_enter_emits_right_clicked_exactly_once(host_button, qapp, key):
     assert button.is_editing() is False, "Enter must not enter edit mode"
 
 
-def test_synthetic_enter_does_not_enter_any_edit_state(host_button, qapp):
-    """A bare keyPressEvent Enter emits the RMB signal and leaves no edit state."""
+def test_canonical_activate_does_not_enter_any_edit_state(host_button, qapp):
+    """The canonical ACTIVATION hook emits the RMB signal and leaves no edit state."""
     _, button = host_button
     seen: list[bool] = []
     button.rightClicked.connect(lambda: seen.append(True))
     before = button.get_value()
 
-    event = _synthetic_press(button, Qt.Key.Key_Return)
+    button.activate()
 
-    assert event.isAccepted(), "Enter is handled by this control"
     assert seen == [True]
     assert button.is_editing() is False
     assert getattr(button, "_editing", False) is False

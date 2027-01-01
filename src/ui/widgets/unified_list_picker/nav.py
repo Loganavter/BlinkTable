@@ -3,10 +3,10 @@
 Two canonical regions (left panel and right panel) are declared on the host
 window's base surface while the picker is visible.  Each region lists the
 materialized row cells (row button + rating steppers) in visual rows; a cell's
-declared ``CARET`` callback handles vertical movement (including virtual-list
-scrolling past the materialized window) while horizontal movement stays the
-toolkit row walk and the left/right region edges carry focus across the panel
-gap by geometry.
+declared ``SELECTION_CURSOR`` hook handles vertical movement as a documented
+local grid cursor (including virtual-list scrolling past the materialized
+window) while horizontal movement stays the toolkit row walk and the
+left/right region edges carry focus across the panel gap by geometry.
 """
 
 from __future__ import annotations
@@ -25,8 +25,6 @@ __all__ = [
     "register_picker_navigation",
     "unregister_picker_navigation",
 ]
-
-_HORIZONTAL = frozenset({Qt.Key.Key_Left, Qt.Key.Key_Right})
 
 
 def _focus_reason() -> Qt.FocusReason:
@@ -176,9 +174,13 @@ def _focus(picker: QWidget, widget: QWidget, reason: Qt.FocusReason) -> bool:
         except Exception:
             _scroll_into_view(widget)
     try:
-        widget.setFocus(reason)
-    except RuntimeError:
-        return False
+        manager = NavigationManager.get_instance()
+        manager.set_navigation_focus(widget, reason=reason)
+    except Exception:
+        try:
+            widget.setFocus(reason)
+        except RuntimeError:
+            return False
     return True
 
 
@@ -250,7 +252,7 @@ def _panel_controls(picker: QWidget, panel: QWidget, panel_name: str):
     for row in _panel_rows(panel):
         controls: list[NavigationControl] = []
         for cell in row:
-            def _on_caret(
+            def _selection_key(
                 key: int,
                 _picker=picker,
                 _panel=panel,
@@ -279,8 +281,8 @@ def _panel_controls(picker: QWidget, panel: QWidget, panel_name: str):
             controls.append(
                 NavigationControl(
                     cell,
-                    capabilities={ControlCapability.CARET},
-                    on_caret=_on_caret,
+                    capabilities={ControlCapability.SELECTION_CURSOR},
+                    on_caret=_selection_key,
                 )
             )
         if controls:

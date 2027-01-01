@@ -20,9 +20,11 @@ the canonical navigation rows keep handing every arrow to ring navigation
 instead of the control.
 
 The value pill is a separate preview, entered with Up; inside it only
-Left/Right change the value, a second Up leaves it upward to the control above,
-and Down returns to the button. This widget carries no color editor of its own
-(the color-valued control is ``ui.widgets.color.ColorSwatch``).
+Left/Right change the value (declared ``DECLARED_KEYS``), a second Up leaves it
+upward to the control above, Down returns to the button, and both Escape exits
+go through the canonical ``navigation_escape`` hooks. This widget carries no
+color editor of its own (the color-valued control is
+``ui.widgets.color.ColorSwatch``).
 
 Used for divider width, magnifier-divider width, and magnifier-guides width
 controls across multi_compare and image_compare toolbars.
@@ -217,9 +219,10 @@ class _ScrollValueFlyout(BaseFlyout):
         The pill's only child is a NoFocus QLabel, so it has no discoverable
         controls: Up from the anchor had nothing to focus, and canonical
         dispatch swallowed Left/Right/Down while the pill held focus. Declaring
-        the shell with IDLE_ARROWS for Left/Right and ``opener`` edges for
+        the shell with DECLARED_KEYS for Left/Right and ``opener`` edges for
         Up/Down keeps the value-step and return-to-anchor contract on the
-        canonical layer stack.
+        canonical layer stack; Escape is the widget's local
+        ``navigation_escape`` hook.
         """
         from sli_ui_toolkit.managers import (
             ControlCapability,
@@ -237,7 +240,7 @@ class _ScrollValueFlyout(BaseFlyout):
                 (
                     NavigationControl(
                         self,
-                        capabilities={ControlCapability.IDLE_ARROWS},
+                        capabilities={ControlCapability.DECLARED_KEYS},
                         idle_keys=frozenset(
                             {int(Qt.Key.Key_Left), int(Qt.Key.Key_Right)}
                         ),
@@ -255,6 +258,18 @@ class _ScrollValueFlyout(BaseFlyout):
                 edges={"up": "opener", "down": "opener", "left": "yield", "right": "yield"},
             ).to_navigation_region(),
         )
+
+    def navigation_escape(self) -> bool:
+        """Local Escape: dismiss the preview through the anchor's repair path."""
+        anchor = getattr(self, "_anchor_widget", None)
+        dismiss = getattr(anchor, "_dismiss_preview", None)
+        if callable(dismiss):
+            dismiss()
+            return True
+        if self.isVisible():
+            self.hide()
+            return True
+        return False
 
     def _navigation_layer_on_close(self):
         # Popping the layer on Up/Down hands focus back to the anchor but must
@@ -356,7 +371,7 @@ class _ScrollValueFlyout(BaseFlyout):
         # The anchor contract (``_hide_flyout``/``_set_hover_split``) belongs
         # to ScrollValueButton; the flyout is also constructed directly with
         # a bare QWidget anchor (the live-scale reflow test), so guard both
-        # calls like keyPressEvent guards ``_dismiss_preview`` — an
+        # calls like ``_dismiss_preview`` guards its focus grant — an
         # AttributeError here would raise inside Qt's event filter during
         # teardown and cascade into unrelated tests (sv-hover-fix).
         hide_flyout = getattr(anchor, "_hide_flyout", None)
@@ -384,11 +399,31 @@ class _ScrollValueFlyout(BaseFlyout):
             self._external_settle_pending = False
             return
 
+        def _point_opener_at_external_focus() -> None:
+            node = getattr(self, "_navigation_layer", None)
+            external = QApplication.focusWidget()
+            if (
+                node is not None
+                and isinstance(external, QWidget)
+                and external is not anchor
+                and not self.isAncestorOf(external)
+            ):
+                node.opener = external
+
+        _point_opener_at_external_focus()
+
         def _settle() -> None:
             self._external_settle_pending = False
             try:
                 if not self.isVisible():
+                    if (
+                        callable(set_split)
+                        and not anchor.underMouse()
+                        and not anchor.hasFocus()
+                    ):
+                        set_split(False)
                     return
+                _point_opener_at_external_focus()
                 prev = getattr(anchor, "_suppress_focus_preview", False)
                 setattr(anchor, "_suppress_focus_preview", True)
                 try:
@@ -405,25 +440,6 @@ class _ScrollValueFlyout(BaseFlyout):
                 return
 
         QTimer.singleShot(0, _settle)
-
-    def keyPressEvent(self, event) -> None:
-        if event.key() == Qt.Key.Key_Escape:
-            # Escape must dismiss the pill AND restore the anchor's own digit,
-            # not merely hide this flyout: a bare self.hide() leaves the button's
-            # _is_scrolling True, so its "value" region keeps painting the
-            # suppressed/empty rows after the flyout is gone — the digit
-            # vanishes. The pill holds focus after Up, so this is exactly the
-            # path the user's Escape takes; route it through the button's
-            # _hide_flyout()-based dismiss (anchor._dismiss_preview).
-            anchor = getattr(self, "_anchor_widget", None)
-            dismiss = getattr(anchor, "_dismiss_preview", None)
-            if callable(dismiss):
-                dismiss()
-            else:
-                self.hide()
-            event.accept()
-            return
-        super().keyPressEvent(event)
 
     def _set_value_content(self, text: str, icon=None) -> None:
         if icon is not None:
@@ -789,46 +805,33 @@ class ScrollValueButton(Button):
         event.accept()
         self._step_value(1 if delta > 0 else -1)
 
-    def keyPressEvent(self, event) -> None:  # noqa: N802
-        key = event.key()
-        scroll_value_debug("keyPressEvent key=%s value=%s widget=%s", key, self._value, id(self))
-        # Enter is this control's SECONDARY ACTION, not an edit-mode toggle
-        # (owner rule 2026-10-20): emit exactly the signal a mouse right click
-        # emits, so every consumer already wired to ``rightClicked`` (the
-        # multi_compare divider-width -> colour picker, onboarding
-        # ``b_expert`` -> colour dialog) works from the keyboard unchanged.
-        # Consumed here so the toolkit Button's own Space/Enter activation
-        # (``_activate_via_keyboard``) never runs: Enter must not toggle, step
-        # or otherwise change the value — the keyboard value path is the wheel
-        # and the Up-pill's Left/Right.
-        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            scroll_value_debug("Enter → rightClicked widget=%s", id(self))
-            self.rightClicked.emit()
-            event.accept()
-            return
-        if key == Qt.Key.Key_Escape:
-            # Escape hides the preview flyout (e.g. after wheel) and must not
-            # propagate to close unrelated flyouts.
-            if self._flyout is not None and self._flyout.isVisible():
-                scroll_value_debug("Escape hide preview widget=%s", id(self))
-                self._dismiss_preview()
-                event.accept()
-                return
-        if key == Qt.Key.Key_Up and (self._flyout is None or not self._flyout.isVisible()):
-            # No preview yet — a programmatic activation focus deliberately
-            # does not raise one. Create it on demand so THIS press can enter
-            # it: leave the event unaccepted, the section then finds the fresh
-            # extension and focuses it.
-            self._show_flyout()
-        super().keyPressEvent(event)
+    def activate(self) -> None:
+        """Canonical ACTIVATION: Enter/Space emit the secondary-action signal.
+
+        Enter is this control's SECONDARY ACTION, not an edit-mode toggle
+        (owner rule 2026-10-20): emit exactly the signal a mouse right click
+        emits, so every consumer already wired to ``rightClicked`` (the
+        multi_compare divider-width -> colour picker, onboarding
+        ``b_expert`` -> colour dialog) works from the keyboard. There is no
+        Enter edit mode; the keyboard value path is the wheel and the
+        Up-pill's Left/Right.
+        """
+        scroll_value_debug("activate → rightClicked widget=%s", id(self))
+        self.rightClicked.emit()
+
+    def navigation_escape(self) -> bool:
+        """Local Escape: dismiss a visible value preview without side effects."""
+        if self._flyout is not None and self._flyout.isVisible():
+            scroll_value_debug("Escape hide preview widget=%s", id(self))
+            self._dismiss_preview()
+            return True
+        return False
 
     def _dismiss_preview(self) -> None:
         """Hide the value pill and hand the keyboard back to this button.
 
-        The single Escape repair path: reached from the pill's own
-        ``keyPressEvent`` (the pill holds focus after Up — see
-        ``_ScrollValueFlyout.keyPressEvent``) and from this button's (a
-        wheel/click preview never steals focus). Must go through
+        The single Escape repair path: reached from the pill's and button's
+        canonical ``navigation_escape`` hooks. Must go through
         ``_hide_flyout()``: it is what resets ``_is_scrolling`` and re-syncs the
         regions, without which the "value" region keeps its suppressed/empty
         rows and the digit stays blank.
@@ -843,7 +846,12 @@ class ScrollValueButton(Button):
             try:
                 from sli_ui_toolkit.managers import NavigationManager
 
-                self.setFocus(NavigationManager.get_instance().current_focus_reason())
+                manager = NavigationManager.get_instance()
+                grant = getattr(manager, "set_navigation_focus", None)
+                if callable(grant):
+                    grant(self, reason=manager.current_focus_reason())
+                else:
+                    self.setFocus(manager.current_focus_reason())
             except Exception:
                 pass
         finally:
@@ -875,8 +883,7 @@ class ScrollValueButton(Button):
             # (MouseFocusReason, hover=False, keyboard=False) and the pill used
             # to pop up on its own at startup and vanish 700 ms later. Show the
             # preview only for a plausible user grant — keyboard (arrow/Tab) or
-            # the pointer actually over the button (a click). Up still works
-            # without a preview: keyPressEvent creates the pill on demand.
+            # the pointer actually over the button (a click).
             if self._keyboard_focus or self._mouse_hovered:
                 self._set_hover_split(True)
                 self._show_flyout()

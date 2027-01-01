@@ -32,12 +32,14 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import QWidget
 
 from sli_ui_toolkit.ui.managers import (
+    AttachmentPolicy,
     ControlCapability,
     NavClaim,
     NavRegion,
     NavSurface,
     NavigationControl,
     NavigationManager,
+    NavigationNode,
     claim_widget as _toolkit_claim_widget,
     controls_for_container as _toolkit_controls_for_container,
     focus_first_child as _toolkit_focus_first_child,
@@ -52,6 +54,7 @@ __all__ = [
     "NavSurface",
     "NavigationSurfaceHandle",
     "claim_widget",
+    "attach_continuation_surface",
     "container_control_rows",
     "controls_for_container",
     "declare_surface_region",
@@ -59,6 +62,8 @@ __all__ = [
     "focus_owner",
     "iter_node_controls",
     "refresh_surface",
+    "retarget_continuation_surface",
+    "surface_continuation",
     "titlebar_role",
     "undeclare",
     "undeclare_all_for_root",
@@ -278,6 +283,79 @@ def with_linked_extension_entry(
         capabilities=capabilities | {ControlCapability.DRILL_IN},
         on_drill_in=_drill_in,
     )
+
+
+def surface_continuation(
+    anchor: QWidget,
+    *,
+    side: str = "below",
+    enter_from: str | None = None,
+    exit_to_anchor: str | None = None,
+    key_authority: str = "shared",
+    enter_policy: str = "optional",
+    on_enter: Callable[[], object] | None = None,
+) -> AttachmentPolicy:
+    """Canonical attached-continuation policy for a host flyout/surface."""
+    return AttachmentPolicy(
+        anchor=anchor,
+        side=side,
+        enter_from=enter_from,
+        exit_to_anchor=exit_to_anchor,
+        key_authority=key_authority,
+        enter_policy=enter_policy,
+        on_enter=on_enter,
+    )
+
+
+def attach_continuation_surface(
+    surface: object,
+    anchor: QWidget,
+    *,
+    side: str = "below",
+    enter_from: str | None = None,
+    exit_to_anchor: str | None = None,
+    key_authority: str = "shared",
+    enter_policy: str = "optional",
+    on_enter: Callable[[], object] | None = None,
+    opener: QWidget | None = None,
+) -> NavigationNode | None:
+    """Attach a surface's registered canonical layer to *anchor*.
+
+    ``SurfaceHost.register_nav_section`` creates the layer before the surface is
+    shown; the host declares the continuation relationship right after show
+    (opener focus return, shared band, no focus steal on push).
+    """
+    if not isinstance(anchor, QWidget):
+        return None
+    node = getattr(surface, "_navigation_layer", None)
+    if node is None:
+        return None
+    node.attachment = surface_continuation(
+        anchor,
+        side=side,
+        enter_from=enter_from,
+        exit_to_anchor=exit_to_anchor,
+        key_authority=key_authority,
+        enter_policy=enter_policy,
+        on_enter=on_enter,
+    )
+    node.opener = opener if isinstance(opener, QWidget) else anchor
+    return node
+
+
+def retarget_continuation_surface(surface: object, anchor: QWidget) -> bool:
+    """Point an already attached surface layer at a new opener/anchor."""
+    if not isinstance(anchor, QWidget):
+        return False
+    node = getattr(surface, "_navigation_layer", None)
+    if node is None:
+        return False
+    attachment = getattr(node, "attachment", None)
+    if not isinstance(attachment, AttachmentPolicy):
+        return False
+    node.attachment = replace(attachment, anchor=anchor)
+    node.opener = anchor
+    return True
 
 
 def _shown_under(widget: QWidget, owner: QWidget | None) -> bool:

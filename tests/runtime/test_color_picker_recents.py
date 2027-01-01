@@ -131,6 +131,10 @@ def test_chip_hover_ring_and_no_resting_border(qapp):
             stable_frames=2,
         )
         chip = row._chip_widgets[0]
+        if chip._hovered:
+            # A prior QTest.mouseMove can leave the offscreen cursor over the
+            # new chip; clear that stale hover before the explicit event pair.
+            QApplication.sendEvent(chip, QEvent(QEvent.Type.Leave))
         assert not chip._hovered
         assert chip.width() >= 60  # ~3x the old 22px chip
         # Offscreen has no window-system enter synthesis — deliver events
