@@ -1,10 +1,10 @@
 """``nav_key`` aims at the anchor's **own** window, not always the main window.
 
-A dialog (Settings, Help, any modal) is its own top-level window: its navigation
-sections are registered against it and its focus chain is its own. Delivering an
+A dialog (Settings, Help, any modal) is its own top-level window: its canonical
+navigation regions are declared on it and its focus chain is its own. Delivering an
 anchored key to the injected main window made the instrument report the *main*
 window's routing — live 2026-10-20, a ``Down`` anchored at the Settings dialog's
-keyboard-page filter was reported as ``section:SessionPickerSection`` with focus
+keyboard-page filter was reported with the main window's region name and focus
 moving inside the main window, so the routing half of ``spec.nav.coverage`` was
 unmeasurable on a dialog.
 
@@ -17,11 +17,11 @@ The rule pinned here:
 * an unknown id still raises ``MethodError`` and must not silently deliver to
   the main window (another process/instance keeps failing the way it did).
 
-Falsification (RED before the fix): with two windows each owning a section that
-moves focus Down inside its own row, a dialog-anchored ``Down`` that is delivered
-to the main window reports ``section:_MainRowSection`` (and moves the main
-window's focus) — the assertions below demand ``section:_DialogRowSection`` and
-the dialog's own next button.
+Falsification (RED before the fix): with two windows each declaring its own
+canonical row region, a dialog-anchored ``Down`` that is delivered to the main
+window reports ``section:main-rows`` (and moves the main window's focus) — the
+assertions below demand ``section:dialog-rows`` and the dialog's own next
+button.
 
 Runs offscreen only — no Xvfb (the supervisor runs the live proof).
 """
@@ -36,48 +36,6 @@ from core.control import nav_state
 from core.control.discovery import MethodError
 from core.control.handlers import ControlHandlers
 from ui.actions.registry import ActionRegistry
-
-
-class _MainRowSection:
-    """Owns the main window's button row; Down/Up move inside it."""
-
-    def __init__(self, row: list[Button], window: QWidget) -> None:
-        self._row = row
-        self._window = window
-
-    def owns(self, widget) -> bool:  # noqa: ANN001 (duck-typed)
-        return widget in self._row
-
-    def _move(self, delta: int) -> bool:
-        # Window-scoped on purpose: the point of this module is that two windows
-        # each have their own focus chain, so a section must not read the
-        # app-wide focus widget of the *other* window.
-        focused = self._window.focusWidget()
-        if focused not in self._row:
-            self._row[0].setFocus(Qt.FocusReason.OtherFocusReason)
-            return True
-        index = (self._row.index(focused) + delta) % len(self._row)
-        self._row[index].setFocus(Qt.FocusReason.OtherFocusReason)
-        return True
-
-    def navigate(self, key: int, widget) -> bool:  # noqa: ANN001
-        if key == Qt.Key.Key_Down:
-            return self._move(1)
-        if key == Qt.Key.Key_Up:
-            return self._move(-1)
-        return False
-
-    def focus_first(self, ref_x=None, *, reason=Qt.FocusReason.OtherFocusReason) -> bool:  # noqa: ANN001
-        self._row[0].setFocus(reason)
-        return True
-
-    def focus_last(self, ref_x=None, *, reason=Qt.FocusReason.OtherFocusReason) -> bool:  # noqa: ANN001
-        self._row[-1].setFocus(reason)
-        return True
-
-
-class _DialogRowSection(_MainRowSection):
-    """The dialog's own section — a different name, same row mechanics."""
 
 
 def _qapp() -> QApplication:
@@ -109,7 +67,7 @@ def _button_id(handlers: ControlHandlers, label: str) -> str:
 
 
 class _Harness:
-    """A main window plus (optionally) a dialog, each with its own section."""
+    """A main window plus (optionally) a dialog, each with its own row region."""
 
     def __init__(self, app: QApplication, *, with_dialog: bool = True) -> None:
         self.manager = nav_state.nav_manager()
@@ -120,20 +78,20 @@ class _Harness:
         for button in self.row:
             layout.addWidget(button)
         self.window.show()
-        from core.nav_surfaces import declare_rows_surface
+        from core.nav_surfaces import NavRegion, declare_surface_region
 
-        self.handle = declare_rows_surface(
+        self.handle = declare_surface_region(
             self.window,
-            lambda: [[self.row[0]], [self.row[1]]],
-            tag="main-rows",
-            mode="explicit",
-            root=self.window,
+            NavRegion(
+                id="main-rows",
+                owner=self.window,
+                rows=lambda: [[self.row[0]], [self.row[1]]],
+            ),
         )
         self.row[0].setFocus(Qt.FocusReason.OtherFocusReason)
 
         self.dialog: QDialog | None = None
         self.dialog_row: list[Button] = []
-        self.dialog_section = None
         if with_dialog:
             self.dialog = QDialog(self.window)
             self.dialog.resize(240, 160)
@@ -144,12 +102,13 @@ class _Harness:
             for button in self.dialog_row:
                 dialog_layout.addWidget(button)
             self.dialog.show()
-            self.dialog_handle = declare_rows_surface(
+            self.dialog_handle = declare_surface_region(
                 self.dialog,
-                lambda: [[self.dialog_row[0]], [self.dialog_row[1]]],
-                tag="dialog-rows",
-                mode="explicit",
-                root=self.dialog,
+                NavRegion(
+                    id="dialog-rows",
+                    owner=self.dialog,
+                    rows=lambda: [[self.dialog_row[0]], [self.dialog_row[1]]],
+                ),
             )
             self.dialog_row[0].setFocus(Qt.FocusReason.OtherFocusReason)
         _pump(app)
@@ -175,10 +134,10 @@ class _Harness:
 
 
 def test_dialog_anchor_drives_the_dialog_window() -> None:
-    """A dialog-anchored key must report the *dialog's* section and its focus.
+    """A dialog-anchored key must report the *dialog's* region and its focus.
 
     Falsification: before the fix the key went to the main window, so the step
-    read ``section:_MainRowSection`` and the dialog's focus never moved.
+    read ``section:main-rows`` and the dialog's focus never moved.
     """
     app = _qapp()
     harness = _Harness(app)
@@ -202,7 +161,7 @@ def test_dialog_anchor_drives_the_dialog_window() -> None:
         harness.close()
 
 
-def test_main_window_anchor_still_reports_main_sections() -> None:
+def test_main_window_anchor_still_reports_main_regions() -> None:
     """Regression: an anchor inside the main window keeps main-window routing."""
     app = _qapp()
     harness = _Harness(app)

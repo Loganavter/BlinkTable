@@ -79,7 +79,7 @@ the server.
 | `dump_ui_layout` | read | widget tree JSON (geometry, colors, bound action ids) |
 | `list_surfaces` | read | capture-surface names for `capture_surface` (live/capturable flags) |
 | `ui_elements` | read | live inventory of interactive elements (id, role, label, rects, enabled, properties bag; role/label/properties/limit filters) |
-| `ui_nav_state` | read | live keyboard-navigation model: sections + focus + overlay children no section owns (live-only) |
+| `ui_nav_state` | read | live keyboard-navigation model: canonical layers/regions + focus + overlay children no region owns (live-only) |
 | `jobs_list` | read | live in-flight long passes (kind, status, progress, elapsed_s, message) |
 | `wait_for` | read | block until one expectation holds (element id visible+enabled, role+label exists, or jobs settle); a timeout returns the last observed state (live-only) |
 | `get_canvas_scene` | read | one tab's canvas scene as deterministic JSON: panes, dividers, every magnifier instance (hidden ones flagged), canvas size, camera/projection transform; every geometry field names its coordinate space and its source (live-only) |
@@ -102,7 +102,7 @@ Use it instead of hand-rolled `sleep`+`grep` sequences: those report a result wh
 folder ever opened (2026-10-26).
 
 | `press_keys` | write | inject keyboard combos (`target=` aims them at one element); the window is activated first and the result reports `activated`/`focus_is_ours` |
-| `nav_key` | write | press keys through the app's own navigation sections and report what took them (live-only) |
+| `nav_key` | write | press keys through the app's canonical navigation layers/regions and report what took them (live-only) |
 | `ui_click` | write | click an element by id, in-process (live-only) |
 | `ui_batch` | write | run an ordered list of the single-action verbs in ONE call (`ui_click`/`ui_hover`/`ui_focus`/`ui_press`/`ui_wheel`/`press_keys`/`wait_for`/`run_action`/`set_setting`); per-item results, stops at the first failure unless `stop_on_error=false`, no rollback (each item is as live-only as its own tool) |
 | `ui_hover` | write | hover an element by id, in-process (live-only) |
@@ -365,15 +365,16 @@ first. Devtool demo names are `live: false, capturable: false`.
 ### Judging keyboard reachability (`ui_nav_state` + `nav_key`)
 
 The app's keyboard cursor is **not** `QApplication.focusWidget()`. Arrow keys
-belong to `sli_ui_toolkit`'s `NavigationManager`, which keeps an ordered list of
-*sections* (title bar → tab strip → session picker → a tab's toolbar/grid rows)
-and hands a key to the section whose `owns()` accepts the focused widget; whole
-surfaces (the Quick Look overlay, flyouts) instead handle keys in their own
-`keyPressEvent` and are owned by no section. `press_keys` cannot judge that
-model: it aims one event at one widget (right for a canvas, whose shortcuts are
-not in the focus chain) and its events carry no focus attribution, so the
-sections never engage and "the key reached the control" is indistinguishable
-from "the key went nowhere". It does make the window OS-active first and report
+belong to `sli_ui_toolkit`'s `NavigationManager`, which keeps an ordered stack
+of canonical layers → regions → controls (title bar → tab strip → session
+picker → a tab's toolbar/grid rows; see docs/dev/NAVIGATION.md) and routes a
+key through the top live layer to the declared control owning the focused
+widget; whole surfaces (the Quick Look overlay, flyouts) are canonical layers
+in that same stack. `press_keys` cannot judge that model: it aims one event at
+one widget (right for a canvas, whose shortcuts are not in the focus chain) and
+its events carry no focus attribution, so the canonical dispatch never engages
+and "the key reached the control" is indistinguishable from "the key went
+nowhere". It does make the window OS-active first and report
 `activated`/`focus_is_ours` (the same two fields `nav_key` reports), so a
 delivered key is at least distinguishable from one the window system dropped.
 
@@ -381,28 +382,28 @@ Two tools close that gap; both are **live-only**:
 
 | Call | What it answers |
 |---|---|
-| `ui_nav_state {}` | the model itself: ordered `sections` (section + owner + `extra_keys`), `focus`, `last_keyboard_focus`, `modality`, and every open in-window `overlays` entry with its focusable `children` — each child carrying `owned_by_section` (`null` = Qt could focus it, no section drives it: the honest "a key cannot reach this" signal) and `keyboard_ring` (the toolkit's own cursor-visibility flag) |
-| `nav_key {keys, anchor?}` | what a key *does*: the event goes to the widget a user's key would reach (optionally focusing `anchor=<element id>` first, with the app's own focus-reason policy) and travels through the app's real filters; each `steps[]` entry reports `handled` — `section:<name>` (a navigation section acted), `focus` (Qt moved focus, no section), `surface` (the widget/surface's own `keyPressEvent` took it without moving focus), `unhandled` (the key was lost) — plus `accepted`, `focus_before`/`focus_after` and the owner before/after. `activated: false` means the app window could not be made OS-active, so the measurement describes an app a real keyboard could not reach either |
+| `ui_nav_state {}` | the model itself: ordered `layers` → `regions` (canonical regions, ids and owners), `focus`, `last_keyboard_focus`, `modality`, and every open in-window `overlays` entry with its focusable `children` — each child carrying `owned_by_section` (retained channel key for the owning region id; `null` = Qt could focus it, no region drives it: the honest "a key cannot reach this" signal) and `keyboard_ring` (the toolkit's own cursor-visibility flag) |
+| `nav_key {keys, anchor?}` | what a key *does*: the event goes to the widget a user's key would reach (optionally focusing `anchor=<element id>` first, with the app's own focus-reason policy) and travels through the app's real filters; each `steps[]` entry reports `handled` — `section:<region-id>` (the canonical owning region acted; retained label), `focus` (Qt moved focus, no region), `surface` (the widget/surface's own `keyPressEvent` took it without moving focus), `unhandled` (the key was lost) — plus `accepted`, `focus_before`/`focus_after` and the owner before/after. `activated: false` means the app window could not be made OS-active, so the measurement describes an app a real keyboard could not reach either |
 
 Reachability is therefore *measured*, not assumed: `ui_nav_state` shows which
-controls no section owns, and `nav_key` shows whether a key aimed at one of
+controls no region owns, and `nav_key` shows whether a key aimed at one of
 them changes anything (an `unhandled` step is the evidence, not a guess). Do not
 substitute `ui_click` for this judgement — it delivers in-process, so it fires
 a handler even for a widget a real mouse or keyboard cannot reach. Conversely,
 `ui_click`'s in-process path cannot *reveal* a keyboard gap: `nav_key` is the
 only honest instrument for it. The 2026-10-17 gallery session measured 20/20
 Quick Look children unowned with `Down` unhandled at the action row; that panel
-now registers its own modal section on show (`ui/quick_look/nav_section.py`,
+now declares its own modal layer on show (`ui/quick_look/nav_section.py`,
 `SECTION_ATTR`), so treat those numbers as the historical baseline, not as the
 current state — re-measure with `ui_nav_state`/`nav_key` before quoting them.
 
 `nav_key` measures the anchor's **window**, not always the main one. When an
 `anchor` (also accepted as `from` / `element_id`) is given, the keys are
 delivered in that widget's own top-level window — a dialog such as Settings or
-Help registers its own sections and keeps its own focus chain, so a
-dialog-anchored `Down` reports the *dialog's* section, where delivering to the
-main window reported `section:SessionPickerSection` and moved focus inside the
-main window instead. `window_source` in the result says which window was driven:
+Help declares its own canonical layers/regions on the dialog surface and keeps
+its own focus chain, so a dialog-anchored `Down` reports the *dialog's* region,
+where delivering to the main window reported the main-window picker region and
+moved focus inside the main window instead. `window_source` in the result says which window was driven:
 `"anchor"` (the anchor's own top-level), `"main"` (no anchor — the historical
 target, unchanged for existing callers), or `"main-fallback"` (the anchor's
 window disappeared mid-call). The `window` field describes that window in the

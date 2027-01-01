@@ -17,7 +17,6 @@ __all__ = [
     "mark_layer_owner",
     "register",
     "rows",
-    "section_of",
     "unregister",
 ]
 
@@ -86,10 +85,6 @@ def layer_regions(host, surface):
             },
         ).to_navigation_region(),
     )
-
-
-def section_of(host):
-    return getattr(host, SECTION_ATTR, None)
 
 
 def register(host, surface) -> None:

@@ -116,7 +116,8 @@ def test_no_navigation_manager_private_sections():
             if _NAV_PRIVATE_RE.search(line):
                 offenders.append(f"{rel(py)}:{lineno}: {line.strip()}")
     assert not offenders, (
-        "Found private NavigationManager._sections access — use the return "
-        "value of declare_toolbar_navigation() / declare_navigation_rows() "
-        "via tabs.host_helpers instead (C6):\n  - " + "\n  - ".join(offenders)
+        "Found private NavigationManager._sections access — declare canonical "
+        "NavRegion data through core.nav_surfaces.declare_surface_region() / "
+        "tabs.host_helpers.declare_container_navigation() instead (C6):\n  - "
+        + "\n  - ".join(offenders)
     )

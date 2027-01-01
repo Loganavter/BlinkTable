@@ -700,7 +700,7 @@ class ColorPickerDialog(ThemedDialog):
 
         picker_region = NavRegion(
             id="color-picker",
-            owner=self,
+            owner=self._picker_container,
             rows=_picker_rows,
             edges={"up": "consume"},
         )
@@ -709,11 +709,10 @@ class ColorPickerDialog(ThemedDialog):
             picker_region,
             opener=self._opener,
             on_escape=self.reject,
-            claim_mode="explicit",
         )
         self._picker_nav_section = self._picker_nav_handle
         # The opener enters this non-modal dialog through the manager's
-        # retained side metadata (the toolkit host adapter consumes it as a
+        # retained side metadata (the host declaration turns it into a
         # canonical CARET pre-action; the picker implements
         # ``focus_first_child()``); focus return is the canonical surface
         # ``opener`` declared above.
