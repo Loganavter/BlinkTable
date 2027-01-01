@@ -1,30 +1,55 @@
 """Escape on the value pill must restore the button's own digit.
 
 Regression: while the pill holds keyboard focus (Up moved the keyboard into
-it), the Escape that dismisses it arrived at
-``_ScrollValueFlyout.keyPressEvent``, whose Esc branch called ``self.hide()``
-directly and never went through ``ScrollValueButton._hide_flyout()``.
-``_is_scrolling`` therefore stayed ``True``, so the button's "value" region
-kept painting its suppressed/empty rows after the flyout was gone — the digit
-vanished instead of reappearing.
+it), the Escape that dismisses it used to bypass ``ScrollValueButton
+._hide_flyout()`` and leave ``_is_scrolling`` True, so the button's "value"
+region kept painting its suppressed/empty rows after the flyout was gone — the
+digit vanished instead of reappearing.
 
-The nearest working sibling is the wheel-preview exit: there the flyout does
-not take focus, Escape reaches the button's own ``keyPressEvent`` and lands in
-``_dismiss_preview()``, which goes through ``_hide_flyout()`` and resets
-``_is_scrolling``. Both exit paths must restore the digit.
+Both exits now route through the canonical ``navigation_escape`` hooks on the
+button and pill (no widget keyPressEvent), so the same repair path runs for a
+focused pill and a focus-less wheel preview.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QKeyEvent
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
+from core.nav_surfaces import (
+    NavRegion,
+    declare_surface_region,
+    undeclare,
+    with_linked_extension_entry,
+)
 from ui.widgets.scroll_value_button import ScrollValueButton
 
 
-def _press(widget, key: Qt.Key) -> None:
-    event = QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier)
-    widget.keyPressEvent(event)
+@pytest.fixture
+def host_button(qtbot, qapp):
+    host = QWidget()
+    host.resize(240, 140)
+    layout = QVBoxLayout(host)
+    layout.setContentsMargins(24, 24, 24, 24)
+    button = ScrollValueButton(icon=None, min_value=0, max_value=10, start=5)
+    layout.addWidget(button)
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    declare_surface_region(
+        host,
+        NavRegion(
+            id="svb-escape-test",
+            owner=host,
+            rows=lambda b=button: [[with_linked_extension_entry(b)]],
+        ),
+    )
+    try:
+        yield host, button
+    finally:
+        undeclare(host)
 
 
 def _value_rows_text(button: ScrollValueButton):
@@ -44,34 +69,49 @@ def _open_value_pill(button: ScrollValueButton) -> None:
     assert _value_rows_text(button) == []
 
 
-def test_escape_on_value_flyout_restores_button_digit(qtbot):
-    button = ScrollValueButton(icon=None, min_value=0, max_value=10, start=5)
-    qtbot.addWidget(button)
-    button.show()
+def _kbd_focus(button: ScrollValueButton) -> None:
+    button.clearFocus()
+    QTest.keyClick(button, Qt.Key.Key_F1)
+    button.setFocus(Qt.FocusReason.OtherFocusReason)
 
-    _open_value_pill(button)
 
-    # Up puts the keyboard on the pill, so Esc lands there.
-    _press(button._flyout, Qt.Key.Key_Escape)
+def test_escape_on_value_flyout_restores_button_digit(host_button, qapp):
+    _, button = host_button
+    _kbd_focus(button)
+    qapp.processEvents()
+    pill = button._flyout
+    assert pill is not None and pill.isVisible()
 
-    assert not button._flyout.isVisible()
+    # Up puts the keyboard on the pill, so Escape lands there.
+    QTest.keyClick(button, Qt.Key.Key_Up)
+    qapp.processEvents()
+    assert pill.hasFocus()
+
+    QTest.keyClick(pill, Qt.Key.Key_Escape)
+    qapp.processEvents()
+
+    assert not pill.isVisible()
     assert _value_rows_text(button) == ["5"], (
         "the button's own digit must return after Esc dismisses the pill"
     )
     assert button._is_scrolling is False
+    assert QApplication.focusWidget() is button
 
 
-def test_escape_on_button_still_restores_digit(qtbot):
-    """Working sibling: when Escape reaches the button itself (the wheel-preview
-    flyout never steals focus), ``_dismiss_preview()`` already resets the digit.
-    Guard that path so the fix cannot regress it."""
-    button = ScrollValueButton(icon=None, min_value=0, max_value=10, start=3)
-    qtbot.addWidget(button)
-    button.show()
+def test_escape_on_button_still_restores_digit(host_button, qapp):
+    """Working sibling: when Escape reaches the button itself (the wheel/click
+    preview never steals focus), the same canonical local Escape resets the
+    digit."""
+    _, button = host_button
+    _kbd_focus(button)
+    qapp.processEvents()
+    pill = button._flyout
+    assert pill is not None and pill.isVisible()
+    assert button.hasFocus()
 
-    _open_value_pill(button)
+    QTest.keyClick(button, Qt.Key.Key_Escape)
+    qapp.processEvents()
 
-    _press(button, Qt.Key.Key_Escape)
-
-    assert _value_rows_text(button) == ["3"]
+    assert not pill.isVisible()
+    assert _value_rows_text(button) == ["5"]
     assert button._is_scrolling is False

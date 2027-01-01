@@ -168,8 +168,8 @@ class MagnifierVisibilityController:
         self._last_flyout_hide_ts = 0.0
         self._wiring = None
         self._shutdown_done = False
-        # Re-entrancy latch: the flyout's own focus restore re-delivers FocusOut
-        # into _handle_button_event -> hide() (test_transient_magnifier_hide_reentrancy).
+        # Re-entrancy latch: the flyout's own hide/focus restore can re-deliver
+        # a nested hide through the host filter (test_transient_magnifier_hide_reentrancy).
         self._hiding = False
         self._wire_button()
 
@@ -241,11 +241,12 @@ class MagnifierVisibilityController:
         Called from the window close path (``MarkShuttingDownStep`` ->
         ``UIManager.shutdown`` -> ``TransientUIManager.shutdown``) *before*
         the steps that hide/close windows. Those steps still produce one last
-        burst of focus events; while this controller stayed live, each
-        FocusOut ran ``hide()`` (focus back to the button) and each FocusIn
-        re-armed the hover timer that re-opens the flyout — the owner's
-        post-close ``[magnifier-visibility] btn_magnifier event=9`` loop
-        (2026-10-26). Latched, armed-off and un-wired, the burst is inert.
+        burst of focus events; while this controller stayed live, a FocusIn
+        re-armed the hover timer that re-opens the flyout and an explicit
+        close's FocusOut re-entered ``hide()`` — the owner's post-close
+        ``[magnifier-visibility] btn_magnifier event=9`` loop (2026-10-26).
+        FocusOut is now inert for preview dismissal, and latched/armed-off/
+        un-wired the burst is fully inert.
         """
         if getattr(self, "_shutdown_done", False):
             return
@@ -332,22 +333,25 @@ class MagnifierVisibilityController:
         btn = getattr(self.widget, "btn_magnifier", None)
         if btn is None:
             return
-        # Preview — keep focus on btn_magnifier with its ring. Hover opens
-        # stay preview-only; keyboard opens register the canonical layer
-        # (grab_focus=False) so Down enters the three visibility toggles.
-        keyboard_driven = reason == "keyboard"
-        if reason != "hover" and not keyboard_driven:
-            try:
-                from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager as _NM
-                keyboard_driven = _NM.get_instance().last_input_was_keyboard()
-            except Exception:
-                pass
+        # Preview — keep focus on btn_magnifier with its ring. The canonical
+        # attached layer is always registered (grab_focus=False) so arrows can
+        # enter the three toggles while Left/Right still walk the toolbar band.
         flyout = getattr(self.widget, "magnifier_visibility_flyout", None)
         if flyout is None:
             return
         flyout.show_for_button(
             btn, host.parent_widget, hover_delay_ms=0,
-            grab_focus=False, register_nav_section=keyboard_driven, animation="none",
+            grab_focus=False, animation="none",
+        )
+        from core.nav_surfaces import attach_continuation_surface
+
+        attach_continuation_surface(
+            flyout,
+            btn,
+            side="below",
+            enter_policy="optional",
+            on_enter=lambda: QApplication.focusWidget() is btn,
+            opener=btn,
         )
         host._magn_popup_open = True
         host._magn_popup_last_open_ts = time.monotonic()
@@ -426,45 +430,8 @@ class MagnifierVisibilityController:
                 self._hover_timer.start(AppConstants.TRANSIENT_HOVER_OPEN_DELAY_MS)
             return False
         if et == QEvent.Type.FocusOut:
-            # Mirror bottom MagnifierSettingsHoverController: stay open while
-            # focus is inside btn+flyout, hide when it leaves (keyboard-driven).
-            # Without this, Up→enter keeps flyout alive but Up→previous-row
-            # would never close it; the hover-leave timer alone is too slow for
-            # keyboard.
-            from PySide6.QtWidgets import QApplication as _QApp
-
-            _new = _QApp.focusWidget()
-            _flyout = getattr(self.widget, "magnifier_visibility_flyout", None)
-            _still = _new is not None and (
-                _new is btn or (_flyout is not None and _flyout.isAncestorOf(_new))
-            )
-            if not _still:
-                # Keep open only if focus ring still alive on btn/flyout and
-                # last input was keyboard — same guard as bottom panel.
-                try:
-                    from sli_ui_toolkit.ui.managers.navigation_manager import (
-                        NavigationManager as _NM,
-                    )
-
-                    _has_ring = bool(getattr(btn, "_keyboard_focus", False) and btn.hasFocus())
-                    if not _has_ring:
-                        # Check flyout children rings as well
-                        for _b in (
-                            getattr(_flyout, "btn_left", None),
-                            getattr(_flyout, "btn_center", None),
-                            getattr(_flyout, "btn_right", None),
-                        ):
-                            if _b is not None and getattr(_b, "_keyboard_focus", False) and _b.hasFocus():
-                                _has_ring = True
-                                break
-                    if not _has_ring or not _NM.get_instance().last_input_was_keyboard():
-                        self.hide(reason="focus_out")
-                        return False
-                except Exception:
-                    # Never silent: a swallowed RecursionError IS the 2026-10-28 freeze.
-                    logger.exception("[magnifier-visibility] focus-out hide failed")
-                # Still hide when focus truly left the unit
-                flyout.schedule_auto_hide(0)
+            # Focus movement never cancels the preview: pointer leave owns
+            # hover dismissal and the canonical attached layer owns Escape.
             return False
         if et == QEvent.Type.Wheel:
             use_magnifier = bool(_query_overlay(host.store, "overlay.enabled", False))

@@ -173,14 +173,18 @@ def _visibility_stand(monkeypatch):
 # --------------------------------------------------------------------------
 
 
-def test_running_controller_still_hides_on_focus_out(qapp, monkeypatch):
+def test_running_controller_focus_out_does_not_cancel_preview(qapp, monkeypatch):
     stand = _visibility_stand(monkeypatch)
 
     _focus(stand.button, QEvent.Type.FocusOut)
 
+    assert stand.flyout.hide_calls == 0, (
+        "keyboard focus movement no longer cancels the preview; pointer leave "
+        "and the canonical layer own dismissal"
+    )
+    stand.controller.hide(reason="explicit")
     assert stand.flyout.hide_calls == 1, (
-        "an un-latched controller stopped reacting to FocusOut — the latch "
-        "must only engage on shutdown"
+        "an un-latched controller must still close on explicit hide"
     )
 
 

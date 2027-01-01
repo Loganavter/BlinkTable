@@ -21,11 +21,11 @@ and Enter enters its edit mode; the toolkit manager owns the row walk. The chips
 themselves are ``StrongFocus`` + ``FocusLayer`` ring (so Left/Right steps
 within the row); the SV square is ``StrongFocus`` too, but it stays a
 navigation stop until ``Enter`` explicitly enters its value-edit mode.
-While navigating, arrows belong to the section (the square does not consume
-them); while editing (``is_editing()`` — the toolkit's value-edit contract),
-arrows and WASD move the crosshair, ``Enter`` commits and ``Esc`` reverts to
-the saturation/value captured on entry. Movement is *held-key* based, not
-per-keypress: the square feeds the held arrows into
+While navigating, arrows belong to the canonical row walk (the square
+declares the grid-style ``SELECTION_CURSOR`` hook only for Up/Down between
+declared rows); while editing (``is_editing()`` — the toolkit's value-edit
+contract), ``VALUE_EDIT`` routes Enter/Escape/arrow adjust through the
+toolkit manager, and the square's local WASD map feeds the held keys into
 ``ui.widgets.color.sv_movement.KeyHoldStepper``, so two directions at once
 move diagonally at axis speed (each axis ``step/sqrt(2)``) and a held key
 moves continuously on a 16 ms timer with a 1x->4x ramp; a tap still applies
@@ -364,9 +364,17 @@ class _SVSquare(QWidget):
         # Held keys die with the focus: the keyRelease will go to the new
         # focus widget, so without this clear the timer would run forever.
         self._stepper.clear()
-        # Leaving the widget ends edit mode but keeps the live value (same as
-        # the toolkit Slider's focus-out); only Esc reverts.
-        self._editing = False
+        if self._editing:
+            # Focus leaving cancels local VALUE_EDIT through the canonical
+            # state: only Enter commits, Escape/focus loss reverts.
+            try:
+                from sli_ui_toolkit.ui.managers.navigation_manager import (
+                    NavigationManager,
+                )
+
+                NavigationManager.get_instance().cancel_value_edit(self)
+            except Exception:
+                self.revertEdit()
         self.update()
         super().focusOutEvent(event)
 
@@ -379,35 +387,36 @@ class _SVSquare(QWidget):
     def keyPressEvent(self, event) -> None:  # noqa: N802
         key = event.key()
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            # Standalone widget path; a hosted picker routes Enter through
+            # the canonical VALUE_EDIT capability, which calls begin/commitEdit.
             if self._editing:
-                self._leave_edit_mode(commit=True)
+                self.commitEdit()
             else:
-                self._enter_edit_mode()
+                self.beginEdit()
             event.accept()
             return
-        if key == Qt.Key.Key_Escape:
+        if key in self._NAV_ARROW_KEYS:
             if self._editing:
-                self._leave_edit_mode(commit=False)
-                event.accept()
-                return
-            # Not editing: Esc propagates to the dialog's reject().
-            super().keyPressEvent(event)
+                arrow = self._EDIT_ADJUST_KEYS.get(key)
+                if arrow is not None:
+                    if not event.isAutoRepeat():
+                        self._stepper.press(arrow)
+                    event.accept()
+                    return
+            # Not editing: arrows belong to the canonical row walk; Escape is
+            # owned by canonical VALUE_EDIT / surface policy, never a widget
+            # key handler.
+            event.ignore()
             return
         if self._editing:
+            # WASD is this square's local edit-key map.
             arrow = self._EDIT_ADJUST_KEYS.get(key)
             if arrow is not None:
-                # Auto-repeat is redundant: the held-key set already has the
-                # key, and restarting a tap here would double the step.
                 if not event.isAutoRepeat():
                     self._stepper.press(arrow)
                 event.accept()
                 return
             super().keyPressEvent(event)
-            return
-        if key in self._NAV_ARROW_KEYS:
-            # Not editing: arrows are the picker row section's (ring walk).
-            # Ignore so the section's trial dispatch / event filter keeps them.
-            event.ignore()
             return
         super().keyPressEvent(event)
 
@@ -696,7 +705,7 @@ class ColorPickerDialog(ThemedDialog):
             controls = controls_for_container(self._actions_container)
             if controls:
                 rows.append(controls)
-            return self._attach_row_walk(rows)
+            return self._attach_row_selection(rows)
 
         picker_region = NavRegion(
             id="color-picker",
@@ -713,7 +722,7 @@ class ColorPickerDialog(ThemedDialog):
         self._picker_nav_section = self._picker_nav_handle
         # The opener enters this non-modal dialog through the manager's
         # retained side metadata (the host declaration turns it into a
-        # canonical CARET pre-action; the picker implements
+        # canonical DRILL_IN pre-action; the picker implements
         # ``focus_first_child()``); focus return is the canonical surface
         # ``opener`` declared above.
         opener = self._opener
@@ -741,13 +750,14 @@ class ColorPickerDialog(ThemedDialog):
 
         self.mark_theme_ui_ready()
 
-    def _attach_row_walk(self, rows):
+    def _attach_row_selection(self, rows):
         """Keep declared row order walkable across non-aligned x bands.
 
-        Declared as a canonical ``CARET`` capability on each row control: Up/Down
-        step to the nearest-x control of the adjacent declared row (window-local
-        coordinates), Left/Right stay with the toolkit geometry. Deletion owner:
-        H2 once the toolkit row layout handles non-overlapping row bands itself.
+        Grid-style roving cursor declared as the canonical
+        ``SELECTION_CURSOR`` capability on each row control: Up/Down step to
+        the nearest-x control of the adjacent declared row, while Left/Right
+        and Home/End stay with the toolkit geometry. Focus grants go through
+        ``NavigationManager.set_navigation_focus``.
         """
         from dataclasses import replace
 
@@ -764,8 +774,8 @@ class ColorPickerDialog(ThemedDialog):
             except Exception:
                 return 0.0
 
-        def _make_caret(row_index: int, source: NavigationControl):
-            def _on_caret(key: int) -> bool:
+        def _row_selection_handler(row_index: int, source: NavigationControl):
+            def _handle(key: int) -> bool:
                 key_int = int(key)
                 if key_int == int(Qt.Key.Key_Down):
                     step = 1
@@ -785,35 +795,33 @@ class ColorPickerDialog(ThemedDialog):
                     key=lambda control: abs(_center_x(control.widget) - source_x),
                 )
                 try:
-                    reason = NavigationManager.get_instance().current_focus_reason()
-                except Exception:
-                    reason = Qt.FocusReason.OtherFocusReason
-                try:
-                    target.widget.setFocus(reason)
+                    manager = NavigationManager.get_instance()
+                    reason = manager.current_focus_reason()
+                    manager.set_navigation_focus(target.widget, reason=reason)
                 except Exception:
                     return False
                 return True
 
-            return _on_caret
+            return _handle
 
         built_rows = []
         for row_index, row in enumerate(rows):
             built_row = []
             for control in row:
-                caret = _make_caret(row_index, control)
+                handler = _row_selection_handler(row_index, control)
                 built_row.append(
                     replace(
                         control,
                         capabilities=frozenset(control.capabilities)
-                        | {ControlCapability.CARET},
-                        on_caret=caret,
+                        | {ControlCapability.SELECTION_CURSOR},
+                        on_caret=handler,
                     )
                 )
             if built_row:
                 built_rows.append(built_row)
         return built_rows
 
-    def showEvent(self, event) -> None:  # noqa: N802
+    def showEvent(self, event) -> None:  # noqa: N802    def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         # The picker has no explicit decorate_dialog call: the app-wide
         # decorator builds the CSD bar at Polish time, which lands just
@@ -991,11 +999,10 @@ class ColorPickerDialog(ThemedDialog):
         self._picker_row = QHBoxLayout(self._picker_container)
         self._picker_row.setContentsMargins(0, 0, 0, 0)
         self._picker_row.setSpacing(0)
-        # The SV square is a navigation stop (StrongFocus) but its bare arrows
-        # stay the row section's: the 2D surface has no row/column model, so
-        # arrows would fight the ring walk. Enter enters its explicit edit
-        # mode, where arrows + WASD mean one axis each (W/S = value, A/D =
-        # saturation) — see ``_SVSquare.keyPressEvent``.
+        # The SV square is a navigation stop (StrongFocus) with the declared
+        # VALUE_EDIT + SELECTION_CURSOR capabilities: Enter enters edit mode
+        # where canonical arrow adjust and the local WASD map move one axis
+        # each (W/S = value, A/D = saturation).
         self._sv = _SVSquare(self)
         self._sv.svChanged.connect(self._on_sv_changed)
         self._picker_row.addWidget(self._sv, 1)

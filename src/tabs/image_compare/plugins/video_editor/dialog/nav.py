@@ -52,7 +52,7 @@ def _nav_rows(dialog) -> list[QWidget]:
 
 
 def _tab_bar_control(tab_bar) -> NavigationControl:
-    def _caret(key: int) -> bool:
+    def _selection_key(key: int) -> bool:
         key_int = int(key)
         if key_int == int(Qt.Key.Key_Left):
             return bool(tab_bar.move_cursor(-1))
@@ -64,10 +64,10 @@ def _tab_bar_control(tab_bar) -> NavigationControl:
         tab_bar,
         capabilities={
             ControlCapability.ACTIVATION,
-            ControlCapability.CARET,
+            ControlCapability.SELECTION_CURSOR,
         },
         on_activate=lambda: tab_bar.activate_cursor(),
-        on_caret=_caret,
+        on_caret=_selection_key,
     )
 
 

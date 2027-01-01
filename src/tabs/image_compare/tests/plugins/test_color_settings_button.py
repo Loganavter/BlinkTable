@@ -133,7 +133,6 @@ def test_color_button_disconnects_store_when_destroyed(qtbot, monkeypatch):
     calls = []
 
     parent = QWidget()
-    qtbot.addWidget(parent)
     button = color_settings_button_module.ColorSettingsButton(parent=parent, store=store)
     button.refresh_visual_state = lambda: calls.append(1)  # type: ignore[method-assign]
 
