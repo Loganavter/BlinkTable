@@ -168,7 +168,8 @@ class FindActionDialog(ThemedDialog):
         self._window_start = 0
         self._materializing = False
         self._pitch_cache = 0
-        self._current_index = -1
+        self._visual_current_index = -1
+        self._focus_mirror_connected = False
         self._reload_timer = QTimer(self)
         self._reload_timer.setSingleShot(True)
         self._reload_timer.setInterval(_RELOAD_DEBOUNCE_MS)
@@ -200,8 +201,6 @@ class FindActionDialog(ThemedDialog):
         decorate_dialog(self, title=title, resizable=True)
         # decorate_dialog (frameless) preserves flags — re-assert Window bits.
         self._apply_non_modal_window_flags()
-        self.installEventFilter(self)
-        self._app_filter_installed = False
         self._setup_find_action_navigation()
         self._reload()
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -223,30 +222,40 @@ class FindActionDialog(ThemedDialog):
             if self._find_action_nav_section is not None:
                 return
 
-            def _search_caret(key: int) -> bool:
-                key_int = int(key)
-                if key_int == int(Qt.Key.Key_Down):
-                    self._move_selection(1)
-                    return True
-                if key_int == int(Qt.Key.Key_Up):
-                    self._move_selection(-1)
-                    return True
-                return bool(self._search.navigation_caret_command(key))
+            def _activate_search() -> None:
+                row = self._focused_row_widget()
+                if row is not None:
+                    self._activate_action_id(getattr(row, "action_id", ""))
+                    return
+                index = self._current_index
+                if 0 <= index < len(self._actions):
+                    self._activate_action_id(self._actions[index].action_id)
+
+            def _row_control(row: ActionPaletteRow) -> NavigationControl:
+                action_id = getattr(row, "action_id", "")
+                return NavigationControl(
+                    row,
+                    capabilities={ControlCapability.ACTIVATION},
+                    on_activate=lambda aid=action_id: self._activate_action_id(aid),
+                )
 
             def _rows():
                 rows = [
                     [
                         NavigationControl(
                             self._search,
-                            capabilities={ControlCapability.CARET},
-                            on_caret=_search_caret,
+                            capabilities={
+                                ControlCapability.TEXT_CARET,
+                                ControlCapability.ACTIVATION,
+                            },
+                            on_activate=_activate_search,
                         )
                     ]
                 ]
                 for row in list(self._rows):
                     try:
                         if row.isVisible():
-                            rows.append([NavigationControl(row)])
+                            rows.append([_row_control(row)])
                     except RuntimeError:
                         continue
                 return rows
@@ -259,6 +268,7 @@ class FindActionDialog(ThemedDialog):
             self._find_action_nav_section = declare_surface_region(
                 self, region, on_escape=self.close
             )
+            self._connect_focus_mirror()
         except Exception:
             pass
 
@@ -271,38 +281,73 @@ class FindActionDialog(ThemedDialog):
                 self._find_action_nav_section = None
         except Exception:
             pass
+        self._disconnect_focus_mirror()
 
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self._search.setFocus(Qt.FocusReason.OtherFocusReason)
-        self._install_app_event_filter()
-
-    def hideEvent(self, event) -> None:
-        self._release_app_event_filter()
-        self._teardown_find_action_navigation()
-        super().hideEvent(event)
-
-    def closeEvent(self, event) -> None:
-        self._release_app_event_filter()
-        self._teardown_find_action_navigation()
-        super().closeEvent(event)
-
-    def _install_app_event_filter(self) -> None:
-        if self._app_filter_installed:
+    def _connect_focus_mirror(self) -> None:
+        if self._focus_mirror_connected:
             return
         app = QApplication.instance()
         if app is None:
             return
-        app.installEventFilter(self)
-        self._app_filter_installed = True
+        try:
+            app.focusChanged.connect(self._on_focus_changed)
+            self._focus_mirror_connected = True
+        except Exception:
+            pass
 
-    def _release_app_event_filter(self) -> None:
-        if not self._app_filter_installed:
+    def _disconnect_focus_mirror(self) -> None:
+        if not self._focus_mirror_connected:
             return
         app = QApplication.instance()
         if app is not None:
-            app.removeEventFilter(self)
-        self._app_filter_installed = False
+            try:
+                app.focusChanged.disconnect(self._on_focus_changed)
+            except Exception:
+                pass
+        self._focus_mirror_connected = False
+
+    def _focused_row_widget(self) -> ActionPaletteRow | None:
+        focused = QApplication.focusWidget()
+        if not isinstance(focused, QWidget):
+            return None
+        for row in list(self._rows):
+            try:
+                if focused is row or row.isAncestorOf(focused):
+                    return row
+            except RuntimeError:
+                continue
+        return None
+
+    def _on_focus_changed(self, _old, new) -> None:
+        """Mirror keyboard focus onto the visual current row (visual only)."""
+        if not _is_valid(self) or not isinstance(new, QWidget):
+            return
+        row_widget = None
+        for row in list(self._rows):
+            try:
+                if new is row or row.isAncestorOf(new):
+                    row_widget = row
+                    break
+            except RuntimeError:
+                continue
+        if row_widget is None:
+            return
+        index = self._action_index(getattr(row_widget, "action_id", None))
+        if index is not None:
+            self._set_visual_current(index)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._setup_find_action_navigation()
+        self._search.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def hideEvent(self, event) -> None:
+        self._teardown_find_action_navigation()
+        super().hideEvent(event)
+
+    def closeEvent(self, event) -> None:
+        self._teardown_find_action_navigation()
+        super().closeEvent(event)
 
     def _is_typeahead_event(self, event) -> bool:
         """True when a printable key should jump focus into the search field."""
@@ -399,7 +444,6 @@ class FindActionDialog(ThemedDialog):
         if query:
             self._search.setText(query)
         self._search.textChanged.connect(self._schedule_reload)
-        self._search.installEventFilter(self)
         root.addWidget(self._search)
 
         self._scroll = SurfaceScrollArea(self)
@@ -458,7 +502,7 @@ class FindActionDialog(ThemedDialog):
             topic=self._topic,
         )
         self._active_tab = active_tab
-        self._current_index = -1
+        self._visual_current_index = -1
         # Prune only rows whose action left the catalog (tab closed, plugin
         # unloaded) - an empty *filter* must not destroy the row cache, or the
         # next backspace rebuilds every one of them (measured 80 ms for 300).
@@ -587,27 +631,55 @@ class FindActionDialog(ThemedDialog):
         pitch = max(1, self._row_pitch())
         self._materialize(int(value) // pitch)
 
-    def _set_current_index(self, index: int) -> None:
+    @property
+    def _current_index(self) -> int:
+        """Focused result row, or the visual current row when search has focus."""
+        row = self._focused_row_widget()
+        if row is not None:
+            index = self._action_index(getattr(row, "action_id", None))
+            if index is not None:
+                return index
+        if 0 <= self._visual_current_index < len(self._actions):
+            return self._visual_current_index
+        return -1
+
+    def _action_index(self, action_id: str | None) -> int | None:
+        if not action_id:
+            return None
+        for index, action in enumerate(self._actions):
+            if action.action_id == action_id:
+                return index
+        return None
+
+    def _set_visual_current(self, index: int) -> None:
         if not self._actions:
-            self._current_index = -1
+            self._visual_current_index = -1
+            return
+        index = max(0, min(index, len(self._actions) - 1))
+        self._visual_current_index = index
+        current_id = self._actions[index].action_id
+        for row in self._rows:
+            try:
+                row.set_current(getattr(row, "action_id", None) == current_id)
+            except RuntimeError:
+                continue
+
+    def _set_current_index(self, index: int) -> None:
+        """Programmatically materialize/mark a row (reload preselect, tests)."""
+        if not self._actions:
+            self._visual_current_index = -1
             return
         if index < 0:
-            self._current_index = -1
+            self._visual_current_index = -1
             for row in self._rows:
                 row.set_current(False)
             return
         index = max(0, min(index, len(self._actions) - 1))
-        self._current_index = index
         if not self._row_is_materialized(index):
             self._materialize(index)
             self._scroll_to_index(index)
-        current_id = self._actions[index].action_id
-        for row in self._rows:
-            row.set_current(getattr(row, "action_id", None) == current_id)
+        self._set_visual_current(index)
         return
-        for i, row in enumerate(self._rows):
-            row.set_current(i == index)
-        self._scroll_to_index(self._current_index)
 
     def _row_is_materialized(self, index: int) -> bool:
         if not (0 <= index < len(self._actions)) or not self._rows:
@@ -646,23 +718,37 @@ class FindActionDialog(ThemedDialog):
         bar.setValue(bar.minimum())
 
     def _scroll_to_current(self) -> None:
-        if self._current_index < 0 or self._current_index >= len(self._rows):
+        index = self._current_index
+        if index < 0 or index >= len(self._actions):
             return
-        row = self._rows[self._current_index]
-        self._scroll.ensureWidgetVisible(row, 0, 8)
-
-    def _move_selection(self, delta: int) -> None:
-        if not self._rows:
-            return
-        if self._current_index < 0:
-            self._set_current_index(0 if delta > 0 else len(self._rows) - 1)
-            return
-        self._set_current_index(self._current_index + delta)
+        action_id = self._actions[index].action_id
+        for row in self._rows:
+            if getattr(row, "action_id", None) == action_id:
+                self._scroll.ensureWidgetVisible(row, 0, 8)
+                return
 
     def _run_selected(self) -> None:
-        if self._current_index < 0 or self._current_index >= len(self._actions):
+        index = self._current_index
+        if index < 0 or index >= len(self._actions):
             return
-        self._run_action_id(self._actions[self._current_index].action_id)
+        self._run_action_id(self._actions[index].action_id)
+
+    def _activate_action_id(self, action_id: str) -> None:
+        if not action_id:
+            return
+        mods = Qt.KeyboardModifier.NoModifier
+        try:
+            from sli_ui_toolkit.managers import NavigationManager
+
+            mods = NavigationManager.get_instance().current_key_modifiers()
+        except Exception:
+            pass
+        if mods & Qt.KeyboardModifier.ControlModifier:
+            self._learn_more_action_id(action_id)
+        elif mods & Qt.KeyboardModifier.ShiftModifier:
+            self._reveal_action_id(action_id)
+        else:
+            self._run_action_id(action_id)
 
     def _run_action_id(self, action_id: str) -> None:
         if not action_id:
@@ -782,32 +868,10 @@ class FindActionDialog(ThemedDialog):
         ):
             self._activate_row_layout()
             self._row_settle.schedule(self, self._activate_row_layout)
-        # Синхронизируем current_index с фактическим фокусом (NavigationManager двигает фокус на Button-ряд)
-        if event.type() == QEvent.Type.FocusIn and isinstance(obj, QWidget):
-            # Находим ряд по виджету (row Button или его предок)
-            for idx, row in enumerate(self._rows):
-                if obj is row or row.isAncestorOf(obj):
-                    if self._current_index != idx:
-                        self._set_current_index(idx)
-                    break
-        if event.type() == QEvent.Type.KeyPress:
-            # App-wide filter must ignore keys belonging to other windows;
-            # widget filters on ``self`` / ``_search`` always pass this check.
-            if isinstance(obj, QWidget) and obj.window() is not self:
-                return super().eventFilter(obj, event)
-            key = event.key()
-            mods = event.modifiers()
-            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                if mods & Qt.KeyboardModifier.ControlModifier:
-                    self._learn_more_selected()
-                elif mods & Qt.KeyboardModifier.ShiftModifier:
-                    self._reveal_selected()
-                else:
-                    self._run_selected()
-                return True
-            if key == Qt.Key.Key_Escape:
-                self.close()
-                return True
-            if self._redirect_typeahead_to_search(event):
-                return True
         return super().eventFilter(obj, event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if self._redirect_typeahead_to_search(event):
+            event.accept()
+            return
+        super().keyPressEvent(event)

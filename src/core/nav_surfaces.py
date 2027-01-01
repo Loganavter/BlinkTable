@@ -71,11 +71,11 @@ __all__ = [
 _BLUEPRINT_ATTR = "_canonical_nav_surface_blueprint"
 _WATCHER_ATTR = "_canonical_nav_surface_watcher"
 
-_SIDE_BY_KEY = {
-    int(Qt.Key.Key_Up): "above",
-    int(Qt.Key.Key_Down): "below",
-    int(Qt.Key.Key_Left): "left",
-    int(Qt.Key.Key_Right): "right",
+_SIDES_BY_DIRECTION = {
+    "up": "above",
+    "down": "below",
+    "left": "left",
+    "right": "right",
 }
 
 
@@ -210,19 +210,18 @@ def with_linked_extension_entry(
     """Declare the canonical entry pre-action for a linked toolkit extension.
 
     Toolkit ``bind_flyout`` / ``bind_group_flyout`` / ``NavigationManager.link``
-    retain the side metadata (``extension_for``); the canonical runtime has no
-    silent extension hook, so a control whose widget is bound to an extension
-    declares the ``CARET`` capability that notes keyboard modality and enters
-    the extension's ``focus_first_child`` on the bound side key.  Controls
-    without a bound extension (or that already declare ``CARET``) are returned
-    unchanged, so '''no declaration data is invented for unrelated keys.
+    retain the side metadata (``extension_for``); a control whose widget is
+    bound to an extension declares the ``DRILL_IN`` capability whose
+    ``on_drill_in`` enters the extension's ``focus_first_child`` on the bound
+    side.  Controls without a bound extension (or that already declare
+    ``DRILL_IN``) are returned unchanged.
     """
     if isinstance(control, QWidget):
         control = NavigationControl(control)
     if not isinstance(control, NavigationControl):
         return control  # type: ignore[return-value]
     capabilities = frozenset(control.capabilities)
-    if ControlCapability.CARET in capabilities:
+    if ControlCapability.DRILL_IN in capabilities:
         return control
     try:
         manager = _manager()
@@ -247,8 +246,8 @@ def with_linked_extension_entry(
     if not has_extension:
         return control
 
-    def _caret(key: int, _widget: QWidget = widget) -> bool:
-        side = _SIDE_BY_KEY.get(int(key))
+    def _drill_in(direction: str, _widget: QWidget = widget) -> bool:
+        side = _SIDES_BY_DIRECTION.get(str(direction))
         if side is None:
             return False
         try:
@@ -269,15 +268,15 @@ def with_linked_extension_entry(
         if not callable(enter):
             return False
         try:
-            mgr.note_keyboard_input(int(key))
+            mgr.note_keyboard_input()
             return bool(enter())
         except Exception:
             return False
 
     return replace(
         control,
-        capabilities=capabilities | {ControlCapability.CARET},
-        on_caret=_caret,
+        capabilities=capabilities | {ControlCapability.DRILL_IN},
+        on_drill_in=_drill_in,
     )
 
 

@@ -100,7 +100,6 @@ class RecentItemsView(QWidget):
         self._marquee_additive = False
         self._marquee_base: set[str] = set()
         self._selection_accent = selection_accent_color()
-        self._keyboard_handoff = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -194,58 +193,6 @@ class RecentItemsView(QWidget):
             for index, record in enumerate(self._records)
             if (card := self._cards_by_path.get(record.path)) is not None
         ]
-
-    def _ensure_index_visible(self, index: int) -> None:
-        """Scroll so the row containing ``index`` is inside the viewport.
-        The scrollbar's valueChanged handler materializes the card window
-        synchronously, so the target card becomes live before we focus it."""
-        if not self._records or index < 0 or index >= len(self._records):
-            return
-        columns = max(1, self._grid_columns)
-        row = index // columns
-        stride = row_stride(self._card_h())
-        top = max(0, row * stride)
-        scroll = self.scroll_area.verticalScrollBar()
-        current = scroll.value()
-        viewport_h = max(1, self.scroll_area.viewport().height())
-        if top < current:
-            scroll.setValue(top)
-        elif top + stride > current + viewport_h:
-            scroll.setValue(max(0, top + stride - viewport_h))
-
-    def navigate_focus(self, step: int) -> bool:
-        """Move keyboard focus ``step`` cards forward (or backward if negative),
-        wrapping, materializing the target row if it is off-screen.
-
-        Moving upward/leftward past the first item invokes
-        ``_keyboard_handoff`` (set by the session picker to hand focus back
-        to the create-cards) instead of wrapping.
-        """
-        cards = self._ordered_live_cards()
-        if not cards or len(self._records) < 1:
-            return False
-        from PySide6.QtWidgets import QApplication
-
-        focused = QApplication.focusWidget()
-        current = next(
-            (index for index, card in cards if card is focused),
-            None,
-        )
-        if current is None:
-            target = 0 if step > 0 else len(self._records) - 1
-        else:
-            target = current + step
-            if target < 0 and self._keyboard_handoff is not None:
-                columns = max(1, self._grid_columns)
-                return self._keyboard_handoff(current % columns)
-            target %= len(self._records)
-        self._ensure_index_visible(target)
-        record = self._records[target]
-        card = self._cards_by_path.get(record.path)
-        if card is None:
-            return False
-        card.setFocus(Qt.FocusReason.OtherFocusReason)
-        return True
 
     def activate_focused_card(self) -> bool:
         """Open the currently focused recent card (keyboard Enter)."""

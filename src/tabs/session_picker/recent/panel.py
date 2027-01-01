@@ -490,8 +490,6 @@ class RecentProjectsPanel(ShelfWidget):
                 event.accept()
                 logger.debug("[shelf-nav] keyPressEvent Escape -> clear selection")
                 return
-        # Arrow keys are handled by SessionPickerWidget's focusNextPrevChild()
-        # via Qt's standard focus traversal mechanism.
         super().keyPressEvent(event)
 
     def _on_marquee_preview(self, paths: set[str], additive: bool) -> None:
@@ -510,85 +508,6 @@ class RecentProjectsPanel(ShelfWidget):
         modifiers=Qt.KeyboardModifier.NoModifier,
     ) -> None:
         selection_ops.on_card_activate(self, record, missing, modifiers)
-
-    def focus_recent_item(self, first: bool) -> bool:
-        """Focus the first (``first=True``) or last recent item card.
-
-        Returns False when the shelf is empty or has no live cards — the
-        caller (SessionPickerWidget) then falls back to wrapping within the
-        create-cards.
-        """
-        items = getattr(self, "_items", None)
-        if items is None or not getattr(items, "_records", None):
-            logger.debug(
-                "[shelf-nav] focus_recent_item first=%s -> False (empty shelf)", first
-            )
-            return False
-        result = items.navigate_focus(1 if first else -1)
-        logger.debug(
-            "[shelf-nav] focus_recent_item first=%s -> %s", first, result
-        )
-        return result
-
-    def focus_header_control(self, first: bool) -> bool:
-        """Focus the first or last visible header-bar control button.
-
-        Returns False when the header has no visible controls.
-        """
-        header = getattr(self, "_header", None)
-        if header is None:
-            logger.debug(
-                "[shelf-nav] focus_header_control first=%s -> False (no header)", first
-            )
-            return False
-        buttons = [
-            b
-            for b in (header.sort_button, header.sort_order_button, header.view_button)
-            if b.isVisible()
-        ]
-        if not buttons:
-            logger.debug(
-                "[shelf-nav] focus_header_control first=%s -> False (no visible buttons)", first
-            )
-            return False
-        buttons[0 if first else -1].setFocus(Qt.FocusReason.OtherFocusReason)
-        logger.debug(
-            "[shelf-nav] focus_header_control first=%s -> True (button=%s)",
-            first,
-            type(buttons[0 if first else -1]).__name__,
-        )
-        return True
-
-    def focus_header_control_near(self, column: int) -> bool:
-        """Focus the header-bar control nearest to *column* index.
-
-        Maps shelf grid columns to header buttons: leftmost column →
-        first button, rightmost → last button.
-        """
-        header = getattr(self, "_header", None)
-        if header is None:
-            return False
-        buttons = [
-            b
-            for b in (header.sort_button, header.sort_order_button, header.view_button)
-            if b.isVisible()
-        ]
-        if not buttons:
-            return False
-        idx = min(column, len(buttons) - 1)
-        buttons[idx].setFocus(Qt.FocusReason.OtherFocusReason)
-        logger.debug(
-            "[shelf-nav] focus_header_control_near col=%d -> button %d/%d",
-            column, idx, len(buttons),
-        )
-        return True
-
-    def set_keyboard_handoff(self, callback) -> None:
-        """Set a callback invoked when keyboard navigation would leave the
-        shelf going upward/leftward past the first item (hands focus back to
-        the create-cards)."""
-        if getattr(self, "_items", None) is not None:
-            self._items._keyboard_handoff = callback
 
     def _activate(
         self, record: RecentProjectRecord, missing: bool | None = None

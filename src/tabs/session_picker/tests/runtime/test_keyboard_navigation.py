@@ -163,7 +163,7 @@ def test_recent_arrows_move_focus_via_real_key_events(
     assert first is not None and second is not None
     register_picker_page_surface(widget, root=widget.window() or widget)
     try:
-        panel._items.navigate_focus(1)
+        first.setFocus(Qt.FocusReason.OtherFocusReason)
         QTest.qWait(20)
         assert QApplication.focusWidget() is first
 
@@ -196,12 +196,11 @@ def test_recent_enter_opens_focused_card(qapp, tmp_path, monkeypatch):
     QTest.qWait(60)
     panel._items._grid_columns = 2
 
-    panel._items.navigate_focus(1)
-    QTest.qWait(20)
-    panel._items.navigate_focus(1)
-    QTest.qWait(20)
     card = panel._items._cards_by_path.get(records[1].path)
-    assert card is not None and QApplication.focusWidget() is card
+    assert card is not None
+    card.setFocus(Qt.FocusReason.OtherFocusReason)
+    QTest.qWait(20)
+    assert QApplication.focusWidget() is card
 
     QTest.keyClick(card, Qt.Key.Key_Return)
     QTest.qWait(100)
@@ -245,7 +244,7 @@ def test_down_from_last_create_card_focuses_first_header_button(
         widget.deleteLater()
 
 
-def test_up_from_first_recent_item_returns_to_last_create_card(
+def test_up_from_first_recent_item_reaches_header(
     qapp, qtbot, tmp_path, monkeypatch
 ):
     from core.navigation import NavigationManager
@@ -260,7 +259,7 @@ def test_up_from_first_recent_item_returns_to_last_create_card(
     NavigationManager.get_instance()
     register_picker_page_surface(widget, root=widget.window() or widget)
     try:
-        widget._recent_panel._items.navigate_focus(1)
+        first_recent.setFocus(Qt.FocusReason.OtherFocusReason)
         qtbot.waitUntil(
             lambda: widget.focusWidget() is first_recent, timeout=1000
         )
@@ -327,6 +326,7 @@ def test_down_from_last_header_enters_recent_items(qapp, qtbot, tmp_path, monkey
     assert first_recent is not None
     assert btns
     register_picker_page_surface(widget, root=widget.window() or widget)
+    live_cards = set(widget._recent_panel._items._cards_by_path.values())
     try:
         btns[-1].setFocus(Qt.FocusReason.OtherFocusReason)
         qtbot.waitUntil(
@@ -334,7 +334,7 @@ def test_down_from_last_header_enters_recent_items(qapp, qtbot, tmp_path, monkey
         )
         QTest.keyClick(btns[-1], Qt.Key.Key_Down)
         qtbot.waitUntil(
-            lambda: widget.focusWidget() is first_recent, timeout=1000
+            lambda: widget.focusWidget() in live_cards, timeout=1000
         )
     finally:
         undeclare(widget)
