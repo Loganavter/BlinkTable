@@ -251,6 +251,7 @@ class _LiveCallDouble:
         self.context = "none"
         self.stage = "none"
         self.options_open = False
+        self.option_focus = False
         self.option_index = 0
         self.option_label = "Nearest Neighbor"
         self.broken_ring = False
@@ -290,6 +291,7 @@ class _LiveCallDouble:
         self.find_action_escape_noop = False
         self.magnifier_left_to_panel = False
         self.magnifier_left_hides_flyout = False
+        self.magnifier_no_reopen_on_focus = False
         self.slider_no_revert = False
         self.slider_escape_closes_flyout = False
         self.second_escape_keeps_flyout = False
@@ -314,6 +316,29 @@ class _LiveCallDouble:
 
         for window in doc.get("windows") or []:
             _visit(window)
+        doc["windows"] = [
+            window for window in doc.get("windows") or []
+            if window.get("object_name") != "FindActionDialog"
+        ]
+        if self.fa_open:
+            doc["windows"].append(
+                {
+                    "class": "FindActionDialog",
+                    "object_name": "FindActionDialog",
+                    "geometry": [200, 80, 560, 420],
+                    "visible": True,
+                    "children": [
+                        {
+                            "class": "CustomLineEdit",
+                            "object_name": "palette-search",
+                            "geometry": [20, 40, 520, 32],
+                            "visible": True,
+                            "has_focus": self.fa_focus == "search",
+                            "state": {"text": self.fa_query, "placeholder": "Search actions…"},
+                        }
+                    ],
+                }
+            )
         self.layout_path.write_text(json.dumps(doc), encoding="utf-8")
 
     def _session_cards(self):
@@ -476,6 +501,18 @@ class _LiveCallDouble:
             },
             {"id": "sp.recent-0", "role": "card", "label": "recent0", "screen_rect": [48, 500, 300, 120]},
         ]
+        if self.fa_open:
+            rows.append(
+                {
+                    "id": "fa.search",
+                    "role": "input",
+                    "label": "",
+                    "window": "FindActionDialog",
+                    "visible": True,
+                    "properties": {"custom-line-edit": True},
+                    "screen_rect": [220, 120, 520, 32],
+                }
+            )
         if self.onboarding_clicks > 0:
             rows.append({"id": "onb.start", "role": "button", "label": "Get Started"})
         return rows
@@ -525,14 +562,14 @@ class _LiveCallDouble:
             return {"elements": rows, "total": len(rows)}
         if method == "press_keys":
             keys = str(params.get("keys") or "")
+            tokens = [token.strip() for token in keys.split(",") if token.strip()]
             if self.fa_open:
-                tokens = keys.split()
                 text = "".join(" " if token.lower() == "space" else token for token in tokens)
                 if self.find_action_drop_spaces:
                     text = text.replace(" ", "")
                 self.fa_query += text
                 self.fa_focus = "search"
-            return {"pressed": keys.split(), "count": len(keys.split()), "activated": False, "focus_is_ours": True}
+            return {"pressed": tokens, "count": len(tokens), "activated": False, "focus_is_ours": True}
         if method == "ui_click":
             target = params.get("id", "")
             if target == "onb.start":
@@ -574,8 +611,14 @@ class _LiveCallDouble:
             elif self.shell_active and self.shell_stage:
                 focus = self._shell_row()
             elif self.options_open:
-                focus = self._option_row(self.option_index, f"ic.option-{self.option_index}")
-                focus["element_id"] = f"ic.option-{self.option_index}"
+                focus = (
+                    self._option_row(self.option_index, f"ic.option-{self.option_index}")
+                    if self.option_focus
+                    else self._panel_row(3)
+                )
+                focus["element_id"] = (
+                    f"ic.option-{self.option_index}" if self.option_focus else "ic.interp"
+                )
             elif self.context == "magnifier_panel":
                 focus = self._panel_row()
             elif self.context == "magnifier_toolbar":
@@ -646,9 +689,17 @@ class _LiveCallDouble:
                         self.mag_toolbar_index = max(0, self.mag_toolbar_index - 1)
                     if self.magnifier_left_hides_flyout:
                         self.mag_flyout_open = False
+                    elif self.mag_toolbar_index == 1 and not self.magnifier_no_reopen_on_focus:
+                        self.mag_flyout_open = True
                     after = self._panel_row() if self.magnifier_left_to_panel else self._toolbar_row()
                 elif key == "Right":
                     self.mag_toolbar_index = min(2, self.mag_toolbar_index + 1)
+                    if (
+                        self.mag_toolbar_index == 1
+                        and not self.magnifier_left_hides_flyout
+                        and not self.magnifier_no_reopen_on_focus
+                    ):
+                        self.mag_flyout_open = True
                     after = self._toolbar_row()
                 elif key == "Down":
                     self.context = "magnifier_panel"
@@ -665,9 +716,10 @@ class _LiveCallDouble:
                 before = self._panel_row()
                 if key in ("Enter", "Return") and self.panel_index == 3:
                     self.options_open = True
+                    self.option_focus = False
                     self.context = "options"
                     self.option_index = 0
-                    after = self._option_row(0, "ic.option-0")
+                    after = self._panel_row(3)
                     return {"focus_after": after,
                             "steps": [{"key": key, "focus_before": before, "focus_after": after}]}
                 if key in ("Enter", "Return") and self.panel_index == 0:
@@ -707,16 +759,25 @@ class _LiveCallDouble:
                 return {"focus_after": after,
                         "steps": [{"key": key, "focus_before": before, "focus_after": after}]}
             if self.options_open:
-                before = self._option_row(self.option_index, f"ic.option-{self.option_index}")
+                before = (
+                    self._option_row(self.option_index, f"ic.option-{self.option_index}")
+                    if self.option_focus
+                    else self._panel_row(3)
+                )
                 if key == "Escape":
                     self.options_open = False
+                    self.option_focus = False
                     self.context = "magnifier_panel"
                     self.panel_index = 3
                     after = self._panel_row()
                 else:
-                    self.option_index = min(
-                        self.option_index + 1, len(nav_scenarios.INTERPOLATION_OPTIONS) - 1
-                    )
+                    if self.option_focus:
+                        self.option_index = min(
+                            self.option_index + 1, len(nav_scenarios.INTERPOLATION_OPTIONS) - 1
+                        )
+                    else:
+                        self.option_focus = True
+                        self.option_index = 0
                     self.option_label = nav_scenarios.INTERPOLATION_OPTIONS[self.option_index]
                     after = self._option_row(self.option_index, f"ic.option-{self.option_index}")
                 return {"focus_after": after,
@@ -926,7 +987,8 @@ def test_live_sweep_keyboard_options_without_ui_elements_combo_rows(tmp_path):
     double.onboarding_clicks = 2
     result = nav_scenarios.run_live_sweep(double)
     assert result["ok"], json.dumps(result, indent=2, default=str)
-    assert not (double.element_roles & {"input", "menu-row"})
+    assert "menu-row" not in double.element_roles
+    assert "input" in double.element_roles
     assert ("nav_key", {"keys": "Enter"}) in double.calls
     assert sum(1 for call in double.calls if call == ("ui_click", {"id": "onb.start"})) == 2
     by_name = {check["name"]: check for check in result["checks"]}
@@ -1470,6 +1532,7 @@ def test_live_sweep_stub_covers_four_regressions_and_falsifies_defects(tmp_path)
         "live/magnifier/slider-escape-keeps-flyout",
         "live/magnifier/second-escape-closes",
         "live/magnifier/second-escape-returns",
+        "live/magnifier/reopened-on-focus",
     ):
         assert name in names, name
         assert next(c for c in result["checks"] if c["name"] == name)["ok"], name
@@ -1483,6 +1546,7 @@ def test_live_sweep_stub_covers_four_regressions_and_falsifies_defects(tmp_path)
         ("find_action_escape_noop", "live/find-action/escape-closes"),
         ("magnifier_left_to_panel", "live/magnifier/toolbar-left"),
         ("magnifier_left_hides_flyout", "live/magnifier/toolbar-left/stays-visible"),
+        ("magnifier_no_reopen_on_focus", "live/magnifier/reopened-on-focus"),
         ("slider_no_revert", "live/magnifier/slider-escape-reverts"),
         ("slider_escape_closes_flyout", "live/magnifier/slider-escape-keeps-flyout"),
         ("second_escape_keeps_flyout", "live/magnifier/second-escape-closes"),
