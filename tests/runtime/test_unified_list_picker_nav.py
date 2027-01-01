@@ -326,6 +326,25 @@ def test_enter_and_space_activate_the_focused_control(qapp):
         _teardown(qapp, host, picker)
 
 
+def test_escape_hides_picker_through_canonical_on_escape(qapp):
+    """Escape is a declared region/control on_escape, not a widget keyPressEvent."""
+    host, picker, _anchor, _host_section = _make_picker(qapp)
+    try:
+        assert type(picker).keyPressEvent is QWidget.keyPressEvent, (
+            "the picker must not override keyPressEvent for Escape"
+        )
+        left_rows = _rows(picker.panel_left)
+        _kbd_focus(left_rows[0], qapp)
+        QTest.keyClick(left_rows[0], Qt.Key.Key_Escape)
+        _pump(qapp)
+        assert not picker.isVisible(), "Escape must close the picker"
+        assert getattr(picker, "_nav_section", None) is None, (
+            "closing via Escape must drop the canonical regions"
+        )
+    finally:
+        _teardown(qapp, host, picker)
+
+
 def test_edges_decline_to_the_host_region(qapp):
     host, picker, _anchor, host_section = _make_picker(
         qapp, register_host_section=True

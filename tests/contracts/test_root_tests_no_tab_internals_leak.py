@@ -62,6 +62,14 @@ ALLOWED_DEEP_TAB_IMPORTS: dict[str, str] = {
         "so both halves are exercised as shipped; local stubs at either end "
         "would restate one side of the bug."
     ),
+    "tests/devtools/test_nav_scenarios.py": (
+        "host-level nav regression sweep: the assembled magnifier scenario drives "
+        "the REAL MagnifierSettingsFlyout / MagnifierSettingsHoverController next "
+        "to the shell, Find Action and live-sweep scenarios in one devtools module; "
+        "the tab widget is the fixture proving the host interaction seam (Left/Right "
+        "toolbar continuation, Down entry, Slider edit Escape precedence) and the "
+        "offscreen scenario must share one check vocabulary with run_live_sweep"
+    ),
     "tests/contracts/test_ic_canvas_keyboard_focus.py": (
         "cross-layer KEYBOARD REACHABILITY contract (host event router + tab "
         "shell): the defect was exactly that both halves were locally correct — "

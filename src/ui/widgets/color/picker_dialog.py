@@ -821,7 +821,7 @@ class ColorPickerDialog(ThemedDialog):
                 built_rows.append(built_row)
         return built_rows
 
-    def showEvent(self, event) -> None:  # noqa: N802    def showEvent(self, event) -> None:  # noqa: N802
+    def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         # The picker has no explicit decorate_dialog call: the app-wide
         # decorator builds the CSD bar at Polish time, which lands just

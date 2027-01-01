@@ -47,7 +47,7 @@ class InfoHUD(GlassHUD):
 
     def __init__(self, parent: QWidget, *, corner: str = "left"):
         super().__init__(parent)
-        # _skip_focus_grab is set once in GlassHUD.__init__.
+        # Focus is disabled by GlassHUD's declared SurfacePolicy.
         self._corner = corner
         self._target_widget: QWidget | None = None
         # The host's labels (toolkit `Label`, scale-resolved on their own)

@@ -494,6 +494,158 @@ def _build_video_editor(_tmp_path: Path) -> QWidget:
     return dialog
 
 
+class AssembledShellWindow(QWidget):
+    """Real workspace shell parts sharing the app-shell navigation root."""
+
+
+def _build_assembled_shell(tmp_path: Path) -> QWidget:
+    """Assembled app shell: tab strip + session picker recent/create regions."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QVBoxLayout
+
+    from core.app_shell_navigation import register_app_shell_navigation
+    from core.store import INITIAL_WORKSPACE_SESSION_TYPE
+    from services.io.recent_projects import VIEW_GRID, RecentProjectRecord
+    from tabs.registry import TabRegistry
+    from tabs.session_picker.widget import SessionPickerWidget
+    from ui.icon_manager import AppIcon
+    from ui.widgets.workspace_tab_strip import WorkspaceTabStrip
+
+    panel_path = "tabs.session_picker.recent.panel"
+    records: list[RecentProjectRecord] = []
+    for index in range(3):
+        path = tmp_path / f"coverage_shell_{index}.imgsli"
+        path.write_text("{}", encoding="utf-8")
+        records.append(
+            RecentProjectRecord(
+                path=str(path),
+                display_name=f"coverage_shell_{index}",
+                opened_at="2026-01-01T00:00:00+00:00",
+                session_types=("image_compare",),
+            )
+        )
+
+    class _Context:
+        def _tr(self, _key: str, default: str = "", *_args, **_kwargs) -> str:
+            return default or _key
+
+        def call_service(self, name: str, *_args, **_kwargs):
+            if name == "list_session_blueprints":
+                return ()
+            return None
+
+        def get_active_session(self):
+            return None
+
+    with patch(f"{panel_path}.list_recent_projects", lambda **kwargs: list(records)), patch(
+        f"{panel_path}.sort_recent_projects",
+        lambda recs, **kwargs: list(recs),
+    ), patch(f"{panel_path}.get_recent_view_mode", lambda **kwargs: VIEW_GRID):
+        window = AssembledShellWindow()
+        window.resize(900, 760)
+        layout = QVBoxLayout(window)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        strip = WorkspaceTabStrip(add_icon=AppIcon.ADD, close_icon=AppIcon.CLOSE)
+        for title in ("Session Picker", "Image Compare"):
+            strip.addTab(title)
+        strip.setCurrentIndex(0)
+        picker = SessionPickerWidget(context=_Context())
+        layout.addWidget(strip)
+        layout.addWidget(picker, 1)
+        window.ui = SimpleNamespace(workspace_tabs=strip)
+        window._nav_coverage_parts = (strip, picker)
+        window.show()
+        _pump()
+        QTest.qWait(80)
+        picker._recent_panel._items.reflow_columns_now()
+        _pump()
+        with patch.object(
+            TabRegistry,
+            "get_page",
+            new=lambda self, session_type: (
+                picker if session_type == INITIAL_WORKSPACE_SESSION_TYPE else None
+            ),
+        ):
+            register_app_shell_navigation(window)
+        _pump(5)
+    return window
+
+
+def _build_find_action(_tmp_path: Path) -> QWidget:
+    from core.actions.types import ActionDescriptor
+    from ui.actions.palette.dialog import FindActionDialog
+    from ui.actions.registry import (
+        get_action_registry,
+        reset_action_registry_for_tests,
+    )
+
+    reset_action_registry_for_tests()
+    registry = get_action_registry()
+    for index in range(4):
+        registry.register(
+            ActionDescriptor(
+                action_id=f"nav_coverage.find_action.{index}",
+                label_key="menu.settings",
+                run=lambda: None,
+            )
+        )
+    dialog = FindActionDialog(None, query="")
+    dialog._nav_coverage_cleanup = reset_action_registry_for_tests
+    dialog.show()
+    _pump(5)
+    return dialog
+
+
+def _build_image_compare_magnifier(_tmp_path: Path) -> QWidget:
+    """Assembled ImageCompareWidget with its magnifier settings flyout open."""
+    from types import SimpleNamespace
+
+    from resources.translations import add_i18n_root
+    from tabs.host_helpers import declare_container_navigation
+    from tabs.image_compare.ui.primitives import ImageComparePrimitivesFactory
+    from tabs.image_compare.widget import ImageCompareWidget
+
+    add_i18n_root(_REPO_ROOT / "src" / "tabs" / "image_compare" / "resources" / "i18n")
+    add_i18n_root(
+        _REPO_ROOT
+        / "src"
+        / "tabs"
+        / "image_compare"
+        / "canvas"
+        / "features"
+        / "magnifier"
+        / "resources"
+        / "i18n"
+    )
+    page = ImageCompareWidget()
+    page.resize(1000, 720)
+    ui = SimpleNamespace(_current_language=lambda: "en")
+    ImageComparePrimitivesFactory(page, ui).build(page)
+    page.assemble(ui)
+    rows = [
+        getattr(page, name)
+        for name in (
+            "selection_widget",
+            "checkbox_widget",
+            "footer_info_widget",
+            "edit_layout_widget",
+            "save_buttons_widget",
+        )
+    ]
+    handle = declare_container_navigation(page, rows, tag="image-compare")
+    page._nav_coverage_handle = handle
+    page.edit_layout_widget.setVisible(False)
+    page.show()
+    _pump(5)
+    page.open_magnifier_settings_flyout()
+    _pump(5)
+    return page
+
+
 @dataclass(frozen=True)
 class WindowCase:
     name: str
@@ -515,10 +667,19 @@ def _window_cases() -> list[WindowCase]:
         WindowCase("AppTextInputDialog", _build_text_input),
         WindowCase("DiagnosticsDialog", _build_diagnostics),
         WindowCase("VideoEditorDialog", _build_video_editor),
+        WindowCase("AssembledShellWindow", _build_assembled_shell),
+        WindowCase("FindActionDialog", _build_find_action),
+        WindowCase("ImageCompareMagnifier", _build_image_compare_magnifier),
     ]
 
 
 def _close(window: QWidget) -> None:
+    from core.nav_surfaces import undeclare_all_for_root
+
+    try:
+        undeclare_all_for_root(window)
+    except Exception:
+        pass
     try:
         window.close()
     except RuntimeError:
@@ -527,6 +688,12 @@ def _close(window: QWidget) -> None:
         window.deleteLater()
     except RuntimeError:
         pass
+    cleanup = getattr(window, "_nav_coverage_cleanup", None)
+    if callable(cleanup):
+        try:
+            cleanup()
+        except Exception:
+            pass
     _pump()
 
 

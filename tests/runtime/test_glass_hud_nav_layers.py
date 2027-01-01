@@ -1,15 +1,12 @@
 """Pinned glass HUDs must never push canonical navigation layers.
 
 ``GlassHUD`` (``InfoHUD``, ``ZoomIndicator``) is purely informational: its
-labels are read-only and ``ZoomIndicator``'s reset button is NoFocus. Yet
-``Surface.__init__`` runs ``_apply_surface_policy_attrs`` *before* subclass
-``__init__`` bodies, resetting ``_skip_nav_register`` to False; ``show()``
-reads ``_skip_nav_register`` first. Setting only ``_skip_focus_grab`` in
-``GlassHUD.__init__`` therefore still registered an empty popup layer for
-every visible HUD. With that layer on top of the stack, arrow keys routed to
-the HUD layer and focused its NoFocus owner, making keyboard focus vanish
-from the base controls. Real ``QTest.keyClick`` presses drive the app-wide
-``NavigationManager`` filter exactly as in the running app.
+labels are read-only and ``ZoomIndicator``'s reset button is NoFocus. Its
+declared ``SurfacePolicy`` (pinned, ``SurfaceFocus.NONE``) makes the surface
+core skip focus grab and canonical navigation-layer registration, so a
+visible HUD never sits above the base controls and steals their arrow keys.
+Real ``QTest.keyClick`` presses drive the app-wide ``NavigationManager``
+filter exactly as in the running app.
 """
 
 from __future__ import annotations
@@ -68,6 +65,18 @@ def hud_host(qtbot):
     finally:
         undeclare(host)
         handle.unregister()
+
+
+def test_glass_hud_declares_focusless_pinned_surface_policy():
+    """The HUD posture is data on the class, not an init-time flag override."""
+    from sli_ui_toolkit.ui.surfaces import SurfaceFocus
+
+    from ui.widgets.glass_hud.hud import GlassHUD
+
+    policy = GlassHUD.surface_policy
+    assert policy is not None
+    assert policy.pinned is True
+    assert policy.focus is SurfaceFocus.NONE
 
 
 def _layers():
