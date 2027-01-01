@@ -41,7 +41,7 @@ VALID_LANGUAGES = ("en", "ru", "zh", "pt_BR")
 METHODS: tuple[str, ...] = (
     "capture_live", "dump_ui_layout", "get_canvas_scene", "get_capabilities",
     "get_state", "jobs_cancel", "jobs_list", "list_actions", "list_sessions",
-    "list_surfaces", "nav_key", "open_file", "open_folder", "open_properties",
+    "list_surfaces", "nav_hit_test", "nav_key", "open_file", "open_folder", "open_properties",
     "open_tab", "ping", "press_keys", "query_trace", "read_log", "run_action",
     "set_language", "set_scene_commands", "set_setting", "set_theme", "ui_click",
     "ui_elements", "ui_focus", "ui_hover", "ui_nav_state", "ui_press", "ui_wheel",

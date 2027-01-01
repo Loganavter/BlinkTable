@@ -8,14 +8,17 @@ section registry.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .elements.inventory import Element, collect_elements, rect_list, screen_rect_of
 
 MAX_OVERLAY_CHILDREN = 80
+MAX_TRACES_REQUEST = 100
+_TRACE_COUNT_LIMIT = 1000
 
 
 def nav_manager():
@@ -298,12 +301,13 @@ def _safe(widget: QWidget) -> bool:
         return True
 
 
-def nav_state_payload(*, registry: Any, app: Any, window: Any) -> dict[str, Any]:
+def nav_state_payload(
+    *, registry: Any, app: Any, window: Any, traces: int = 0
+) -> dict[str, Any]:
     """The live canonical navigation model: layers/regions/controls, focus, modality."""
     manager = nav_manager()
     elements = element_map(registry)
     focused = focus_widget(window)
-    last_keyboard = None
     try:
         last_keyboard = manager.last_keyboard_focus() if manager is not None else None
     except Exception:
@@ -311,27 +315,184 @@ def nav_state_payload(*, registry: Any, app: Any, window: Any) -> dict[str, Any]
     layers, controls_count = _layers_payload(manager, elements)
     owner = owner_of(manager, focused)
     owner_layer = owner_layer_of(manager, focused)
-    return {
-        "source": "live",
-        "modality": _modality(manager),
+    trace_count = 0
+    if manager is not None:
+        try: trace_count = len(manager.navigation_traces(limit=_TRACE_COUNT_LIMIT))
+        except Exception: trace_count = 0
+    payload = {
+        "source": "live", "modality": _modality(manager),
         "focus": widget_row(focused, elements, manager),
         "last_keyboard_focus": widget_row(last_keyboard, elements, manager),
-        "owner_layer": owner_layer,
-        "owner_section": owner,
-        "layers": layers,
-        "layers_count": len(layers),
-        "controls_count": controls_count,
+        "owner_layer": owner_layer, "owner_section": owner,
+        "layers": layers, "layers_count": len(layers), "controls_count": controls_count,
         "overlays": _overlays(window, elements, manager, focused),
+        "trace_count": trace_count,
+    }
+    requested = max(0, min(MAX_TRACES_REQUEST, int(traces or 0)))
+    if requested > 0:
+        try:
+            source = manager.navigation_traces(limit=requested) if manager else []
+            payload["traces"] = [trace for trace in source if isinstance(trace, dict)]
+        except Exception:
+            payload["traces"] = []
+    return payload
+
+def parse_hit_point(point: Any) -> tuple[float, float]:
+    """Parse ``[x, y]`` / ``{"x","y"}`` / ``"x,y"`` into finite floats."""
+    if isinstance(point, bool) or point is None:
+        raise ValueError("nav_hit_test needs a 'point' (global logical screen coordinates)")
+    if isinstance(point, (list, tuple)):
+        if len(point) != 2:
+            raise ValueError(f"nav_hit_test point must have two coordinates, got {point!r}")
+        raw_x, raw_y = point
+    elif isinstance(point, dict):
+        if "x" not in point or "y" not in point:
+            raise ValueError(f"nav_hit_test point object needs x and y, got {point!r}")
+        raw_x, raw_y = point["x"], point["y"]
+    elif isinstance(point, str):
+        parts = point.split(",")
+        if len(parts) != 2:
+            raise ValueError(f"nav_hit_test point string must be 'x,y', got {point!r}")
+        raw_x, raw_y = parts[0].strip(), parts[1].strip()
+    else:
+        raise ValueError(f"nav_hit_test point must be [x, y], {{'x': x, 'y': y}} or 'x,y', got {point!r}")
+    out: list[float] = []
+    for raw in (raw_x, raw_y):
+        if isinstance(raw, bool):
+            raise ValueError(f"nav_hit_test point coordinate must be numeric: {point!r}")
+        try: value = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f"nav_hit_test point coordinate must be numeric: {point!r}") from None
+        if not math.isfinite(value):
+            raise ValueError(f"nav_hit_test point coordinate must be finite: {point!r}")
+        out.append(value)
+    return out[0], out[1]
+
+def _canonical_claim(widget: QWidget, manager) -> dict[str, Any] | None:
+    """Toolkit canonical claim snapshot, normalised to the frozen five keys."""
+    try:
+        from sli_ui_toolkit.ui.managers.navigation_trace import claim_snapshot
+        raw = claim_snapshot(widget, manager)
+    except Exception:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    claim = {key: raw.get(key) for key in ("layer_id", "layer_kind", "region_id", "control_name")}
+    claim["owned"] = bool(raw.get("owned"))
+    return claim
+
+def _hit_parent_chain(hit: QWidget, manager) -> list[dict[str, Any]]:
+    chain: list[dict[str, Any]] = []
+    try:
+        parent = hit.parentWidget()
+    except Exception:
+        parent = None
+    while parent is not None and len(chain) < 8:
+        if not _safe(parent):
+            break
+        try:
+            name = parent.objectName() or ""
+        except Exception:
+            name = ""
+        chain.append({
+            "widget": type(parent).__name__,
+            "object_name": name,
+            "owned_by_layer": owner_layer_of(manager, parent),
+            "owned_by_section": owner_of(manager, parent),
+        })
+        try:
+            parent = parent.parentWidget()
+        except Exception:
+            break
+    return chain
+
+def _hit_focus_predicates(widget: QWidget) -> tuple[str, bool, bool]:
+    """Return ``(policy_name, keyboard_focusable, click_would_focus)``."""
+    try:
+        policy = widget.focusPolicy()
+    except Exception:
+        return "?", False, False
+    name = getattr(policy, "name", None)
+    policy_name = name if isinstance(name, str) and name else str(policy)
+    try:
+        if not (widget.isVisible() and not widget.isHidden() and widget.isEnabled()):
+            return policy_name, False, False
+    except Exception:
+        return policy_name, False, False
+    try:
+        from sli_ui_toolkit.ui.managers import accepts_keyboard_focus
+        keyboard_ok = bool(accepts_keyboard_focus(widget))
+    except Exception:
+        try:
+            keyboard_ok = bool(policy & Qt.FocusPolicy.TabFocus)
+        except Exception:
+            keyboard_ok = False
+    try:
+        click_ok = bool(policy & Qt.FocusPolicy.ClickFocus)
+    except Exception:
+        click_ok = False
+    return policy_name, keyboard_ok, click_ok
+
+def nav_hit_test_payload(
+    *, registry: Any, app: Any, window: Any, point: Any
+) -> dict[str, Any]:
+    """Canonical hit-test for a global logical point: no click is delivered."""
+    x, y = parse_hit_point(point)
+    ix, iy = int(round(x)), int(round(y))
+    manager = nav_manager()
+    elements = element_map(registry)
+    hit: QWidget | None = None
+    inst = app if isinstance(app, QApplication) else QApplication.instance()
+    if inst is not None:
+        try:
+            candidate = QApplication.widgetAt(QPoint(ix, iy))
+        except Exception:
+            candidate = None
+        if isinstance(candidate, QWidget) and _safe(candidate):
+            hit = candidate
+    if hit is None:
+        return {"source": "live", "point": [ix, iy], "hit": None, "claim": None,
+                "parent_chain": [], "focus_policy": "None", "focusable": False,
+                "enabled": False, "visible": False, "would_focus": False,
+                "why": "no widget at point"}
+    try:
+        visible = bool(hit.isVisible() and not hit.isHidden())
+        enabled = bool(hit.isEnabled())
+    except Exception:
+        visible = enabled = False
+    policy_name, keyboard_ok, click_ok = _hit_focus_predicates(hit)
+    focusable = bool(visible and enabled and keyboard_ok)
+    would_focus = bool(visible and enabled and click_ok)
+    claim = _canonical_claim(hit, manager)
+    if not visible or not enabled:
+        why = "hidden or disabled"
+    else:
+        phrase = f"focusable {policy_name}" if focusable else f"not focusable: {policy_name}"
+        if claim is not None and claim.get("owned"):
+            why = f"owned by {claim.get('region_id')}/{claim.get('control_name')}; {phrase}"
+        elif claim is not None:
+            why = (f"canonical layer {claim.get('layer_kind')}:{claim.get('layer_id')} "
+                   f"owner matches but no declared control; {phrase}")
+        else:
+            why = f"not declared in any canonical layer; {phrase}"
+    return {
+        "source": "live", "point": [ix, iy], "hit": widget_row(hit, elements, manager),
+        "claim": claim, "parent_chain": _hit_parent_chain(hit, manager),
+        "focus_policy": policy_name, "focusable": focusable, "enabled": enabled,
+        "visible": visible, "would_focus": would_focus, "why": why,
     }
 
 
 __all__ = [
     "MAX_OVERLAY_CHILDREN",
+    "MAX_TRACES_REQUEST",
     "element_map",
     "focus_widget",
+    "nav_hit_test_payload",
     "nav_manager",
     "nav_state_payload",
     "owner_layer_of",
     "owner_of",
+    "parse_hit_point",
     "widget_row",
 ]
