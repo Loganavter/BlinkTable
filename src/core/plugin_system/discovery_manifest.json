@@ -36,6 +36,14 @@
     },
     {
       "kind": "plugin",
+      "id": "image_gallery",
+      "module": "tabs.image_gallery.plugin",
+      "attr": "ImageGalleryPlugin",
+      "startup_tier": "deferred",
+      "startup_order": 0
+    },
+    {
+      "kind": "plugin",
       "id": "image_properties",
       "module": "plugins.image_properties.plugin",
       "attr": "ImagePropertiesPlugin",
@@ -96,6 +104,14 @@
       "module": "tabs.image_compare.tab",
       "attr": "ImageCompareTab",
       "startup_tier": "bootstrap",
+      "startup_order": 0
+    },
+    {
+      "kind": "tab",
+      "id": "image_gallery",
+      "module": "tabs.image_gallery.tab",
+      "attr": "ImageGalleryTab",
+      "startup_tier": "deferred",
       "startup_order": 0
     },
     {
