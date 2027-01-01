@@ -19,7 +19,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
-from core.nav_surfaces import declare_rows_surface, undeclare
+from core.nav_surfaces import NavRegion, declare_surface_region, undeclare
 from engine.gpu.glass_panel import GlassPanelRegistry
 from sli_ui_toolkit.managers import NavigationManager
 from sli_ui_toolkit.ui.widgets.atomic.text_labels import Label
@@ -55,7 +55,14 @@ def hud_host(qtbot):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    handle = declare_rows_surface(host, ([first, second],), tag="hud-host", mode="explicit")
+    handle = declare_surface_region(
+        host,
+        NavRegion(
+            id="hud-host",
+            owner=host,
+            rows=lambda a=first, b=second: [[a, b]],
+        ),
+    )
     try:
         yield host, target, first, second
     finally:

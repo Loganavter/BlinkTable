@@ -109,12 +109,16 @@ def magnifier_host(qtbot):
     )
     controller = transient_settings.MagnifierSettingsHoverController(host)
     toolbar_buttons = [host.btn_before, host.btn_magnifier, host.btn_guides, host.btn_freeze, host.btn_after]
+    from core.nav_surfaces import with_linked_extension_entry
+
     handle = declare_surface_region(
         host,
         NavRegion(
             id="magnifier-flyout-nav-test",
             owner=host.checkbox_widget,
-            rows=lambda: [list(toolbar_buttons)],
+            rows=lambda: [
+                [with_linked_extension_entry(b) for b in toolbar_buttons]
+            ],
         ),
     )
     try:

@@ -9,7 +9,8 @@ missing is the handoff: entering a *linked* continuation requires
 ``extension.focus_first_child()`` at the opener's boundary row, so an opener with
 no link and a dialog with no ``focus_first_child`` left Down declining on the
 toolbar's last row. Canonical layers no longer walk that link themselves; the
-host's ``core.nav_surfaces._ExtensionBridge`` restores the boundary hand-off.
+canonical ``with_linked_extension_entry`` CARET capability declared on the
+opener row control restores the boundary hand-off.
 
 Falsification (run during this change, recorded): against the pre-change graph
 — ``NavigationManager.link(opener, dialog, "below")`` removed and
@@ -40,7 +41,12 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget
 
 from sli_ui_toolkit.managers import NavigationManager
 
-from core.nav_surfaces import declare_rows_surface, undeclare
+from core.nav_surfaces import (
+    NavRegion,
+    declare_surface_region,
+    undeclare,
+    with_linked_extension_entry,
+)
 from ui.widgets.color import ColorPickerDialog, ColorSwatch, RecentColorsStore
 
 
@@ -79,7 +85,14 @@ def picker_host(qtbot):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    declare_rows_surface(host, ([swatch],), tag="picker-entry-test", mode="explicit")
+    declare_surface_region(
+        host,
+        NavRegion(
+            id="picker-entry-test",
+            owner=host,
+            rows=lambda s=swatch: [[with_linked_extension_entry(s)]],
+        ),
+    )
     try:
         yield host, row, swatch
     finally:

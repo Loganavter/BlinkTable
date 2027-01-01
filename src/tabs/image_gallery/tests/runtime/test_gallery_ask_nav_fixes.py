@@ -137,7 +137,7 @@ def test_flyout_canonical_layer_owns_question_field_and_escape_restores(qtbot) -
     surface = widget._ask_ai_surface
     assert surface is not None
 
-    assert ask_nav.section_of(flyout) is not None
+    assert widget_region_id(flyout) == "ask-rows"
     assert widget_owner_node(surface._edit) is not None
     assert widget_region_id(surface._edit) == "ask-rows"
     assert widget_region_id(surface.question_row) == "ask-rows"
@@ -148,8 +148,13 @@ def test_flyout_canonical_layer_owns_question_field_and_escape_restores(qtbot) -
     QTest.qWait(10)
     QTest.keyClick(surface._edit, Qt.Key.Key_Escape)
     qtbot.waitUntil(lambda: not flyout.isVisible(), timeout=5000)
-    assert ask_nav.section_of(flyout) is None
-    assert ask_nav.section_of(widget._ask_ai_sidebar) is None
+    from sli_ui_toolkit.managers import NavigationManager
+
+    assert not any(
+        node.owner is flyout for node in NavigationManager.get_instance().layers
+    )
+    assert widget_region_id(flyout) != "ask-rows"
+    assert widget_region_id(widget._ask_ai_sidebar) != "gallery-ask"
     restored = _focused(widget)
     assert restored is not None
     assert not flyout.isAncestorOf(restored)
@@ -165,7 +170,7 @@ def test_flyout_canonical_layer_owns_question_field_and_escape_restores(qtbot) -
     widget.set_ask_sidebar_visible(True)
     sidebar = widget._ask_ai_sidebar
     assert sidebar is not None and sidebar.isVisible()
-    assert ask_nav.section_of(sidebar) is not None
+    assert widget_region_id(sidebar) == "gallery-ask"
     assert widget_region_id(sidebar._close_btn) == "gallery-ask"
     assert widget_region_id(widget._ask_ai_surface._edit) == "gallery-ask"
     widget.set_ask_sidebar_visible(False)

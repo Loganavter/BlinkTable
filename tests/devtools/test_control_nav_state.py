@@ -2,25 +2,26 @@
 
 The control channel must be able to answer "can a **keyboard** reach this
 control?", and Qt focus cannot answer it: arrow keys belong to the toolkit's
-``NavigationManager`` sections, and whole surfaces (the Quick Look overlay)
-handle keys in their own ``keyPressEvent`` while being owned by no section.
-These tests pin the two tools that expose that model over a **real** widget
-tree:
+canonical ``NavigationManager`` layers/regions, and whole surfaces (the Quick
+Look overlay) handle keys in their own ``keyPressEvent`` while being owned by
+no region. These tests pin the two tools that expose that model over a **real**
+widget tree:
 
-* ``ui_nav_state`` lists the registered sections, attributes the focused
-  widget to its owning section, and reports an overlay's focusable children
-  with ``owned_by_section: null`` — the honest "no section drives this" signal;
+* ``ui_nav_state`` lists the live layers/regions, attributes the focused widget
+  to its owning region, and reports an overlay's focusable children with
+  ``owned_by_section: null`` — the honest "no region drives this" signal (the
+  field name is the retained channel key);
 * ``nav_key`` delivers a key to the widget a user's key would reach, focuses an
   ``anchor`` element first with the app's own focus reason, and reports the
-  layer that took the key (``step:<section>`` / ``focus`` / ``unhandled``).
+  layer that took the key (``step:<region>`` / ``focus`` / ``unhandled``).
 
 Falsification (written to be RED against a stub that reports Qt focus only):
-* the section-owned assertion requires reading ``NavigationManager``'s graph, so
-  returning ``QApplication.focusWidget()`` alone fails;
+* the owned assertion requires reading ``NavigationManager``'s canonical graph,
+  so returning ``QApplication.focusWidget()`` alone fails;
 * the overlay assertion requires the ownership walk — a tool that lists
   focusable children without ``owned_by_section`` fails;
-* ``nav_key`` must move focus through the section's own ``navigate()``, so a
-  re-implementation that focuses widgets itself fails the section verdict.
+* ``nav_key`` must move focus through the canonical key dispatch, so a
+  re-implementation that focuses widgets itself fails the region verdict.
 
 Runs offscreen only — no Xvfb (the supervisor runs the live proof).
 """
@@ -37,68 +38,8 @@ from core.control.handlers import ControlHandlers
 from ui.actions.registry import ActionRegistry
 
 
-class _MethodExtraKeysSection:
-    """A section whose ``extra_keys`` is a *method* (the toolkit's protocol shape).
-
-    Falsification for the live crash of 2026-10-17: reading ``extra_keys`` as an
-    attribute iterates a bound method and ``ui_nav_state`` raises.
-    """
-
-    def __init__(self, widget) -> None:
-        self._widget = widget
-
-    def owns(self, widget) -> bool:  # noqa: ANN001
-        return widget is self._widget
-
-    def navigate(self, key: int, widget) -> bool:  # noqa: ANN001
-        return False
-
-    def focus_first(self, ref_x=None, *, reason=Qt.FocusReason.OtherFocusReason) -> bool:  # noqa: ANN001
-        return True
-
-    def focus_last(self, ref_x=None, *, reason=Qt.FocusReason.OtherFocusReason) -> bool:  # noqa: ANN001
-        return True
-
-    def extra_keys(self) -> frozenset:
-        return frozenset({Qt.Key.Key_Return, Qt.Key.Key_Escape})
-
-
-class _RowSection:
-    """Minimal section: owns a button row and moves focus Down/Up inside it."""
-
-    def __init__(self, row: list[Button]) -> None:
-        self._row = row
-
-    def owns(self, widget) -> bool:  # noqa: ANN001 (duck-typed)
-        return widget in self._row
-
-    def _move(self, delta: int) -> bool:
-        focused = QApplication.focusWidget()
-        if focused not in self._row:
-            self._row[0].setFocus(Qt.FocusReason.OtherFocusReason)
-            return True
-        index = (self._row.index(focused) + delta) % len(self._row)
-        self._row[index].setFocus(Qt.FocusReason.OtherFocusReason)
-        return True
-
-    def navigate(self, key: int, widget) -> bool:  # noqa: ANN001
-        if key == Qt.Key.Key_Down:
-            return self._move(1)
-        if key == Qt.Key.Key_Up:
-            return self._move(-1)
-        return False
-
-    def focus_first(self, ref_x=None, *, reason=Qt.FocusReason.OtherFocusReason) -> bool:  # noqa: ANN001
-        self._row[0].setFocus(reason)
-        return True
-
-    def focus_last(self, ref_x=None, *, reason=Qt.FocusReason.OtherFocusReason) -> bool:  # noqa: ANN001
-        self._row[-1].setFocus(reason)
-        return True
-
-
 class _TestOverlay(QWidget):
-    """A visible in-window overlay with focusable children no section owns."""
+    """A visible in-window overlay with focusable children no region owns."""
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -128,7 +69,7 @@ def _elements_by_id(payload: dict) -> dict[str, dict]:
 
 
 class _Harness:
-    """A window with a section-owned row plus an unowned overlay."""
+    """A window with a region-owned row plus an unowned overlay."""
 
     def __init__(self, app: QApplication) -> None:
         self.window = QWidget()
@@ -141,14 +82,15 @@ class _Harness:
         self.overlay.show()
         self.window.show()
         self.manager = nav_state.nav_manager()
-        from core.nav_surfaces import declare_rows_surface
+        from core.nav_surfaces import NavRegion, declare_surface_region
 
-        self.handle = declare_rows_surface(
+        self.handle = declare_surface_region(
             self.window,
-            lambda: [[self.row[0]], [self.row[1]]],
-            tag="main-rows",
-            mode="explicit",
-            root=self.window,
+            NavRegion(
+                id="main-rows",
+                owner=self.window,
+                rows=lambda: [[self.row[0]], [self.row[1]]],
+            ),
         )
         self.row[0].setFocus(Qt.FocusReason.OtherFocusReason)
         _pump(app)
@@ -162,7 +104,7 @@ class _Harness:
         _pump(QApplication.instance())
 
 
-def test_nav_state_reports_sections_and_ownership() -> None:
+def test_nav_state_reports_layers_regions_and_ownership() -> None:
     app = _qapp()
     harness = _Harness(app)
     try:
@@ -195,13 +137,13 @@ def test_overlay_children_are_listed_and_unowned() -> None:
         for child in overlay["children"]:
             assert child["focus_policy"] != "NoFocus"
             assert child["owned_by_section"] is None, (
-                f"{child['widget']} must read as unowned — no section drives it"
+                f"{child['widget']} must read as unowned — no region drives it"
             )
     finally:
         harness.close()
 
 
-def test_nav_key_delivers_through_the_owning_section() -> None:
+def test_nav_key_delivers_through_the_owning_region() -> None:
     app = _qapp()
     harness = _Harness(app)
     try:
@@ -232,7 +174,7 @@ class _KeySink(QWidget):
 
     Faster than a real overlay and pins the one case focus alone cannot show: a
     surface reacts *without* moving focus, so a verdict built only from focus
-    and section ownership reports ``unhandled`` for a key that demonstrably did
+    and region ownership reports ``unhandled`` for a key that demonstrably did
     something.
     """
 
@@ -252,7 +194,7 @@ class _KeySink(QWidget):
 def test_nav_key_reports_a_surface_keypress_as_surface_not_unhandled() -> None:
     """A key a widget/surface itself handles must not read as 'lost'.
 
-    Falsification: a verdict built from focus + section ownership alone returns
+    Falsification: a verdict built from focus + region ownership alone returns
     ``unhandled`` here — the live Quick Look case (arrows walking the series
     while a lower control holds focus) was reported exactly that way before
     ``accepted`` was added.

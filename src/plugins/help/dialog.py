@@ -414,11 +414,18 @@ class HelpDialog(ThemedDialog):
 
             sidebar_column = getattr(self.shell, "sidebar_column", None)
             sidebar_owner = sidebar_column if sidebar_column is not None else self.nav_widget
+
+            def _sidebar_rows():
+                from core.nav_surfaces import container_control_rows
+
+                return container_control_rows(sidebar_owner, sidebar_owner)
+
             sidebar_handle = declare_surface_region(
                 self,
                 NavRegion(
                     id="help-sidebar",
-                    owner=sidebar_owner,
+                    owner=self.shell,
+                    rows=_sidebar_rows,
                     edges={
                         "right": "help-content",
                         "up": "help-backbar",

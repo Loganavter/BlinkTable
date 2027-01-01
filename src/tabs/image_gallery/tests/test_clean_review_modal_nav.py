@@ -99,13 +99,13 @@ def test_show_for_registers_a_modal_section(qtbot, tmp_path) -> None:
     Falsified by: no ``nav_section`` module / no registration in ``show_for``.
     """
     overlay, _owner, _page = _open(qtbot, tmp_path)
-    section = nav.section_of(overlay)
-    assert section is not None, "show_for must register the S3 nav layer"
-    assert section.kind in ("popup", "modal")
     from core.nav_surfaces import widget_owner_node
 
-    assert widget_owner_node(overlay) is not None
+    section = widget_owner_node(overlay)
+    assert section is not None, "show_for must register the S3 canonical layer"
+    assert section.kind in ("popup", "modal")
     assert any(node.owner is overlay for node in NavigationManager.get_instance().layers)
+    assert any(region.id == "clean-review" for region in section.regions)
     overlay.hide()
 
 
@@ -171,18 +171,20 @@ def test_escape_closes_from_the_overlay_and_from_inside_it(qtbot, tmp_path) -> N
 def test_close_unregisters_and_reopen_registers_exactly_once(qtbot, tmp_path) -> None:
     """Every close drops the section; a reopen lands exactly one registration."""
     overlay, owner, _page = _open(qtbot, tmp_path)
+    from core.nav_surfaces import widget_owner_node, widget_region_id
+
     manager = NavigationManager.get_instance()
-    assert nav.section_of(overlay) is not None
+    assert widget_owner_node(overlay) is not None
     assert sum(1 for node in manager.layers if node.owner is overlay) == 1
 
     overlay.hide()
     QApplication.processEvents()
-    assert nav.section_of(overlay) is None, "the close path must drop S3's layer"
+    assert widget_region_id(overlay) is None, "the close path must drop S3's layer"
     assert not any(node.owner is overlay for node in manager.layers)
 
     overlay.show_for(owner)
     QApplication.processEvents()
     assert sum(1 for node in manager.layers if node.owner is overlay) == 1
-    section = nav.section_of(overlay)
+    section = widget_owner_node(overlay)
     assert section is not None and section.kind in ("popup", "modal")
     overlay.hide()

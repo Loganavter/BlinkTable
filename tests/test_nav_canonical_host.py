@@ -96,7 +96,9 @@ def test_containers_mode_splits_visual_bands_and_excludes_hidden_disabled(qtbot)
     )
 
     from core.nav_surfaces import (
-        declare_rows_surface,
+        NavRegion,
+        container_control_rows,
+        declare_surface_region,
         refresh_surface,
         undeclare,
     )
@@ -137,7 +139,14 @@ def test_containers_mode_splits_visual_bands_and_excludes_hidden_disabled(qtbot)
     host.show()
     qtbot.waitExposed(host)
 
-    declare_rows_surface(host, [container], tag="bands-test", mode="containers")
+    declare_surface_region(
+        host,
+        NavRegion(
+            id="bands-test",
+            owner=host,
+            rows=lambda: container_control_rows(container, host),
+        ),
+    )
     try:
         refresh_surface(host)
         layers = list(NavigationManager.get_instance().layers)
@@ -172,7 +181,13 @@ def _grouped_rows(node):
 def test_containers_mode_single_horizontal_row_stays_one_row(qtbot):
     from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 
-    from core.nav_surfaces import declare_rows_surface, iter_node_controls, undeclare
+    from core.nav_surfaces import (
+        NavRegion,
+        container_control_rows,
+        declare_surface_region,
+        iter_node_controls,
+        undeclare,
+    )
 
     host = QWidget()
     host.resize(300, 100)
@@ -187,7 +202,14 @@ def test_containers_mode_single_horizontal_row_stays_one_row(qtbot):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    declare_rows_surface(host, [row], tag="single-band", mode="containers")
+    declare_surface_region(
+        host,
+        NavRegion(
+            id="single-band",
+            owner=host,
+            rows=lambda: container_control_rows(row, host),
+        ),
+    )
     try:
         layers = list(NavigationManager.get_instance().layers)
         node = next(
@@ -206,7 +228,7 @@ def test_explicit_and_control_members_preserved(qtbot):
 
     from sli_ui_toolkit.managers import ControlCapability, NavigationControl
 
-    from core.nav_surfaces import declare_rows_surface, undeclare
+    from core.nav_surfaces import NavRegion, declare_surface_region, undeclare
 
     host = QWidget()
     host.resize(300, 100)
@@ -230,17 +252,25 @@ def test_explicit_and_control_members_preserved(qtbot):
     )
     control_b = NavigationControl(b)
     try:
-        for tag, mode in (("explicit-ctl", "explicit"), ("containers-ctl", "containers")):
-            declare_rows_surface(host, [(control_a, control_b)], tag=tag, mode=mode)
-            layers = list(NavigationManager.get_instance().layers)
-            node = next(
-                n for n in layers if any(getattr(r, "id", None) == tag for r in n.regions)
-            )
-            rows = _grouped_rows(node)
-            assert len(rows) == 1, (tag, rows)
-            assert rows[0][0] is control_a
-            assert rows[0][1] is control_b
-            undeclare(host)
+        declare_surface_region(
+            host,
+            NavRegion(
+                id="explicit-ctl",
+                owner=host,
+                rows=lambda: [[control_a, control_b]],
+            ),
+        )
+        layers = list(NavigationManager.get_instance().layers)
+        node = next(
+            n
+            for n in layers
+            if any(getattr(r, "id", None) == "explicit-ctl" for r in n.regions)
+        )
+        rows = _grouped_rows(node)
+        assert len(rows) == 1, rows
+        assert rows[0][0] is control_a
+        assert rows[0][1] is control_b
+        undeclare(host)
         assert control_a.on_escape() is True
         assert escaped == ["a"]
     finally:
@@ -270,7 +300,12 @@ def test_extension_entry_from_non_last_toolbar_row(qtbot):
 
     from sli_ui_toolkit.managers import bind_group_flyout
 
-    from core.nav_surfaces import declare_rows_surface, undeclare
+    from core.nav_surfaces import (
+        NavRegion,
+        container_control_rows,
+        declare_surface_region,
+        undeclare,
+    )
 
     host = QWidget()
     host.resize(400, 300)
@@ -297,7 +332,15 @@ def test_extension_entry_from_non_last_toolbar_row(qtbot):
     host.show()
     qtbot.waitExposed(host)
     assert ext.isVisible()
-    declare_rows_surface(host, [toolbar, below_row], tag="ext-host", mode="containers")
+    declare_surface_region(
+        host,
+        NavRegion(
+            id="ext-host",
+            owner=host,
+            rows=lambda: container_control_rows(toolbar, host)
+            + container_control_rows(below_row, host),
+        ),
+    )
     try:
         _kbd_focus(button_a)
         assert QApplication.focusWidget() is button_a
@@ -327,7 +370,12 @@ def test_extension_side_mapping_and_transient_layer_priority(qtbot):
         bind_flyout,
     )
 
-    from core.nav_surfaces import declare_rows_surface, undeclare
+    from core.nav_surfaces import (
+        NavRegion,
+        container_control_rows,
+        declare_surface_region,
+        undeclare,
+    )
 
     manager = NavigationManager.get_instance()
     host = QWidget()
@@ -343,7 +391,14 @@ def test_extension_side_mapping_and_transient_layer_priority(qtbot):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    declare_rows_surface(host, [row], tag="side-host", mode="containers")
+    declare_surface_region(
+        host,
+        NavRegion(
+            id="side-host",
+            owner=host,
+            rows=lambda: container_control_rows(row, host),
+        ),
+    )
 
     ext = _LinkedExtension(host)
     child = ext._target
@@ -398,7 +453,7 @@ def test_extension_side_mapping_and_transient_layer_priority(qtbot):
 def _two_region_host(qtbot):
     from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout
 
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import NavRegion, declare_surface_region
 
     host = QWidget()
     host.resize(360, 200)
@@ -416,8 +471,12 @@ def _two_region_host(qtbot):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    declare_rows_surface(region_a, [[a]], tag="reg-a", root=host, mode="explicit")
-    declare_rows_surface(region_b, [[b]], tag="reg-b", root=host, mode="explicit")
+    declare_surface_region(
+        host, NavRegion(id="reg-a", owner=region_a, rows=lambda: [[a]])
+    )
+    declare_surface_region(
+        host, NavRegion(id="reg-b", owner=region_b, rows=lambda: [[b]])
+    )
     return host, region_a, region_b, a, b
 
 
@@ -427,10 +486,12 @@ def test_value_pill_base_layer_keeps_host_node_and_sub_targets(qtbot, qapp, monk
     from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout
 
     from core.nav_surfaces import (
-        declare_rows_surface,
+        NavRegion,
+        declare_surface_region,
         iter_node_controls,
         refresh_surface,
         undeclare,
+        with_linked_extension_entry,
     )
     from ui.widgets.scroll_value_button import ScrollValueButton
 
@@ -449,7 +510,17 @@ def test_value_pill_base_layer_keeps_host_node_and_sub_targets(qtbot, qapp, monk
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    declare_rows_surface(host, ([button], [sibling]), tag="pill-host", mode="explicit")
+    declare_surface_region(
+        host,
+        NavRegion(
+            id="pill-host",
+            owner=host,
+            rows=lambda b=button, s=sibling: [
+                [with_linked_extension_entry(b)],
+                [s],
+            ],
+        ),
+    )
     node = _surface_node(host)
     assert node is not None
     left_calls: list[int] = []
@@ -598,7 +669,8 @@ def test_live_provider_control_change_updates_surface(qtbot, qapp):
     from PySide6.QtWidgets import QPushButton, QVBoxLayout
 
     from core.nav_surfaces import (
-        declare_rows_surface,
+        NavRegion,
+        declare_surface_region,
         iter_node_controls,
         undeclare,
     )
@@ -613,7 +685,10 @@ def test_live_provider_control_change_updates_surface(qtbot, qapp):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    declare_rows_surface(host, provider, tag="live-provider", mode="explicit")
+    declare_surface_region(
+        host,
+        NavRegion(id="live-provider", owner=host, rows=provider),
+    )
     first = _surface_node(host)
     assert first is not None
     assert [c.widget for _r, c in iter_node_controls(first)] == [a]
@@ -640,10 +715,12 @@ def test_redeclare_updates_edges_and_rows_and_is_idempotent(qtbot, qapp):
     from PySide6.QtWidgets import QHBoxLayout, QPushButton
 
     from core.nav_surfaces import (
-        declare_rows_surface,
+        NavRegion,
+        declare_surface_region,
         iter_node_controls,
         refresh_surface,
         undeclare,
+        with_linked_extension_entry,
     )
 
     host = QWidget()
@@ -659,21 +736,28 @@ def test_redeclare_updates_edges_and_rows_and_is_idempotent(qtbot, qapp):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    declare_rows_surface(
-        host, [[a]], tag="re-declare", mode="explicit", root=host, edges={"down": "consume"}
+    declare_surface_region(
+        host,
+        NavRegion(
+            id="re-declare",
+            owner=host,
+            rows=lambda: [[a]],
+            edges={"down": "consume"},
+        ),
     )
     first = _surface_node(host)
     assert first is not None
     refresh_surface(host)
     assert _surface_node(host) is first
     try:
-        declare_rows_surface(
+        declare_surface_region(
             host,
-            [[a, b]],
-            tag="re-declare",
-            mode="explicit",
-            root=host,
-            wrap=True,
+            NavRegion(
+                id="re-declare",
+                owner=host,
+                rows=lambda: [[a, b]],
+                edges={"up": "wrap", "down": "wrap"},
+            ),
         )
         node = _surface_node(host)
         assert node is not first
@@ -690,7 +774,8 @@ def test_exact_leaf_wins_over_later_container_base_ancestor(qtbot):
     from PySide6.QtWidgets import QHBoxLayout, QPushButton
 
     from core.nav_surfaces import (
-        declare_rows_surface,
+        NavRegion,
+        declare_surface_region,
         undeclare,
         widget_owner_node,
         widget_region_id,
@@ -710,14 +795,18 @@ def test_exact_leaf_wins_over_later_container_base_ancestor(qtbot):
     host.show()
     qtbot.waitExposed(host)
 
-    declare_rows_surface(host, [[leaf]], tag="host-rows", mode="explicit", root=host)
+    declare_surface_region(
+        host,
+        NavRegion(id="host-rows", owner=host, rows=lambda: [[leaf]]),
+    )
     host_node = _surface_node(host)
-    declare_rows_surface(
+    declare_surface_region(
         container,
-        [[container]],
-        tag="container-region",
-        mode="explicit",
-        root=container,
+        NavRegion(
+            id="container-region",
+            owner=container,
+            rows=lambda: [[container]],
+        ),
     )
     try:
         assert widget_owner_node(leaf) is host_node
@@ -736,7 +825,8 @@ def test_host_root_button_wins_over_toolkit_base_redeclaring_it(qtbot):
     from sli_ui_toolkit.managers import NavigationRegion
 
     from core.nav_surfaces import (
-        declare_rows_surface,
+        NavRegion,
+        declare_surface_region,
         undeclare,
         widget_owner_node,
         widget_region_id,
@@ -756,7 +846,10 @@ def test_host_root_button_wins_over_toolkit_base_redeclaring_it(qtbot):
     host.show()
     qtbot.waitExposed(host)
 
-    declare_rows_surface(host, [[close]], tag="title-bar", mode="explicit", root=host)
+    declare_surface_region(
+        host,
+        NavRegion(id="title-bar", owner=host, rows=lambda: [[close]]),
+    )
     host_node = _surface_node(host)
     toolkit_layer = manager.declare_surface(
         bar,
@@ -796,7 +889,7 @@ def test_host_root_button_wins_over_toolkit_base_redeclaring_it(qtbot):
 
 
 # ---------------------------------------------------------------------------
-# Click-origin integration on host surfaces (1x1 NoFocus anchor owner)
+# Click-origin integration on canonical host surfaces
 # ---------------------------------------------------------------------------
 
 
@@ -840,7 +933,7 @@ def _host_with_anchor(qtbot, qapp, size=(520, 320)):
 def _nav_buttons(host, specs, **kw):
     from PySide6.QtWidgets import QPushButton
 
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import NavRegion, declare_surface_region
 
     buttons = []
     for name, x, y, w, h in specs:
@@ -848,11 +941,17 @@ def _nav_buttons(host, specs, **kw):
         btn.setGeometry(x, y, w, h)
         btn.show()
         buttons.append(btn)
-    handle = declare_rows_surface(host, [[b for b in buttons]], mode="explicit", **kw)
+    region = NavRegion(
+        id=kw.get("tag", "nav-buttons"),
+        owner=host,
+        rows=lambda bs=buttons: [[b for b in bs]],
+        edges=kw.get("edges") or {},
+    )
+    handle = declare_surface_region(host, region)
     return buttons, handle
 
 
-def test_host_label_click_then_arrow_originates_near_click(qtbot, qapp):
+def test_host_label_click_then_arrow_originates_at_click_point(qtbot, qapp):
     """Click a real QLabel sibling then one arrow: origin is the click, not stale focus."""
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QLabel
@@ -870,7 +969,7 @@ def test_host_label_click_then_arrow_originates_near_click(qtbot, qapp):
         tag="click-origin-host",
     )
     label = QLabel("scope label", host)
-    label.setGeometry(40, 58, 220, 24)
+    label.setGeometry(40, 22, 220, 24)
     label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     label.show()
     qapp.processEvents()
@@ -893,8 +992,8 @@ def test_host_label_click_then_arrow_originates_near_click(qtbot, qapp):
 
         _press_key(QApplication.focusWidget() or host, Qt.Key.Key_Right, qapp)
         assert QApplication.focusWidget() is b2, (
-            "click near b1/b2 then Right must originate at nearest control near "
-            "the click and step from there, not from stale focus on b4"
+            "click a label in the top row band then Right must originate at the "
+            "click point and step there, not from stale focus on b4"
         )
     finally:
         handle.unregister()
@@ -923,7 +1022,7 @@ def test_host_nonzero_window_origin_click_still_maps_spatial_neighbors(qtbot, qa
         tag="moved-window-origin",
     )
     label = QLabel("scope label", host)
-    label.setGeometry(40, 58, 220, 24)
+    label.setGeometry(50, 22, 220, 24)
     label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     label.show()
     qapp.processEvents()
@@ -943,12 +1042,12 @@ def test_host_nonzero_window_origin_click_still_maps_spatial_neighbors(qtbot, qa
         qapp.processEvents()
 
 
-def test_host_wide_button_click_offset_selects_directional_neighbor(qtbot, qapp):
-    """First arrow after clicking a wide button's right edge uses the click point."""
+def test_host_wide_button_right_edge_click_off_band_consumes_without_moving(qtbot, qapp):
+    """Off-band neighbours are not chosen by a centre/nearest fallback."""
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QPushButton
 
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import NavRegion, declare_surface_region
 
     manager = _click_manager()
     host, _state, cleanup = _host_with_anchor(qtbot, qapp, (600, 360))
@@ -969,30 +1068,33 @@ def test_host_wide_button_click_offset_selects_directional_neighbor(qtbot, qapp)
     far_left.show()
     main_owner.raise_()
     qapp.processEvents()
-    main_handle = declare_rows_surface(
-        main_owner,
-        [[wide]],
-        tag="wide-main",
-        mode="explicit",
-        root=host,
-        edges={"left": "wide-left"},
+    main_handle = declare_surface_region(
+        host,
+        NavRegion(
+            id="wide-main",
+            owner=main_owner,
+            rows=lambda: [[wide]],
+            edges={"left": "wide-left"},
+        ),
     )
-    left_handle = declare_rows_surface(
-        left_owner,
-        [[near_click], [far_left]],
-        tag="wide-left",
-        mode="explicit",
-        root=host,
-        edges={"right": "wide-main"},
+    left_handle = declare_surface_region(
+        host,
+        NavRegion(
+            id="wide-left",
+            owner=left_owner,
+            rows=lambda: [[near_click], [far_left]],
+            edges={"right": "wide-main"},
+        ),
     )
     qapp.processEvents()
     try:
         _click_widget(wide, qapp, QPoint(wide.width() - 3, wide.height() // 2))
         assert manager.click_origin()[1] is wide
         _press_key(wide, Qt.Key.Key_Left, qapp)
-        assert QApplication.focusWidget() is near_click, (
-            "Left from a right-edge click must pick the neighbour closest to the "
-            "click point, not from the wide button's centre"
+        assert QApplication.focusWidget() is wide, (
+            "Left from a right-edge click must consume when no control lies in "
+            "the click point's perpendicular band (strict directional band, no "
+            "nearest-by-centre fallback)"
         )
     finally:
         left_handle.unregister()
@@ -1004,7 +1106,7 @@ def test_host_wide_button_click_offset_selects_directional_neighbor(qtbot, qapp)
 def test_host_clickfocus_only_widget_never_chosen_as_realign_target(qtbot, qapp):
     from PySide6.QtWidgets import QPushButton
 
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import NavRegion, declare_surface_region
 
     manager = _click_manager()
     host, state, cleanup = _host_with_anchor(qtbot, qapp)
@@ -1016,11 +1118,13 @@ def test_host_clickfocus_only_widget_never_chosen_as_realign_target(qtbot, qapp)
     tab_focus.setFocusPolicy(Qt.FocusPolicy.TabFocus)
     tab_focus.setGeometry(180, 20, 100, 28)
     tab_focus.show()
-    declare_rows_surface(
+    declare_surface_region(
         host,
-        [[click_only], [tab_focus]],
-        tag="focus-policy-host",
-        mode="explicit",
+        NavRegion(
+            id="focus-policy-host",
+            owner=host,
+            rows=lambda: [[click_only], [tab_focus]],
+        ),
     )
     qapp.processEvents()
     try:
@@ -1165,7 +1269,7 @@ def test_host_hidden_transient_cancels_realign_on_arrow(qtbot, qapp):
 
 def test_host_region_hide_show_cancels_stale_click_realign(qtbot, qapp):
     """Re-declaring host rows keeps click realign; hiding the host root cancels it."""
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import NavRegion, declare_surface_region
 
     manager = _click_manager()
     host, _state, cleanup = _host_with_anchor(qtbot, qapp)
@@ -1181,8 +1285,13 @@ def test_host_region_hide_show_cancels_stale_click_realign(qtbot, qapp):
         node = _surface_node(host)
         assert manager.click_origin()[2] == node.layer_id
 
-        declare_rows_surface(
-            host, [[a], [b]], tag="replaceable-host", mode="explicit"
+        declare_surface_region(
+            host,
+            NavRegion(
+                id="replaceable-host",
+                owner=host,
+                rows=lambda: [[a], [b]],
+            ),
         )
         qapp.processEvents()
         new_node = _surface_node(host)
@@ -1217,7 +1326,12 @@ def test_first_entry_extension_arrow_sets_keyboard_modality_and_ring(qtbot, qapp
     from sli_ui_toolkit.managers import bind_group_flyout
     from sli_ui_toolkit.widgets import Button
 
-    from core.nav_surfaces import declare_rows_surface, undeclare
+    from core.nav_surfaces import (
+        NavRegion,
+        container_control_rows,
+        declare_surface_region,
+        undeclare,
+    )
 
     manager = _click_manager()
     host = QWidget()
@@ -1244,7 +1358,15 @@ def test_first_entry_extension_arrow_sets_keyboard_modality_and_ring(qtbot, qapp
     host.show()
     qtbot.waitExposed(host)
     QApplication.setActiveWindow(host)
-    declare_rows_surface(host, [toolbar, below_row], tag="ring-ext-host", mode="containers")
+    declare_surface_region(
+        host,
+        NavRegion(
+            id="ring-ext-host",
+            owner=host,
+            rows=lambda: container_control_rows(toolbar, host)
+            + container_control_rows(below_row, host),
+        ),
+    )
     qapp.processEvents()
     try:
         _kbd_focus(anchor)
@@ -1272,7 +1394,8 @@ def test_explicit_region_owner_ancestor_claims_label_region(qtbot, qapp):
     from sli_ui_toolkit.widgets import Button
 
     from core.nav_surfaces import (
-        declare_rows_surface,
+        NavRegion,
+        declare_surface_region,
         undeclare,
         widget_owner_node,
         widget_region_id,
@@ -1296,7 +1419,10 @@ def test_explicit_region_owner_ancestor_claims_label_region(qtbot, qapp):
     host.show()
     qtbot.waitExposed(host)
     qapp.processEvents()
-    declare_rows_surface(content, [[card]], tag="session-picker", mode="explicit", root=host)
+    declare_surface_region(
+        host,
+        NavRegion(id="session-picker", owner=content, rows=lambda: [[card]]),
+    )
     try:
         node = _surface_node(host)
         assert widget_region_id(card) == "session-picker"

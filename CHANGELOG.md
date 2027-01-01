@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+- **Keyboard navigation rebuilt on one canonical model.** The host and toolkit
+  now share one stack of layers → regions → controls (`NavSurface` /
+  `NavRegion` / `NavClaim`); arrow and click-origin targets use one strict
+  directional-band rule (`select_target` / `scope_entry`, no centre-distance or
+  off-axis fallback), transient/modal layers own occlusion and opener/Escape,
+  CSD title-bar roles are keyboard-capable by default, and scroll containers
+  are coordinate scopes. New Tab create-card clicks stay in the picker band;
+  Image Compare canvas clicks no longer jump to top-bar/window controls.
+- Host declares layout data only through `core/nav_surfaces.py` and
+  `tabs.host_helpers.declare_container_navigation`; the shadow registry,
+  priority ordering, claim filters, legacy row adapters and every
+  `register`/`section_of`/`_sections` test double are deleted.
+- Docs: new host guide `docs/dev/NAVIGATION.md`; `CONTRACTS.md`, `MCP.md` and
+  `TODO.md` updated for the canonical navigation stack.
+
 ## [11.0.1] — 2026-10-29
 
 - Export no longer warns that a still image above 16384 px is "untested": the warning, its persisted setting, its i18n strings and the module behind it are gone. Export was and stays tiled at any size.

@@ -134,11 +134,6 @@ def _nav_layer(overlay):
     return None
 
 
-def section_of(overlay):
-    """The canonical layer for *overlay* while visible, or ``None``."""
-    return _nav_layer(overlay) if getattr(overlay, SECTION_ATTR, None) is not None else None
-
-
 def focus_strip(overlay) -> bool:
     strip_row = getattr(overlay, "_strip_row", None)
     if strip_row is not None:
@@ -240,7 +235,7 @@ def restore_after_rebuild(overlay) -> bool:
     modal edge without moving anything. Only rescues a LOST ring: a user who
     has meanwhile moved to the header or action bar stays there.
     """
-    if section_of(overlay) is None:
+    if _nav_layer(overlay) is None:
         return False
     try:
         if not overlay.isVisible():
@@ -268,7 +263,7 @@ def register(overlay) -> None:
 
 
 def _enter_if_unfocused(overlay) -> None:
-    if section_of(overlay) is None:
+    if _nav_layer(overlay) is None:
         return
     focused = focused_widget(overlay)
     if focused is None or focused is overlay:
@@ -301,6 +296,5 @@ __all__ = [
     "restore_after_rebuild",
     "restore_opener_focus",
     "rows",
-    "section_of",
     "unregister",
 ]

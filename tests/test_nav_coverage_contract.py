@@ -2,17 +2,18 @@
 
 Requirement
 -----------
-For every window this contract registers (built from the real classes, shown
-offscreen), every **interactive** control must be owned by a section of the
-app-wide toolkit ``NavigationManager`` graph — or be listed in
-``tests/nav_coverage_allowlist.py`` with a written reason.
+For every window this contract covers (built from the real classes, shown
+offscreen), every **interactive** control must be owned by a canonical
+layer/region of the app-wide toolkit ``NavigationManager`` stack — or be listed
+in ``tests/nav_coverage_allowlist.py`` with a written reason.
 
-The app's keyboard cursor is the section graph, not Qt focus: an arrow key is
-routed to the section whose ``owns()`` accepts the focused widget, and a
-control no section claims is unreachable by the app's own keyboard model even
-if Qt would let ``Tab`` land on it. This module therefore judges ownership with
-the live registry (``NavigationManager._sections``), never by widget type,
-focus policy, or a copy of production call sites.
+The app's keyboard cursor is the canonical layer → region → control graph, not
+Qt focus: an arrow key is routed to the declared control owning the focused
+widget, and a control no region claims is unreachable by the app's own keyboard
+model even if Qt would let ``Tab`` land on it. This module therefore judges
+ownership with the live canonical stack (``NavigationManager.layers`` regions
+and ``widget_owner_node``), never by widget type, focus policy, or a copy of
+production call sites.
 
 Interactive predicate (deliberately conservative)
 -------------------------------------------------
@@ -36,19 +37,20 @@ Coverage / exemptions
 ---------------------
 Windows skipped or excused live only in ``tests/nav_coverage_allowlist.py``.
 The whole-window form (``window:<Class>``) is honoured only while the window
-registers no section at all; per-control entries must match a current orphan.
+declares no canonical region at all; per-control entries must match a current
+orphan.
 Every entry carries a reason, and entries that match nothing are reported as
 stale (ratchet): the list cannot rot into a wall of dead keys.
 
 Falsification story
 -------------------
 ``test_contract_flags_and_names_a_synthetic_orphan`` builds a synthetic
-registered window with one ``StrongFocus`` child outside every row and requires
-the audit to flag and name it; the sibling test registers a section that owns
-that child and requires the same window to pass. The companion tests pin the
-two other halves of the predicate: a ``NoFocus`` toolkit ``Button`` is still
-audited (click-only controls are not silently skipped), and a whole-window
-exemption stops applying the moment the window registers a section.
+window with one ``StrongFocus`` child outside every row and requires
+the audit to flag and name it; the sibling test declares a canonical region
+that owns that child and requires the same window to pass. The companion tests
+pin the two other halves of the predicate: a ``NoFocus`` toolkit ``Button`` is
+still audited (click-only controls are silently skipped otherwise), and a
+whole-window exemption stops applying the moment the window declares a region.
 
 Runs offscreen only — no Xvfb; the supervisor runs the live proof.
 """
@@ -108,7 +110,7 @@ def _manager():
     return NavigationManager.get_instance()
 
 
-def registered_sections_of(window: QWidget) -> list[object]:
+def registered_regions_of(window: QWidget) -> list[object]:
     """Canonical layers whose controls claim widgets in *window*'s subtree."""
     from core.nav_surfaces import iter_node_controls
 
@@ -209,19 +211,19 @@ class WindowAudit:
 def audit_window(window: QWidget, allowlist: dict[str, str]) -> WindowAudit:
     """Audit one real window. Pure read: never mutates the registry or widgets."""
     window_name = type(window).__name__
-    sections = registered_sections_of(window)
+    regions = registered_regions_of(window)
     window_key = f"{WINDOW_PREFIX}{window_name}"
     whole_reason = allowlist.get(window_key)
     # A whole-window exemption is honoured only while the window still has no
-    # section at all — the ratchet that expires it once a follow-up lands.
-    honour_whole_window = whole_reason is not None and not sections
+    # canonical region at all — the ratchet that expires it once a follow-up lands.
+    honour_whole_window = whole_reason is not None and not regions
     audit = WindowAudit(window_name=window_name)
 
     for widget in window.findChildren(QWidget):
         if not _is_interactive(window, widget):
             continue
         audit.interactive += 1
-        if _owned(sections, widget):
+        if _owned(regions, widget):
             audit.owned += 1
             continue
 
@@ -630,14 +632,11 @@ class _SyntheticWindow(QWidget):
 
 def _declare_owned_control(window: QWidget, target: QWidget):
     """Declare a canonical region owning exactly *target*."""
-    from core.nav_surfaces import declare_rows_surface
+    from core.nav_surfaces import NavRegion, declare_surface_region
 
-    return declare_rows_surface(
+    return declare_surface_region(
         window,
-        [[target]],
-        tag="synthetic-rows",
-        mode="explicit",
-        root=window,
+        NavRegion(id="synthetic-rows", owner=target, rows=lambda: [[target]]),
     )
 
 
@@ -776,7 +775,7 @@ def test_undeclared_strongfocus_scroll_area_is_flagged_and_excluded_from_nav_tar
     """A default-StrongFocus QScrollArea cannot steal focus unowned nor be a nav target."""
     from PySide6.QtWidgets import QScrollArea
 
-    from core.nav_surfaces import declare_rows_surface, iter_node_controls
+    from core.nav_surfaces import NavRegion, declare_surface_region, iter_node_controls
     from sli_ui_toolkit.ui.managers.nav_rows import accepts_navigation_focus
 
     window = _SyntheticWindow()
@@ -798,8 +797,9 @@ def test_undeclared_strongfocus_scroll_area_is_flagged_and_excluded_from_nav_tar
             "an undeclared StrongFocus QScrollArea must be flagged until owned "
             f"(or removed): {audit.violations}"
         )
-        handle = declare_rows_surface(
-            window, [[control]], tag="scroll-page", mode="explicit", root=window
+        handle = declare_surface_region(
+            window,
+            NavRegion(id="scroll-page", owner=control, rows=lambda: [[control]]),
         )
         try:
             node = _manager().layers[-1]

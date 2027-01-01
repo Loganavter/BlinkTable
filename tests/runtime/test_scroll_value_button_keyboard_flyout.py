@@ -32,7 +32,12 @@ from PySide6.QtGui import QEnterEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
-from core.nav_surfaces import declare_rows_surface, undeclare
+from core.nav_surfaces import (
+    NavRegion,
+    declare_surface_region,
+    undeclare,
+    with_linked_extension_entry,
+)
 from ui.widgets.scroll_value_button import ScrollValueButton
 
 
@@ -49,7 +54,14 @@ def host_button(qtbot):
     qtbot.addWidget(host)
     host.show()
     qtbot.waitExposed(host)
-    declare_rows_surface(host, ([button],), tag="svb-kbd-test", mode="explicit")
+    declare_surface_region(
+        host,
+        NavRegion(
+            id="svb-kbd-test",
+            owner=host,
+            rows=lambda b=button: [[with_linked_extension_entry(b)]],
+        ),
+    )
     try:
         yield host, button
     finally:

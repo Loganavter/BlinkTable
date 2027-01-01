@@ -266,7 +266,9 @@ class TestClickToArrowRealign:
         assert QApplication.focusWidget() is clicked
         assert mgr._realign.realign_pending is False
 
-    def test_click_on_non_focusable_area_realigns_to_nearest_control(self, qtbot, qapp):
+    def test_click_on_non_focusable_area_off_band_consumes_without_moving(
+        self, qtbot, qapp
+    ):
         host = _shown(qtbot, qapp)
         a = _cell(host, "a", 10, 10)
         b = _cell(host, "b", 140, 10)
@@ -283,9 +285,13 @@ class TestClickToArrowRealign:
         assert mgr._realign.realign_pending is True
         assert mgr.click_origin()[1] is label
         _key(a, Qt.Key.Key_Right, qapp)
-        assert QApplication.focusWidget() is b
+        assert QApplication.focusWidget() is a
+        assert mgr._realign.realign_pending is False, (
+            "an off-band click point must consume with no focus move and no "
+            "stale realign"
+        )
 
-    def test_click_outside_any_declared_surface_falls_through_to_normal_routing(
+    def test_click_outside_controls_off_band_consumes_without_moving(
         self, qtbot, qapp
     ):
         host = _shown(qtbot, qapp, (640, 320))
@@ -305,7 +311,8 @@ class TestClickToArrowRealign:
         assert mgr.click_origin()[1] is outside
         assert mgr.click_origin()[2] == mgr.layers[0].layer_id
         _key(a, Qt.Key.Key_Right, qapp)
-        assert QApplication.focusWidget() is b
+        assert QApplication.focusWidget() is a
+        assert mgr._realign.realign_pending is False
 
     def test_keyboard_focus_change_clears_realign_pending(self, qtbot, qapp):
         host = _shown(qtbot, qapp)
@@ -355,7 +362,9 @@ class TestClickToArrowRealign:
         _key(b, Qt.Key.Key_Right, qapp)
         assert b._keyboard_focus is True
 
-    def test_wide_control_right_edge_first_arrow_uses_click_origin(self, qtbot, qapp):
+    def test_wide_control_right_edge_click_off_band_consumes_without_moving(
+        self, qtbot, qapp
+    ):
         host = _shown(qtbot, qapp, (560, 360))
         wide = _cell(host, "wide", 10, 90, 500, 30)
         near_click = _cell(host, "near", 340, 10, 100, 28)
@@ -378,9 +387,12 @@ class TestClickToArrowRealign:
         _click(wide, qapp, QPoint(wide.width() - 3, wide.height() // 2))
         assert mgr.click_origin()[1] is wide
         _key(wide, Qt.Key.Key_Left, qapp)
-        assert QApplication.focusWidget() is near_click
+        assert QApplication.focusWidget() is wide, (
+            "Left from a right-edge click must consume when no left candidate "
+            "shares the click point's y band"
+        )
 
-    def test_click_hits_exact_control_not_nearest_by_center(self, qtbot, qapp):
+    def test_click_off_band_does_not_pick_nearest_by_center(self, qtbot, qapp):
         host = _shown(qtbot, qapp)
         a = _cell(host, "a", 10, 10)
         b = _cell(host, "b", 140, 10)
@@ -392,10 +404,14 @@ class TestClickToArrowRealign:
             host,
             NavigationRegion(layout="rows", rows=[[NavigationControl(a), NavigationControl(b)]]),
         )
+        _kbd_focus(a, qapp)
         _click(label, qapp, QPoint(150, 12))
         assert mgr.click_origin()[1] is label
         _key(label, Qt.Key.Key_Right, qapp)
-        assert QApplication.focusWidget() is b
+        assert QApplication.focusWidget() is a, (
+            "a click below the row must not jump to the nearest-by-centre control"
+        )
+        assert mgr._realign.realign_pending is False
 
     def test_cancel_click_realign_drops_pending_state(self, qtbot, qapp):
         host = _shown(qtbot, qapp)

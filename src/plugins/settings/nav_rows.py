@@ -78,7 +78,7 @@ def _ensure_sidebar_surface(dialog):
         rows=lambda: _sidebar_rows(sidebar),
         edges={"right": PAGE_TAG, "down": "settings-actions"},
     )
-    handle = declare_surface_region(dialog, region, claim_mode="explicit")
+    handle = declare_surface_region(dialog, region)
     dialog._sidebar_nav_handle = handle
     dialog._sidebar_nav_section = handle  # legacy attr name kept for callers/tests
     return handle

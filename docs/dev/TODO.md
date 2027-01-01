@@ -220,9 +220,6 @@ matches only `image_compare|image_session` literals and skips
   `plugins/settings/pages/keyboard.py:199`.
 - Converge or explicitly sanction the three session-switch state dialects
   (IC snapshot vs MC slot-authoritative vs image_gallery raw read).
-- Unify the duplicated toolkit-private `NavigationManager._sections` reach
-  in both tabs' `declare_toolbar_navigation` follow-ups (make it return the
-  section or wrap in `tabs/host_helpers.py`).
 - Document why `contribute_actions` routes via `create_service`
   (active-tab) while its `contribute_*` siblings use `notify_all`.
 
