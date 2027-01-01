@@ -419,10 +419,7 @@ class MagnifierSettingsFlyout(BaseFlyout):
             w for w in root.findChildren(QWidget)
             if accepts_keyboard_focus(w) and w.isVisible()
         ]
-        return [
-            [NavigationControl(w) for w in band]
-            for band in group_visual_rows(widgets)
-        ]
+        return [[NavigationControl(w) for w in band] for band in group_visual_rows(widgets)]
 
     def _on_nav_escape(self) -> bool:
         owner = getattr(self, "_nav_return_owner", None)
@@ -437,29 +434,19 @@ class MagnifierSettingsFlyout(BaseFlyout):
         from sli_ui_toolkit.managers import NavRegion
 
         root = self.window()
-        if root is not None:
-            if self._nav_return_owner is None:
-                current = QApplication.focusWidget()
-                if (
-                    current is not None
-                    and current is not self
-                    and not self.isAncestorOf(current)
-                ):
-                    self._nav_return_owner = current
-            self._nav_handle = declare_surface_region(
-                root,
-                NavRegion(
-                    id="magnifier-settings",
-                    owner=self,
-                    rows=self._panel_nav_rows,
-                    edges={
-                        "down": "consume",
-                        "left": "consume",
-                        "right": "consume",
-                    },
-                    on_escape=self._on_nav_escape,
-                ),
-            )
+        if root is None: return
+        if self._nav_return_owner is None:
+            current = QApplication.focusWidget()
+            if current is not None and current is not self and not self.isAncestorOf(current):
+                self._nav_return_owner = current
+        self._nav_handle = declare_surface_region(
+            root,
+            NavRegion(
+                id="magnifier-settings", owner=self, rows=self._panel_nav_rows,
+                edges={"down": "consume", "left": "consume", "right": "consume"},
+                on_escape=self._on_nav_escape,
+            ),
+        )
 
     def _undeclare_nav_region(self) -> None:
         handle = getattr(self, "_nav_handle", None)

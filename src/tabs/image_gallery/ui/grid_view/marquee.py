@@ -292,10 +292,9 @@ def event_filter(view, watched, event) -> bool:  # noqa: N802
                 return True
     except Exception:
         pass
-    # KeyPress on the host/viewport (no card holds focus yet): the scroll
-    # area would otherwise swallow arrows before the owner widget sees
-    # them. Delegate to the card-grid navigation (session_picker parity,
-    # ``recent/items_view.eventFilter`` → ``_handle_key_press``).
+    # KeyPress on the host/viewport (no card holds focus yet): delegate to
+    # the card-grid navigation so the scroll area does not swallow arrows
+    # before the owner widget sees them.
     try:
         if event.type() == QEvent.Type.KeyPress and self.handle_navigation_key(event):
             return True

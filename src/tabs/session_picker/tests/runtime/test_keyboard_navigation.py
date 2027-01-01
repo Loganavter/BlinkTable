@@ -122,6 +122,7 @@ def test_create_card_arrows_move_focus_via_real_key_events(qapp, monkeypatch):
             undeclare(widget._recent_panel._header)
             undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
+        widget.close()
         widget.deleteLater()
 
 
@@ -142,6 +143,7 @@ def test_create_card_enter_creates_via_real_key_event(qapp, monkeypatch):
     replace = _open_calls(widget)
     assert replace
     assert replace[0][1][0] == entries[1][0]
+    widget.close()
     widget.deleteLater()
 
 
@@ -172,6 +174,7 @@ def test_recent_arrows_move_focus_via_real_key_events(
         undeclare(widget)
         undeclare(panel._header)
         undeclare(panel._items)
+        widget.close()
         widget.deleteLater()
 
 
@@ -238,6 +241,7 @@ def test_down_from_last_create_card_focuses_first_header_button(
         undeclare(header)
         undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
+        widget.close()
         widget.deleteLater()
 
 
@@ -275,6 +279,7 @@ def test_up_from_first_recent_item_returns_to_last_create_card(
         undeclare(header)
         undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
+        widget.close()
         widget.deleteLater()
 
 
@@ -304,6 +309,7 @@ def test_header_arrows_navigate_between_controls(qapp, tmp_path, monkeypatch):
         undeclare(widget)
         undeclare(header)
         undeclare(widget._recent_panel._items)
+        widget.close()
         widget.deleteLater()
 
 
@@ -334,6 +340,7 @@ def test_down_from_last_header_enters_recent_items(qapp, qtbot, tmp_path, monkey
         undeclare(widget)
         undeclare(header)
         undeclare(widget._recent_panel._items)
+        widget.close()
         widget.deleteLater()
 
 
@@ -390,6 +397,7 @@ def test_title_text_click_then_arrow_reaches_create_card(qapp):
             undeclare(widget._recent_panel._header)
             undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
+        widget.close()
         widget.deleteLater()
 
 
@@ -430,6 +438,7 @@ def test_subtitle_text_click_then_down_reaches_first_create_card(qapp):
             undeclare(widget._recent_panel._header)
             undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
+        widget.close()
         widget.deleteLater()
 
 
@@ -549,6 +558,7 @@ def test_geometry_derived_clicks_land_expected_cards(qapp, monkeypatch):
                 undeclare(widget._recent_panel._header)
                 undeclare(widget._recent_panel._items)
             NavigationManager._instance = None
+            widget.close()
             widget.deleteLater()
             qapp.processEvents()
 
@@ -587,12 +597,13 @@ def test_blank_background_click_then_arrow_reaches_create_card(qapp):
             undeclare(widget._recent_panel._header)
             undeclare(widget._recent_panel._items)
         NavigationManager._instance = None
+        widget.close()
         widget.deleteLater()
 
 
 def test_create_card_click_left_right_stays_in_picker_band(qapp, monkeypatch):
     """User repro: clicking a create card then Left/Right never jumps to tab-strip."""
-    from PySide6.QtWidgets import QPushButton
+    from PySide6.QtWidgets import QPushButton, QWidget
 
     from core.nav_surfaces import NavRegion, declare_surface_region, undeclare, widget_region_id
     from core.navigation_sections import register_picker_page_surface

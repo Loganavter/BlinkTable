@@ -83,7 +83,7 @@ def declare_grid_navigation(view, *, root=None):
     scroll_handle = None
     if isinstance(scroll, QWidget):
         scroll_handle = declare_surface_region(
-            target_root,
+            scroll,
             NavRegion(
                 id="image-gallery-grid-scroll",
                 owner=scroll,

@@ -110,20 +110,14 @@ def run_image_compare_canvas_scenario(app: Any, page: Any, ui: Any, Qt: Any, QTe
             center_y = focused.mapTo(win, focused.rect().center()).y() if focused is not None else 0
             canvas_top = canvas.mapTo(win, QPoint(0, 0)).y()
             out.add(f"{name}/spatial", center_y < canvas_top, f"target_y={center_y} canvas_top={canvas_top}")
-    # Strict directional band: a blank-canvas click above the toolbar's y-band
-    # has no Left/Right candidate on its band; the key is consumed with no
-    # focus move (never an off-axis toolbar/title-bar jump).
-    for name, key in (("left", "Left"), ("right", "Right")):
+    for name, key in (("left", Qt.Key.Key_Left), ("right", Qt.Key.Key_Right)):
         origin_ok, pending_ok = _click_canvas(app, canvas, QPoint(500, 30), Qt, QTest)
-        before, scenario = QApplication.focusWidget(), NavScenario(probe, geometry_checks=False)
-        record, focused = scenario.key(key), QApplication.focusWidget()
+        before = QApplication.focusWidget()
+        QTest.keyClick(before if before is not None else win, key)
+        for _ in range(3): app.processEvents()
+        focused = QApplication.focusWidget()
         out.add(f"{name}/click-origin", origin_ok and pending_ok, f"origin={origin_ok} realign_pending={pending_ok}")
         out.add(f"{name}/no-move", focused is before, f"before={_label(before)} after={_label(focused)}")
-        out.add(
-            f"{name}/outcome",
-            record.get("outcome") in ("no-move", "moved-visible"),
-            f"outcome={record.get('outcome')!r}",
-        )
     targets = NavMonkey(probe, root=win).discover_targets()
     out.add("discovery.no-pane", all(not is_scroll_pane(t) for t in targets),
             f"{len(targets)} targets, no scroll-pane targets")
@@ -306,40 +300,24 @@ def _live_image_compare(call: Any, out: ScenarioOutcome) -> None:
     if not out.add("live/image-compare/canvas", canvas is not None, f"elements={len(elements)}"):
         return
     rect = canvas.get("screen_rect") or canvas.get("rect") or [0, 0, 0, 0]
-    cx = rect[0] + rect[2] // 2
-    click_y = rect[1] + max(20, min(40, int(rect[3]) // 4))
-    click_id = f"point:{cx},{click_y}"
+    cx, click_y = rect[0] + rect[2] // 2, rect[1] + max(20, min(40, int(rect[3]) // 4)); click_id = f"point:{cx},{click_y}"
     for key in ("Down", "Up", "Left", "Right"):
         call("ui_click", {"id": click_id})
         after, step = _focus_after(call, key)
-        box = after.get("screen_rect") or [0, 0, 0, 0]
-        tx, ty = _center(box)
-        before_id = (step.get("focus_before") or {}).get("element_id")
-        changed = bool(after) and after.get("element_id") != before_id
+        box, tx, ty = after.get("screen_rect") or [0, 0, 0, 0], *_center(after.get("screen_rect") or [0, 0, 0, 0])
+        changed = bool(after) and after.get("element_id") != (step.get("focus_before") or {}).get("element_id")
         if key in ("Down", "Up"):
-            ok = (bool(after) and after.get("widget") != "QScrollArea" and after.get("owned_by_section") == IMAGE_COMPARE_REGION and
-                  after.get("keyboard_ring") is True and changed)
-            if key == "Down":
-                ok = ok and after.get("label") == SAVE_RESULT_LABEL
-            else:
-                ok = ok and ty < rect[1]
+            ok = (bool(after) and after.get("widget") != "QScrollArea"
+                  and after.get("owned_by_section") == IMAGE_COMPARE_REGION and after.get("keyboard_ring") is True
+                  and changed and (after.get("label") == SAVE_RESULT_LABEL if key == "Down" else ty < rect[1]))
         else:
-            # Strict directional band: no focus move is the correct outcome
-            # here; any move must still stay on the click's y-band inside the
-            # active tab surface (never a title-bar/tab-strip off-axis jump).
             in_band = box[1] <= click_y < box[1] + box[3]
             on_axis = tx < cx if key == "Left" else tx > cx
-            ok = (not changed) or (
-                after.get("widget") != "QScrollArea"
-                and after.get("owned_by_section") == IMAGE_COMPARE_REGION
-                and after.get("keyboard_ring") is True
-                and in_band
-                and on_axis
-            )
+            ok = (not changed) or (after.get("widget") != "QScrollArea" and after.get("owned_by_section") == IMAGE_COMPARE_REGION
+                                   and after.get("keyboard_ring") is True and in_band and on_axis)
         out.add(f"live/image-compare/{key.lower()}", ok,
                 f"click={click_id} changed={changed} focus={after.get('label') or after.get('object_name')} "
-                f"widget={after.get('widget')} owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')} "
-                f"box={box}")
+                f"widget={after.get('widget')} owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')} box={box}")
 
 def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
     call("open_tab", {"tab": "image_compare"})

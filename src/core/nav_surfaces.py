@@ -23,7 +23,10 @@ Transitional shims and deletion owners (all blocked on out-of-scope callers):
 * legacy explicit-region claim filters (``_legacy_claim_allowed``,
   ``_raw_legacy_claim``) and hidden-region claim
   (``_hidden_declared_claim``) — H3, still needed by ``claim_mode="explicit"``
-  callers in settings/help/palette/color picker/navigation_sections.
+  callers in settings/help/palette/color picker/navigation_sections;
+* ``_SurfaceWatcher._on_focus_changed`` base-layer focus bookkeeping — H3,
+  out-of-scope scroll-value pill focus/settle tests (`test_scroll_value_button_*`)
+  still need the active-focus refresh and stale-opener clear.
 """
 
 from __future__ import annotations
@@ -820,7 +823,10 @@ def focus_owner(
 def iter_node_controls(node) -> list[tuple[Any, Any]]:
     """``(region, control)`` pairs resolved live for one canonical node."""
     try:
-        from sli_ui_toolkit.ui.managers.navigation_model import _resolve_node_regions
+        from sli_ui_toolkit.ui.managers.navigation_model import (
+    _resolve_node_regions,
+    widget_inside_node,
+)
 
         out: list[tuple[Any, Any]] = []
         for resolved in _resolve_node_regions(node, include_occluded=True):
