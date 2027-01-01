@@ -16,26 +16,11 @@ from events.drag_drop_handler import DragAndDropService
 from events.router import route_drag_and_drop_override, route_global_keyboard_event
 from events.runtime import build_event_handler_runtime
 from core.log_names import APP_LOGGER_NAME
+from core.nav_debug import install_navigation_trace_logging
 
 import logging
-import os
 
-# FOCUS/KEY-routing trace lines are extremely high-volume once --debug is on
-# (every focus change, every key press) and drown out other subsystems'
-# debug output (e.g. IMGSLI_RESIZE_DEBUG render tracing). Gated on its own
-# opt-in flag, off by default even under --debug -- same convention as
-# shared/rendering/render_debug.py's IMGSLI_RESIZE_DEBUG.
 logger = logging.getLogger(f"{APP_LOGGER_NAME}.nav")
-if os.environ.get("UI_NAV_DEBUG", "").strip().lower() in (
-    "",
-    "0",
-    "false",
-    "no",
-    "off",
-):
-    logger.setLevel(logging.WARNING)
-else:
-    logger.setLevel(logging.DEBUG)
 
 
 
@@ -61,36 +46,6 @@ def focus_move_stays_inside(old_focus, new_focus) -> bool:
         return bool(old_focus.isAncestorOf(new_focus) or new_focus.isAncestorOf(old_focus))
     except Exception:
         return False
-
-def _wname(w) -> str:
-    if w is None:
-        return "None"
-    name = getattr(w, "objectName", lambda: "")() or ""
-    cls = type(w).__name__
-    return f"{cls}({name})" if name else cls
-
-
-_KEY_NAMES = {
-    Qt.Key.Key_Down: "Down", Qt.Key.Key_Left: "Left",
-    Qt.Key.Key_Up: "Up", Qt.Key.Key_Right: "Right",
-    Qt.Key.Key_Return: "Return", Qt.Key.Key_Enter: "Enter",
-    Qt.Key.Key_Space: "Space", Qt.Key.Key_Escape: "Esc",
-    Qt.Key.Key_Tab: "Tab",
-}
-
-
-def _key_name(key: int) -> str:
-    return _KEY_NAMES.get(key, f"0x{key:X}")
-
-
-def _widget_path(w) -> str:
-    parts = []
-    p = w
-    while p is not None and len(parts) < 8:
-        parts.append(type(p).__name__)
-        p = p.parentWidget()
-    return " → ".join(parts)
-
 
 class EventHandler(QObject):
     drag_enter_event_signal = Signal(QDragEnterEvent)
@@ -140,38 +95,10 @@ class EventHandler(QObject):
 
         self.global_keyboard_press_event_signal.connect(self.handle_key_press)
         self.global_keyboard_release_event_signal.connect(self.handle_key_release)
+        install_navigation_trace_logging()
 
     def eventFilter(self, watched_obj, event: QEvent) -> bool:
         event_type = event.type()
-
-        # --- debug: structured key/focus trace ---
-        watched_name = type(watched_obj).__name__ if watched_obj is not None else "None"
-        if event_type == QEvent.Type.FocusIn:
-            w = QApplication.focusWidget()
-            logger.debug(
-                "  FOCUS → %s (reason=%s) [via=%s]",
-                _wname(w),
-                event.reason().name if hasattr(event, "reason") else "?",
-                watched_name,
-            )
-        elif event_type == QEvent.Type.FocusOut:
-            logger.debug(
-                "  FOCUS ← %s [via=%s]",
-                _wname(watched_obj),
-                watched_name,
-            )
-        elif event_type == QEvent.Type.KeyPress:
-            w = QApplication.focusWidget()
-            k = event.key()
-            path = _widget_path(w) if w else "?"
-            logger.debug(
-                "  KEY %s(0x%X) → %s  path=%s [via=%s]",
-                _key_name(k), k,
-                _wname(w),
-                path,
-                watched_name,
-            )
-        # --- end debug ---
 
         dnd_service = DragAndDropService.get_instance()
         if route_drag_and_drop_override(self, event, dnd_service):

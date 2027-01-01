@@ -1246,6 +1246,7 @@ class LiveBackend:
             "list_surfaces",
             "ui_elements",
             "ui_nav_state",
+            "nav_hit_test",
             "jobs_list",
         }
     )
@@ -1714,15 +1715,24 @@ class LiveBackend:
             "source": "live",
         }
 
-    def ui_nav_state(self, *, client: LiveClient | None = None) -> dict:
+    def ui_nav_state(
+        self,
+        *,
+        client: LiveClient | None = None,
+        traces: int | None = None,
+    ) -> dict:
         """The live keyboard-navigation model (live-only; no headless analogue).
 
         Sections (ordered), the Qt focus widget, the last keyboard-granted
         widget and every open in-window overlay with the children Qt could
         focus but no section owns. Use it together with ``nav_key`` to judge
-        whether a control is reachable by keyboard at all.
+        whether a control is reachable by keyboard at all. ``traces`` adds the
+        newest N canonical decision traces (oldest to newest).
         """
-        result = self._request("ui_nav_state", {}, client)
+        params: dict[str, Any] = {}
+        if traces is not None:
+            params["traces"] = int(traces)
+        result = self._request("ui_nav_state", params, client)
         return {**result, "source": "live"}
 
     def nav_key(
@@ -1741,6 +1751,13 @@ class LiveBackend:
         # ``activated`` is reported because the app's navigation is inert while
         # the window is not OS-active: false means the keys were measured
         # against an app a real keyboard could not have reached either.
+        return {**result, "source": "live"}
+
+    def nav_hit_test(
+        self, *, client: LiveClient | None = None, point: Any
+    ) -> dict:
+        """Canonical hit-test for a global logical point (read-only, live-only)."""
+        result = self._request("nav_hit_test", {"point": point}, client)
         return {**result, "source": "live"}
 
     def ui_click(

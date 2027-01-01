@@ -100,4 +100,68 @@ def test_nav_debug_reuses_ui_nav_flag(monkeypatch, caplog):
     monkeypatch.setenv("UI_NAV_DEBUG", "1")
     with caplog.at_level(logging.DEBUG, logger=APP_LOGGER_NAME):
         nav_debug("[nav-card] navigate key=%s", 1)
-    assert any("[nav-card]" in msg for msg in _messages(caplog))
+    matching = [record for record in caplog.records if "[nav-card]" in record.getMessage()]
+    assert matching
+    # Hybrid emit: explicit flag => WARNING, visible without --debug.
+    assert all(record.levelno >= logging.WARNING for record in matching)
+
+
+def test_nav_debug_visible_at_warning_without_debug(monkeypatch, caplog):
+    monkeypatch.setenv("UI_NAV_DEBUG", "1")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=APP_LOGGER_NAME):
+        nav_debug("[nav-card] visible without debug")
+    matching = [
+        record
+        for record in caplog.records
+        if record.name == f"{APP_LOGGER_NAME}.nav"
+        and "[nav-card]" in record.getMessage()
+    ]
+    assert matching
+    assert all(record.levelno == logging.WARNING for record in matching)
+
+
+def test_navigation_trace_sink_registers_once_and_honours_flag(monkeypatch, caplog):
+    from core import nav_debug as nav_debug_module
+    from sli_ui_toolkit.managers import NavigationManager
+    from sli_ui_toolkit.ui.managers.navigation_trace import new_trace
+
+    trace = new_trace(
+        "key",
+        1,
+        key={"name": "Key_Down", "code": 0, "modifiers": "NoModifier", "auto_repeat": False},
+        focus_before=None,
+        focus_after=None,
+        layer=None,
+        steps=[],
+        result="consumed",
+        miss_reason=None,
+        selection=None,
+    )
+
+    assert nav_debug_module.install_navigation_trace_logging() is True
+    assert nav_debug_module.install_navigation_trace_logging() is True
+    manager = NavigationManager.get_instance()
+    assert manager._nav_trace_listeners.count(
+        nav_debug_module._log_navigation_trace
+    ) == 1, "the host listener must be registered exactly once"
+
+    monkeypatch.delenv("UI_NAV_DEBUG", raising=False)
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger=APP_LOGGER_NAME):
+        nav_debug_module._log_navigation_trace(trace)
+    assert not any("[nav-trace]" in msg for msg in _messages(caplog))
+
+    monkeypatch.setenv("UI_NAV_DEBUG", "1")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=APP_LOGGER_NAME):
+        nav_debug_module._log_navigation_trace(trace)
+    host = [
+        record
+        for record in caplog.records
+        if record.name == f"{APP_LOGGER_NAME}.nav"
+        and "[nav-trace] key" in record.getMessage()
+    ]
+    assert len(host) == 1
+    assert host[0].levelno == logging.WARNING
+    assert "\n" not in host[0].getMessage()

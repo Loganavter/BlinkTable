@@ -148,9 +148,11 @@ def test_tools_list_is_a_valid_deterministic_catalog(wired):
     # (mcp-c-020 — the surface had no wheel verb, so scroll/zoom streams were
     # unreachable), 30 -> 31 when `ui_batch` landed (2026-10-23: an agent paid
     # one turn per click while building a stand; the batch is a loop over
-    # already-published verbs, not a second dispatch surface). Raise it again
-    # only with the same kind of justification.
-    assert len(tools) <= 31, "catalog must stay small (review prompt, not a magic number)"
+    # already-published verbs, not a second dispatch surface), 31 -> 32 when
+    # `nav_hit_test` landed (2027-01-01: the canonical navigation model could
+    # not explain a point click's claim/focus verdict without delivering one).
+    # Raise it again only with the same kind of justification.
+    assert len(tools) <= 32, "catalog must stay small (review prompt, not a magic number)"
 
     for tool in tools:
         assert _NAME_RE.match(tool["name"]), tool["name"]
