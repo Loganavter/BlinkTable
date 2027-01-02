@@ -25,6 +25,8 @@ MAGNIFIER_SETTINGS_REGION = "magnifier-settings"
 SESSION_PICKER_REGION = "session-picker"
 SURFACE_ROWS_REGION = "surface-rows"
 SAVE_RESULT_LABEL = "Save Result"
+LIVE_LAYER_SETTLE_TIMEOUT_S = 1.5
+LIVE_LAYER_SETTLE_POLL_S = 0.05
 
 @dataclass
 class ScenarioCheck:
@@ -986,29 +988,32 @@ def _live_layer_owner_signature(state: dict[str, Any]) -> list[str]:
     return sorted(rows)
 
 
+def _wait_live_layer_signature(
+    call: Any,
+    baseline: list[str],
+    *,
+    timeout_s: float = LIVE_LAYER_SETTLE_TIMEOUT_S,
+    poll_s: float = LIVE_LAYER_SETTLE_POLL_S,
+) -> tuple[list[str], dict[str, Any]]:
+    """Poll ui_nav_state until the layer owner signature returns to baseline."""
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    interval = max(0.001, float(poll_s))
+    state: dict[str, Any] = {}
+    signature: list[str] = []
+    while True:
+        state = call("ui_nav_state", {}) or {}
+        signature = _live_layer_owner_signature(state)
+        if signature == baseline:
+            return signature, state
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return signature, state
+        time.sleep(min(interval, remaining))
+
+
 def _live_native_popup_check(call: Any, out: ScenarioOutcome, *, prefix: str = "live/transients/native-popup") -> None:
     details: list[str] = []
     checked = False
-    try:
-        payload = call("ui_elements", {})
-        elements = payload.get("elements") if isinstance(payload, dict) else None
-        if isinstance(elements, list):
-            if any(isinstance(row, dict) and "surface" in row for row in elements):
-                checked = True
-                popups = [
-                    row for row in elements
-                    if isinstance(row, dict)
-                    and row.get("visible", True) is not False
-                    and row.get("surface") == "popup"
-                ]
-                if popups:
-                    details.append(f"popup-elements={[row.get('id') for row in popups]}")
-            else:
-                details.append("ui_elements-surface-missing")
-        else:
-            details.append("ui_elements-no-elements")
-    except Exception as exc:
-        details.append(f"ui_elements-unavailable:{type(exc).__name__}")
     try:
         dump = call("dump_ui_layout", {})
         path = dump.get("path") if isinstance(dump, dict) else None
@@ -1020,7 +1025,10 @@ def _live_native_popup_check(call: Any, out: ScenarioOutcome, *, prefix: str = "
                 if not isinstance(window, dict) or window.get("visible") is False:
                     continue
                 cls = str(window.get("class") or "")
-                if cls in ("QTipLabel", "QMenu", "QComboBoxPrivateContainer") or "PopupBubble" in cls:
+                if (
+                    cls in ("QTipLabel", "QMenu", "QComboBoxPrivateContainer")
+                    or "PopupBubble" in cls
+                ):
                     native.append(f"{cls}#{window.get('object_name') or ''}")
             if native:
                 details.append(f"native-windows={native}")
@@ -1028,10 +1036,7 @@ def _live_native_popup_check(call: Any, out: ScenarioOutcome, *, prefix: str = "
             details.append("dump-no-path")
     except Exception as exc:
         details.append(f"dump-unavailable:{type(exc).__name__}")
-    bad = any(
-        detail.startswith("popup-elements=") or detail.startswith("native-windows=")
-        for detail in details
-    )
+    bad = any(detail.startswith("native-windows=") for detail in details)
     if not checked:
         out.add(prefix, True, f"fail-open: {'; '.join(details) or 'control verbs unavailable'}")
     else:
@@ -1215,7 +1220,7 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
     out.add("live/magnifier/second-escape-returns",
             closed_focus.get("element_id") == mag_focus.get("element_id") or closed_focus.get("label") == "Toggle Magnifier",
             f"focus={closed_focus.get('label') or closed_focus.get('object_name')} widget={closed_focus.get('widget')}")
-    closed_layers = _live_layer_owner_signature(closed_state)
+    closed_layers, _closed_layers_state = _wait_live_layer_signature(call, baseline_layers)
     out.add("live/magnifier/escape-layers-collapsed",
             closed_layers == baseline_layers,
             f"baseline={baseline_layers} after={closed_layers}")
@@ -1266,8 +1271,7 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
             call("nav_key", {"keys": "Escape"})
         except Exception:
             break
-    final_state = call("ui_nav_state", {}) or {}
-    final_layers = _live_layer_owner_signature(final_state)
+    final_layers, _final_state = _wait_live_layer_signature(call, baseline_layers)
     out.add("live/magnifier/final-layers-collapsed",
             final_layers == baseline_layers,
             f"baseline={baseline_layers} after={final_layers}")

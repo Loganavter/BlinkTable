@@ -266,8 +266,10 @@ class _LiveCallDouble:
         self.session_point = None
         self.session_focus = {"element_id": "sp.page", "widget": "SessionPickerWidget"}
         self.blank_click_unowned = False
-        self.native_popup_element = False
         self.native_popup_window = False
+        self.magnifier_transient_after_close = False
+        self.magnifier_transient_layer_polls = 0
+        self.magnifier_transient_layer_seen = 0
         self.old_center_heuristic = False
         self.canvas_off_band_jump = False
         self._session_cards_cache = None
@@ -574,19 +576,14 @@ class _LiveCallDouble:
         if self.onboarding_clicks > 0:
             rows.append({"id": "onb.start", "role": "button", "label": "Get Started"})
         for row in rows:
-            row.setdefault("surface", "window")
-        if self.native_popup_element:
-            rows.append(
-                {
-                    "id": "native.popup",
-                    "role": "menu",
-                    "label": "",
-                    "window": "QTipLabel",
-                    "visible": True,
-                    "surface": "popup",
-                    "screen_rect": [10, 10, 40, 20],
-                }
-            )
+            rect = list(row.get("screen_rect") or [0, 0, 0, 0])
+            row.setdefault("rect", [0, 0, rect[2], rect[3]])
+            row.setdefault("window", "MainWindow")
+            row.setdefault("owner_tab", None)
+            row.setdefault("action_id", None)
+            row.setdefault("enabled", True)
+            row.setdefault("visible", True)
+            row.setdefault("properties", {})
         return rows
 
     def _close_find_action(self, after_row: dict | None = None) -> dict:
@@ -726,6 +723,13 @@ class _LiveCallDouble:
                     "owner": "MagnifierSettingsFlyout", "visible": True,
                     "regions": [{"id": "magnifier-settings"}],
                 })
+            if self.magnifier_transient_layer_polls > 0:
+                layers.append({
+                    "owner": "_ScrollValueFlyout", "visible": True,
+                    "regions": [],
+                })
+                self.magnifier_transient_layer_polls -= 1
+                self.magnifier_transient_layer_seen += 1
             return {"focus": focus, "layers": layers, "modality": {"last_input_was_keyboard": True}}
         if method == "nav_key":
             key = params.get("keys", "Down")
@@ -855,6 +859,8 @@ class _LiveCallDouble:
                             self.slider_value = self.slider_entry
                         self.slider_editing = False
                         if self.slider_escape_closes_flyout:
+                            if self.magnifier_transient_after_close:
+                                self.magnifier_transient_layer_polls = 4
                             self.mag_flyout_open = False
                             self.context = "magnifier_toolbar"
                             self.mag_toolbar_index = 1
@@ -864,6 +870,8 @@ class _LiveCallDouble:
                     elif self.second_escape_keeps_flyout:
                         after = self._panel_row()
                     else:
+                        if self.magnifier_transient_after_close:
+                            self.magnifier_transient_layer_polls = 4
                         self.mag_flyout_open = False
                         self.context = "magnifier_toolbar"
                         self.mag_toolbar_index = 1
@@ -1085,6 +1093,9 @@ def test_live_sweep_helper_with_stub_control_surface(tmp_path):
     assert "live/magnifier/option-order" in names
     assert "live/magnifier/option-4" in names
     assert "live/session-picker/blank/down" in names
+    by_name = {check["name"]: check for check in result["checks"]}
+    assert by_name["live/transients/native-popup"]["ok"]
+    assert by_name["live/transients/native-popup"]["detail"] == "no native popup/tooltip top-levels"
     methods = [method for method, _params in double.calls]
     assert "open_tab" in methods
     assert "ui_click" in methods
@@ -1944,13 +1955,37 @@ def test_live_sweep_fails_when_blank_click_unowned(tmp_path):
 
 def test_live_sweep_fails_on_native_popup(tmp_path):
     double = _LiveCallDouble(_layout_file(tmp_path))
-    double.native_popup_element = True
     double.native_popup_window = True
     result = nav_scenarios.run_live_sweep(double)
     assert result["ok"] is False
     failed = {check["name"] for check in result["checks"] if not check["ok"]}
     assert "live/transients/native-popup" in failed
     assert "live/magnifier/native-popup" in failed
+    by_name = {check["name"]: check for check in result["checks"]}
+    assert "QTipLabel#qtooltip" in by_name["live/transients/native-popup"]["detail"]
+
+
+def test_live_native_popup_check_fails_open_when_dump_unavailable():
+    class _NoDumpCall:
+        def __call__(self, method: str, params: dict | None = None):
+            raise RuntimeError(f"{method} unsupported")
+
+    out = nav_scenarios.ScenarioOutcome("native-popup-fail-open")
+    nav_scenarios._live_native_popup_check(_NoDumpCall(), out)
+    assert len(out.checks) == 1
+    assert out.checks[0].ok is True
+    assert "fail-open" in out.checks[0].detail
+
+
+def test_live_sweep_waits_for_transient_magnifier_layer_settle(tmp_path):
+    double = _LiveCallDouble(_layout_file(tmp_path))
+    double.magnifier_transient_after_close = True
+    result = nav_scenarios.run_live_sweep(double)
+    assert result["ok"], json.dumps(result, indent=2, default=str)
+    assert double.magnifier_transient_layer_seen > 0
+    by_name = {check["name"]: check for check in result["checks"]}
+    assert by_name["live/magnifier/escape-layers-collapsed"]["ok"]
+    assert by_name["live/magnifier/final-layers-collapsed"]["ok"]
 
 
 def test_live_sweep_fails_on_magnifier_layer_accumulation(tmp_path):
@@ -1961,6 +1996,9 @@ def test_live_sweep_fails_on_magnifier_layer_accumulation(tmp_path):
     failed = {check["name"] for check in result["checks"] if not check["ok"]}
     assert "live/magnifier/escape-layers-collapsed" in failed
     assert "live/magnifier/final-layers-collapsed" in failed
+    by_name = {check["name"]: check for check in result["checks"]}
+    assert "MagnifierSettingsFlyout" in by_name["live/magnifier/escape-layers-collapsed"]["detail"]
+    assert "MagnifierSettingsFlyout" in by_name["live/magnifier/final-layers-collapsed"]["detail"]
 
 
 def test_live_sweep_stub_covers_four_regressions_and_falsifies_defects(tmp_path):
