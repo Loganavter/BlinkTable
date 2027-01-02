@@ -32,8 +32,10 @@ from core.nav_surfaces import (
     widget_owner_node,
 )
 from shared_toolkit.ui.overlay_layer import OverlayLayer, get_overlay_layer
+from tabs.image_compare.ui.magnifier_color_controls import ColorSettingsButton
 from tabs.image_compare.ui.magnifier_settings_flyout import MagnifierSettingsFlyout
 from ui.widgets.panel_visibility_flyout import PanelVisibilityFlyout
+from ui.widgets.scroll_value_button import ScrollValueButton
 
 
 def _kbd_focus(widget: QWidget) -> None:
@@ -533,6 +535,339 @@ def test_settings_flyout_dismissed_on_tab_deactivation(qapp, qtbot, magnifier_ho
         assert QApplication.focusWidget() is last_card
     finally:
         gallery_handle.unregister()
+
+
+class _PreviewHost(QWidget):
+    """Toolbar stand with settings, visibility, color and scroll previews."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.resize(1000, 560)
+        outer = QVBoxLayout(self)
+        outer.addStretch(1)
+        row = QWidget(self)
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(8)
+        self.checkbox_widget = row
+        self.btn_before = Button("before", parent=row)
+        self.btn_magnifier = Button("magnifier", parent=row)
+        self.btn_magnifier_guides = ScrollValueButton(
+            icon=None, min_value=0, max_value=10, start=4, parent=row
+        )
+        self.btn_magnifier_color_settings = ColorSettingsButton(
+            parent=row, current_language="en"
+        )
+        self.btn_freeze = Button("freeze", parent=row)
+        self.btn_after = Button("after", parent=row)
+        self.magnifier_group_container = ButtonGroup(
+            [
+                self.btn_magnifier,
+                self.btn_magnifier_guides,
+                self.btn_magnifier_color_settings,
+                self.btn_freeze,
+            ],
+            label="лупа",
+            parent=row,
+        )
+        for widget in (
+            self.btn_before,
+            self.magnifier_group_container,
+            self.btn_after,
+        ):
+            row_layout.addWidget(widget)
+        outer.addWidget(row)
+        outer.addStretch(1)
+        self.selection_widget = None
+        self.footer_info_widget = None
+        self.edit_layout_widget = None
+        self.save_buttons_widget = None
+
+        panel = QWidget(self)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(4, 4, 4, 4)
+        self.slider_size = Slider(parent=panel)
+        self.slider_capture = Slider(parent=panel)
+        self.slider_speed = Slider(parent=panel)
+        self.combo_interpolation = ComboBox(parent=panel)
+        for widget in (
+            self.slider_size,
+            self.slider_capture,
+            self.slider_speed,
+            self.combo_interpolation,
+        ):
+            panel_layout.addWidget(widget)
+        self.magnifier_settings_panel = panel
+        self.magnifier_settings_flyout = MagnifierSettingsFlyout(self, panel)
+        self.magnifier_visibility_flyout = PanelVisibilityFlyout(
+            self, slot_icon="visibility"
+        )
+        self.parent_widget = self
+        self.store = SimpleNamespace(
+            viewport=SimpleNamespace(view_state=SimpleNamespace())
+        )
+
+    def base_controls(self):
+        return (
+            self.btn_before,
+            self.btn_magnifier,
+            self.btn_magnifier_guides,
+            self.btn_magnifier_color_settings,
+            self.btn_freeze,
+            self.btn_after,
+        )
+
+
+class _DispatchingVisibilityHost(QObject):
+    def __init__(self, parent_widget):
+        super().__init__(parent_widget)
+        self.store = SimpleNamespace()
+        self.parent_widget = parent_widget
+        self._magn_popup_open = False
+        self._magn_popup_last_open_ts = 0.0
+        self.controller = None
+
+    def eventFilter(self, watched, event):  # noqa: N802 - Qt override
+        if self.controller is not None:
+            return bool(self.controller.event_filter(watched, event))
+        return False
+
+
+@pytest.fixture
+def preview_host(qtbot, qapp, monkeypatch):
+    from sli_ui_toolkit.managers import FlyoutManager, GroupShowPolicy
+
+    flyout_manager = FlyoutManager.get_instance()
+    previous_policy = flyout_manager.show_policy()
+    previous_stack = flyout_manager.layer_stack()
+    previous_registered = set(getattr(flyout_manager, "_registered_flyouts", ()))
+    previous_active = getattr(flyout_manager, "_active_flyout", None)
+    policy = GroupShowPolicy()
+    for group in (
+        "canvas_feature_settings",
+        "toggle",
+        "actions",
+        "scroll_value",
+        "default",
+    ):
+        policy.configure_group(group, dismisses=(), claim_active=False)
+    flyout_manager.set_show_policy(policy)
+    monkeypatch.setattr(
+        transient_magnifier, "_query_overlay", lambda _store, _cap, default=None: True
+    )
+    host = _PreviewHost()
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    QApplication.processEvents()
+    bind_group_flyout(
+        host.magnifier_group_container, host.magnifier_settings_flyout, side="below"
+    )
+    settings_controller = transient_settings.MagnifierSettingsHoverController(host)
+    host._magnifier_settings_hover = settings_controller
+    vis_host = _DispatchingVisibilityHost(host)
+    manager = SimpleNamespace(
+        host=vis_host, panel_instances=SimpleNamespace(hide=lambda: None)
+    )
+    vis_controller = transient_magnifier.MagnifierVisibilityController(manager, host)
+    vis_host.controller = vis_controller
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+    from tabs.image_compare.tab import ImageCompareTab
+
+    tab = ImageCompareTab()
+    tab._widget = host
+    tab._register_nav_section()
+    try:
+        yield host, tab, settings_controller, vis_controller, vis_host
+    finally:
+        try:
+            if tab._nav_section is not None:
+                tab._nav_section.unregister()
+        except Exception:
+            pass
+        undeclare(host)
+        undeclare(host.magnifier_settings_flyout)
+        undeclare(host.magnifier_visibility_flyout)
+        vis_controller.teardown()
+        settings_controller.deleteLater()
+        try:
+            host.magnifier_visibility_flyout.hide()
+        except Exception:
+            pass
+        try:
+            host.magnifier_settings_flyout.hide()
+        except Exception:
+            pass
+        try:
+            host.btn_magnifier_guides._hide_flyout()
+        except Exception:
+            pass
+        try:
+            host.btn_magnifier_color_settings.flyout.hide()
+        except Exception:
+            pass
+        flyout_manager.set_show_policy(previous_policy)
+        flyout_manager.set_layer_stack(previous_stack)
+        flyout_manager._registered_flyouts = previous_registered
+        flyout_manager._active_flyout = previous_active
+
+
+def _preview_flyouts(host: _PreviewHost):
+    return (
+        host.magnifier_settings_flyout,
+        host.magnifier_visibility_flyout,
+        host.btn_magnifier_color_settings.flyout,
+        host.btn_magnifier_guides._flyout,
+    )
+
+
+def test_escape_on_base_control_dismisses_all_previews_and_second_does_not_reopen(
+    qapp, preview_host
+):
+    host, _tab, settings, visibility, _vis_host = preview_host
+    settings._show()
+    visibility.show(reason="keyboard")
+    host.btn_magnifier_color_settings._show_preview()
+    host.btn_magnifier_guides._show_flyout()
+    qapp.processEvents()
+    for flyout in _preview_flyouts(host):
+        assert flyout is not None and flyout.isVisible(), type(flyout).__name__
+
+    _kbd_focus(host.btn_freeze)
+    qapp.processEvents()
+    assert QApplication.focusWidget() is host.btn_freeze
+
+    QTest.keyClick(host.btn_freeze, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    for flyout in _preview_flyouts(host):
+        assert not flyout.isVisible(), f"{type(flyout).__name__} stayed open"
+    focused = QApplication.focusWidget()
+    assert focused in host.base_controls(), (
+        f"Escape left focus on {type(focused).__name__}, not a base control"
+    )
+    manager = NavigationManager.get_instance()
+    previews = set(map(id, _preview_flyouts(host)))
+    assert not any(id(layer.owner) in previews for layer in manager.layers), (
+        "preview layers must pop with the previews"
+    )
+
+    QTest.qWait(250)
+    qapp.processEvents()
+    for flyout in _preview_flyouts(host):
+        assert not flyout.isVisible(), "FocusIn timer re-opened a dismissed preview"
+
+    QTest.keyClick(focused, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    QTest.qWait(250)
+    qapp.processEvents()
+    for flyout in _preview_flyouts(host):
+        assert not flyout.isVisible(), "a second Escape re-opened a preview"
+
+
+def test_escape_on_base_control_dismisses_color_preview_and_settings(
+    qapp, preview_host
+):
+    host, _tab, settings, _visibility, _vis_host = preview_host
+    settings._show()
+    host.btn_magnifier_color_settings._show_preview()
+    qapp.processEvents()
+    color_flyout = host.btn_magnifier_color_settings.flyout
+    assert color_flyout.isVisible()
+    assert host.magnifier_settings_flyout.isVisible()
+
+    _kbd_focus(host.btn_freeze)
+    qapp.processEvents()
+    QTest.keyClick(host.btn_freeze, Qt.Key.Key_Escape)
+    qapp.processEvents()
+
+    assert not color_flyout.isVisible()
+    assert not host.magnifier_settings_flyout.isVisible()
+    assert QApplication.focusWidget() in host.base_controls()
+    QTest.qWait(250)
+    qapp.processEvents()
+    assert not color_flyout.isVisible()
+    assert not host.magnifier_settings_flyout.isVisible()
+
+
+def test_focus_out_from_btn_magnifier_hides_visibility_flyout(qapp, preview_host):
+    host, _tab, settings, visibility, vis_host = preview_host
+    settings._suppress_focus_show = True
+    settings._hide_preview()
+    _kbd_focus(host.btn_magnifier)
+    qapp.processEvents()
+    visibility.show(reason="keyboard")
+    qapp.processEvents()
+    flyout = host.magnifier_visibility_flyout
+    assert flyout.isVisible()
+    assert QApplication.focusWidget() is host.btn_magnifier
+
+    host.btn_after.setFocus(Qt.FocusReason.TabFocusReason)
+    qapp.processEvents()
+    assert not flyout.isVisible()
+    assert QApplication.focusWidget() is host.btn_after
+    assert vis_host._magn_popup_open is False
+
+    QTest.qWait(250)
+    qapp.processEvents()
+    assert not flyout.isVisible(), "visibility preview re-opened after FocusOut"
+
+
+def test_escape_on_focused_visibility_button_does_not_reopen_via_focus_in(
+    qapp, preview_host
+):
+    host, _tab, settings, visibility, _vis_host = preview_host
+    settings._suppress_focus_show = True
+    settings._hide_preview()
+    _kbd_focus(host.btn_magnifier)
+    qapp.processEvents()
+    visibility.show(reason="keyboard")
+    qapp.processEvents()
+    flyout = host.magnifier_visibility_flyout
+    assert flyout.isVisible()
+
+    QTest.keyClick(host.btn_magnifier, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert QApplication.focusWidget() in flyout.buttons
+
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert not flyout.isVisible()
+    assert QApplication.focusWidget() is host.btn_magnifier
+
+    QTest.qWait(250)
+    qapp.processEvents()
+    assert not flyout.isVisible(), (
+        "focus restored by the layer pop re-opened the visibility preview"
+    )
+
+
+def test_focused_scroll_value_button_escape_dismisses_only_its_pill_first(
+    qapp, preview_host
+):
+    host, _tab, settings, _visibility, _vis_host = preview_host
+    settings._suppress_focus_show = True
+    settings._hide_preview()
+    settings._show()
+    _kbd_focus(host.btn_magnifier_guides)
+    qapp.processEvents()
+    guides = host.btn_magnifier_guides
+    pill = guides._flyout
+    assert pill is not None and pill.isVisible()
+    assert host.magnifier_settings_flyout.isVisible()
+
+    QTest.keyClick(guides, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert not pill.isVisible()
+    assert host.magnifier_settings_flyout.isVisible(), (
+        "focused ScrollValueButton local Escape must only dismiss its own pill"
+    )
+
+    QTest.keyClick(guides, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert not host.magnifier_settings_flyout.isVisible(), (
+        "second Escape must reach the region hook and close remaining previews"
+    )
 
 
 def test_settings_flyout_dismissed_by_popup_closing_hide_same_window(

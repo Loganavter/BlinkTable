@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+import os
 
 from shared.debug_flags import env_flag as _env_flag
 from core.log_names import APP_LOGGER_NAME
@@ -28,6 +29,54 @@ from core.log_names import APP_LOGGER_NAME
 logger = logging.getLogger(f"{APP_LOGGER_NAME}.nav")
 
 _FLAG = "UI_NAV_DEBUG"
+
+
+def _fsync_nav_log_streams() -> None:
+    """Flush and fsync every real file stream on the app logger chain."""
+    if not _env_flag(_FLAG):
+        return
+    try:
+        nodes = []
+        seen_nodes = set()
+
+        def _add_chain(node):
+            while node is not None and id(node) not in seen_nodes:
+                seen_nodes.add(id(node))
+                nodes.append(node)
+                node = node.parent
+
+        _add_chain(logger)
+        _add_chain(logging.getLogger(APP_LOGGER_NAME))
+    except Exception:
+        return
+    seen_fds: set[int] = set()
+    for node in nodes:
+        try:
+            handlers = list(node.handlers)
+        except Exception:
+            continue
+        for handler in handlers:
+            try:
+                stream = getattr(handler, "stream", None)
+                if stream is None:
+                    continue
+                fileno = getattr(stream, "fileno", None)
+                if not callable(fileno):
+                    continue
+                fd = fileno()
+                if not isinstance(fd, int) or fd in seen_fds:
+                    continue
+                seen_fds.add(fd)
+                flush = getattr(stream, "flush", None)
+                if callable(flush):
+                    flush()
+                else:
+                    handler_flush = getattr(handler, "flush", None)
+                    if callable(handler_flush):
+                        handler_flush()
+                os.fsync(fd)
+            except (OSError, ValueError, AttributeError, TypeError):
+                continue
 
 
 def nav_debug_enabled() -> bool:
@@ -38,6 +87,7 @@ def nav_debug(msg: str, *args, **kwargs) -> None:
     """Emit ``msg`` (already carrying its bracketed prefix) when the flag is set."""
     if _env_flag(_FLAG):
         logger.warning(msg, *args, **kwargs)
+        _fsync_nav_log_streams()
 
 
 def _log_navigation_trace(trace: dict) -> None:
@@ -54,6 +104,7 @@ def _log_navigation_trace(trace: dict) -> None:
         return
     line = line.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
     logger.warning("%s", line)
+    _fsync_nav_log_streams()
 
 
 def install_navigation_trace_logging() -> bool:

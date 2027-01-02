@@ -15,6 +15,31 @@ from core.nav_debug import nav_debug
 logger = logging.getLogger(f"{APP_LOGGER_NAME}.nav")
 
 
+def _kbd_key_fields(event: QEvent) -> tuple[object, str]:
+    if not isinstance(event, QKeyEvent):
+        return "?", "?"
+    try:
+        code = event.key()
+    except Exception:
+        return "?", "?"
+    try:
+        name = Qt.Key(code).name
+        if name.startswith("Key_"):
+            name = name[4:]
+    except Exception:
+        name = ""
+    if not name:
+        try:
+            from PySide6.QtGui import QKeySequence
+
+            name = QKeySequence(code).toString(
+                QKeySequence.SequenceFormat.PortableText
+            )
+        except Exception:
+            name = ""
+    return code, name or str(code)
+
+
 def _log_kbd_route(event_handler, event: QEvent, branch: str, *args) -> None:
     """Log one Press decision per physical event, never KeyRelease.
 
@@ -145,11 +170,14 @@ def route_global_keyboard_event(event_handler, watched_obj, event: QEvent) -> bo
             event_handler.canvas_keyboard_press_event_signal.emit(event)
         else:
             event_handler.canvas_keyboard_release_event_signal.emit(event)
+        key_code, key_name = _kbd_key_fields(event)
         _log_kbd_route(
             event_handler,
             event,
-            "CANVAS (watched=%s owns_widget=True)",
+            "CANVAS (watched=%s owns_widget=True key=%s %s)",
             type(watched_obj).__name__,
+            key_code,
+            key_name,
         )
         return True
     # A chord the ACTIVE TAB's shortcut binder installed is the tab's, not the
@@ -162,31 +190,38 @@ def route_global_keyboard_event(event_handler, watched_obj, event: QEvent) -> bo
     from events.app_event.keyboard import active_tab_shortcut_owns_event
 
     if active_tab_shortcut_owns_event(event):
+        key_code, key_name = _kbd_key_fields(event)
         _log_kbd_route(
             event_handler,
             event,
-            "TAB_SHORTCUT (watched=%s binder owns key=%s)",
+            "TAB_SHORTCUT (watched=%s binder owns key=%s %s)",
             type(watched_obj).__name__,
-            event.key() if isinstance(event, QKeyEvent) else "?",
+            key_code,
+            key_name,
         )
         return False
     if not event_handler.keyboard_handler.should_route_globally(event, watched_obj):
+        key_code, key_name = _kbd_key_fields(event)
         _log_kbd_route(
             event_handler,
             event,
-            "CONSUMED_BY_TAB (watched=%s should_route_globally=False)",
+            "CONSUMED_BY_TAB (watched=%s key=%s %s should_route_globally=False)",
             type(watched_obj).__name__,
+            key_code,
+            key_name,
         )
         return False
     if event_type == QEvent.Type.KeyPress:
         event_handler.global_keyboard_press_event_signal.emit(event)
     else:
         event_handler.global_keyboard_release_event_signal.emit(event)
+    key_code, key_name = _kbd_key_fields(event)
     _log_kbd_route(
         event_handler,
         event,
-        "GLOBAL (watched=%s key=%s)",
+        "GLOBAL (watched=%s key=%s %s)",
         type(watched_obj).__name__,
-        event.key() if isinstance(event, QKeyEvent) else "?",
+        key_code,
+        key_name,
     )
     return True
