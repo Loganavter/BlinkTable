@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -98,6 +99,11 @@ def test_session_picker_real_widget_scenario(qapp, qtbot, monkeypatch):
             assert f"{case}/target" in names
             assert f"{case}/ring" in names
             assert f"{case}/click-origin" in names
+            assert f"{case}/click-violations" in names
+            assert f"{case}/click-owned" in names
+            by_name = {check.name: check for check in outcome.checks}
+            assert by_name[f"{case}/click-violations"].ok, by_name[f"{case}/click-violations"].detail
+            assert by_name[f"{case}/click-owned"].ok, by_name[f"{case}/click-owned"].detail
     finally:
         _cleanup_picker(widget)
 
@@ -259,6 +265,9 @@ class _LiveCallDouble:
         self.element_roles: set = set()
         self.session_point = None
         self.session_focus = {"element_id": "sp.page", "widget": "SessionPickerWidget"}
+        self.blank_click_unowned = False
+        self.native_popup_element = False
+        self.native_popup_window = False
         self.old_center_heuristic = False
         self.canvas_off_band_jump = False
         self._session_cards_cache = None
@@ -296,6 +305,7 @@ class _LiveCallDouble:
         self.slider_escape_closes_flyout = False
         self.second_escape_keeps_flyout = False
         self.shell_stuck_on_create = False
+        self.magnifier_layer_leak = False
         # Assembled shell CSD title-bar/tab-strip state
         self.shell_csd_stage = None
         self.shell_csd_no_up = False
@@ -343,6 +353,16 @@ class _LiveCallDouble:
                     ],
                 }
             )
+        if self.native_popup_window:
+            doc.setdefault("windows", []).append(
+                {
+                    "class": "QTipLabel",
+                    "object_name": "qtooltip",
+                    "geometry": [10, 10, 40, 20],
+                    "visible": True,
+                    "children": [],
+                }
+            )
         self.layout_path.write_text(json.dumps(doc), encoding="utf-8")
 
     def _session_cards(self):
@@ -378,6 +398,20 @@ class _LiveCallDouble:
             "keyboard_ring": not self.broken_ring,
             "screen_rect": list(rect),
         }
+
+    def _nearest_session_card(self, point: tuple[int, int]) -> int:
+        cards = self._session_cards()
+        if not cards:
+            return 0
+        px, py = point
+        return min(
+            range(len(cards)),
+            key=lambda index: (
+                (cards[index][1][0] + cards[index][1][2] // 2 - px) ** 2
+                + (cards[index][1][1] + cards[index][1][3] // 2 - py) ** 2,
+                index,
+            ),
+        )
 
     def _session_down_index(self) -> int | None:
         cards = self._session_cards()
@@ -539,6 +573,20 @@ class _LiveCallDouble:
             )
         if self.onboarding_clicks > 0:
             rows.append({"id": "onb.start", "role": "button", "label": "Get Started"})
+        for row in rows:
+            row.setdefault("surface", "window")
+        if self.native_popup_element:
+            rows.append(
+                {
+                    "id": "native.popup",
+                    "role": "menu",
+                    "label": "",
+                    "window": "QTipLabel",
+                    "visible": True,
+                    "surface": "popup",
+                    "screen_rect": [10, 10, 40, 20],
+                }
+            )
         return rows
 
     def _close_find_action(self, after_row: dict | None = None) -> dict:
@@ -611,8 +659,18 @@ class _LiveCallDouble:
                     self.pending_card_close = bool(
                         inside is not None and self.deferred_activation_closes_picker
                     )
-                    self.session_focus = (self._session_card_row(inside) if inside is not None
-                                          else {"element_id": "sp.page", "widget": "SessionPickerWidget"})
+                    if inside is not None:
+                        self.session_focus = self._session_card_row(inside)
+                    elif self.blank_click_unowned:
+                        self.session_focus = {
+                            "element_id": "sp.page", "widget": "SessionPickerWidget",
+                            "owned_by_section": None, "owned_by_layer": None,
+                            "keyboard_ring": None,
+                        }
+                    else:
+                        self.session_focus = self._session_card_row(
+                            self._nearest_session_card((x, y))
+                        )
             return {"clicked": True, "id": target}
         if method == "ui_focus":
             target = params.get("id")
@@ -656,9 +714,14 @@ class _LiveCallDouble:
                 focus = self._panel_row()
             elif self.context == "magnifier_toolbar":
                 focus = self._toolbar_row()
+            elif self.context == "session":
+                focus = dict(self.session_focus)
             else:
                 focus = {}
-            if self.mag_flyout_open:
+            if self.mag_flyout_open or (
+                self.magnifier_layer_leak
+                and self.context in ("magnifier_panel", "magnifier_toolbar", "options")
+            ):
                 layers.append({
                     "owner": "MagnifierSettingsFlyout", "visible": True,
                     "regions": [{"id": "magnifier-settings"}],
@@ -1557,6 +1620,347 @@ def test_magnifier_continuation_scenario_falsified_by_slider_no_revert(
         assert "magnifier/slider-escape-reverts" in failed, failed
     finally:
         _cleanup_magnifier_continuation(host, controller, handle)
+
+
+class _PreviewGateHost(QWidget):
+    """Toolbar stand with settings, visibility, color and scroll previews."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        from PySide6.QtWidgets import QHBoxLayout
+
+        from sli_ui_toolkit.widgets import Button, ButtonGroup, ComboBox, Slider
+        from tabs.image_compare.ui.magnifier_color_controls import ColorSettingsButton
+        from tabs.image_compare.ui.magnifier_settings_flyout import (
+            MagnifierSettingsFlyout,
+        )
+        from ui.widgets.panel_visibility_flyout import PanelVisibilityFlyout
+        from ui.widgets.scroll_value_button import ScrollValueButton
+
+        self.resize(1000, 560)
+        outer = QVBoxLayout(self)
+        outer.addStretch(1)
+        row = QWidget(self)
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(8)
+        self.checkbox_widget = row
+        self.btn_before = Button("before", parent=row)
+        self.btn_magnifier = Button("magnifier", parent=row)
+        self.btn_magnifier_guides = ScrollValueButton(
+            icon=None, min_value=0, max_value=10, start=4, parent=row
+        )
+        self.btn_magnifier_color_settings = ColorSettingsButton(
+            parent=row, current_language="en"
+        )
+        self.btn_freeze = Button("freeze", parent=row)
+        self.btn_after = Button("after", parent=row)
+        self.magnifier_group_container = ButtonGroup(
+            [
+                self.btn_magnifier,
+                self.btn_magnifier_guides,
+                self.btn_magnifier_color_settings,
+                self.btn_freeze,
+            ],
+            label="magnifier",
+            parent=row,
+        )
+        for widget in (
+            self.btn_before,
+            self.magnifier_group_container,
+            self.btn_after,
+        ):
+            row_layout.addWidget(widget)
+        outer.addWidget(row)
+        outer.addStretch(1)
+        self.selection_widget = None
+        self.footer_info_widget = None
+        self.edit_layout_widget = None
+        self.save_buttons_widget = None
+
+        panel = QWidget(self)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(4, 4, 4, 4)
+        self.slider_size = Slider(parent=panel)
+        self.slider_capture = Slider(parent=panel)
+        self.slider_speed = Slider(parent=panel)
+        self.combo_interpolation = ComboBox(parent=panel)
+        for widget in (
+            self.slider_size,
+            self.slider_capture,
+            self.slider_speed,
+            self.combo_interpolation,
+        ):
+            panel_layout.addWidget(widget)
+        self.magnifier_settings_panel = panel
+        self.magnifier_settings_flyout = MagnifierSettingsFlyout(self, panel)
+        self.magnifier_visibility_flyout = PanelVisibilityFlyout(
+            self, slot_icon="visibility"
+        )
+        self.parent_widget = self
+        self.store = SimpleNamespace(
+            viewport=SimpleNamespace(view_state=SimpleNamespace())
+        )
+
+    def base_controls(self):
+        return (
+            self.btn_before,
+            self.btn_magnifier,
+            self.btn_magnifier_guides,
+            self.btn_magnifier_color_settings,
+            self.btn_freeze,
+            self.btn_after,
+        )
+
+
+class _PreviewVisibilityDispatchHost(QObject):
+    def __init__(self, parent_widget) -> None:
+        super().__init__(parent_widget)
+        self.store = SimpleNamespace()
+        self.parent_widget = parent_widget
+        self._magn_popup_open = False
+        self._magn_popup_last_open_ts = 0.0
+        self.controller = None
+
+    def eventFilter(self, watched, event):  # noqa: N802 - Qt override
+        if self.controller is not None:
+            return bool(self.controller.event_filter(watched, event))
+        return False
+
+
+def _preview_gate_fixture(qapp, qtbot, monkeypatch):
+    from sli_ui_toolkit.managers import (
+        FlyoutManager,
+        GroupShowPolicy,
+        bind_group_flyout,
+    )
+    import tabs.image_compare.ui.transient_magnifier as transient_magnifier
+    import tabs.image_compare.ui.transient_magnifier_settings as transient_settings
+    from tabs.image_compare.tab import ImageCompareTab
+
+    flyout_manager = FlyoutManager.get_instance()
+    previous_policy = flyout_manager.show_policy()
+    previous_stack = flyout_manager.layer_stack()
+    previous_registered = set(getattr(flyout_manager, "_registered_flyouts", ()))
+    previous_active = getattr(flyout_manager, "_active_flyout", None)
+    policy = GroupShowPolicy()
+    for group in (
+        "canvas_feature_settings",
+        "toggle",
+        "actions",
+        "scroll_value",
+        "default",
+    ):
+        policy.configure_group(group, dismisses=(), claim_active=False)
+    flyout_manager.set_show_policy(policy)
+    monkeypatch.setattr(
+        transient_magnifier, "_query_overlay", lambda _store, _cap, default=None: True
+    )
+    host = _PreviewGateHost()
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    QApplication.processEvents()
+    bind_group_flyout(
+        host.magnifier_group_container, host.magnifier_settings_flyout, side="below"
+    )
+    settings_controller = transient_settings.MagnifierSettingsHoverController(host)
+    host._magnifier_settings_hover = settings_controller
+    vis_host = _PreviewVisibilityDispatchHost(host)
+    manager = SimpleNamespace(
+        host=vis_host, panel_instances=SimpleNamespace(hide=lambda: None)
+    )
+    vis_controller = transient_magnifier.MagnifierVisibilityController(manager, host)
+    vis_host.controller = vis_controller
+    far = host.mapToGlobal(QPoint(8000, 8000))
+    monkeypatch.setattr(transient_settings.QCursor, "pos", staticmethod(lambda: far))
+    tab = ImageCompareTab()
+    tab._widget = host
+    tab._register_nav_section()
+    from sli_ui_toolkit.config import reset_toolkit_config
+
+    reset_toolkit_config()
+    previews = [
+        host.magnifier_settings_flyout,
+        host.magnifier_visibility_flyout,
+        host.btn_magnifier_color_settings.flyout,
+        host.btn_magnifier_guides._flyout,
+    ]
+
+    def open_previews() -> None:
+        settings_controller._show()
+        vis_controller.show(reason="keyboard")
+        host.btn_magnifier_color_settings._show_preview()
+        host.btn_magnifier_guides._show_flyout()
+        previews[3] = host.btn_magnifier_guides._flyout
+        QApplication.processEvents()
+
+    def cleanup() -> None:
+        from core.nav_surfaces import undeclare
+
+        try:
+            if tab._nav_section is not None:
+                tab._nav_section.unregister()
+        except Exception:
+            pass
+        undeclare(host)
+        undeclare(host.magnifier_settings_flyout)
+        undeclare(host.magnifier_visibility_flyout)
+        vis_controller.teardown()
+        settings_controller.deleteLater()
+        try:
+            host.magnifier_visibility_flyout.hide()
+        except Exception:
+            pass
+        try:
+            host.magnifier_settings_flyout.hide()
+        except Exception:
+            pass
+        try:
+            host.btn_magnifier_guides._hide_flyout()
+        except Exception:
+            pass
+        try:
+            host.btn_magnifier_color_settings.flyout.hide()
+        except Exception:
+            pass
+        flyout_manager.set_show_policy(previous_policy)
+        flyout_manager.set_layer_stack(previous_stack)
+        flyout_manager._registered_flyouts = previous_registered
+        flyout_manager._active_flyout = previous_active
+        QApplication.processEvents()
+
+    return host, tab, previews, open_previews, cleanup
+
+
+def test_magnifier_preview_escape_gate_real_widgets(qapp, qtbot, monkeypatch):
+    host, _tab, previews, open_previews, cleanup = _preview_gate_fixture(
+        qapp, qtbot, monkeypatch
+    )
+    try:
+        outcome = nav_scenarios.run_magnifier_preview_escape_scenario(
+            qapp,
+            host,
+            Qt,
+            QTest,
+            previews=previews,
+            open_previews=open_previews,
+            base_control=host.btn_freeze,
+        )
+        assert outcome.ok, json.dumps(outcome.as_dict(), indent=2, default=str)
+        names = {check.name for check in outcome.checks}
+        for name in (
+            "magnifier/previews/opened",
+            "magnifier/escape/unhandled",
+            "magnifier/escape/previews-hidden",
+            "magnifier/escape/layers-collapsed",
+            "magnifier/escape/focus-base",
+            "magnifier/second-escape/previews-hidden",
+            "magnifier/second-escape/unhandled",
+            "magnifier/native-popup/absent",
+        ):
+            assert name in names, name
+    finally:
+        cleanup()
+
+
+def test_magnifier_preview_escape_gate_falsified_when_escape_keeps_previews(
+    qapp, qtbot, monkeypatch
+):
+    import tabs.image_compare.ui.popup_closing as popup_closing
+
+    host, _tab, previews, open_previews, cleanup = _preview_gate_fixture(
+        qapp, qtbot, monkeypatch
+    )
+    try:
+        monkeypatch.setattr(
+            popup_closing,
+            "dismiss_image_compare_transients",
+            lambda _widget: False,
+        )
+        outcome = nav_scenarios.run_magnifier_preview_escape_scenario(
+            qapp,
+            host,
+            Qt,
+            QTest,
+            previews=previews,
+            open_previews=open_previews,
+            base_control=host.btn_freeze,
+            hold_ms=0,
+        )
+        assert outcome.ok is False
+        by_name = {check.name: check for check in outcome.checks}
+        assert (
+            by_name["magnifier/escape/previews-hidden"].ok is False
+            or by_name["magnifier/escape/unhandled"].ok is False
+        )
+    finally:
+        cleanup()
+
+
+def test_magnifier_preview_gate_falsified_by_native_popup(qapp, qtbot, monkeypatch):
+    host, _tab, previews, open_previews, cleanup = _preview_gate_fixture(
+        qapp, qtbot, monkeypatch
+    )
+    popup = QWidget(None, Qt.WindowType.Popup)
+    popup.setGeometry(10, 10, 120, 40)
+    popup.show()
+    qapp.processEvents()
+    try:
+        def _open_with_popup() -> None:
+            open_previews()
+            popup.show()
+            qapp.processEvents()
+
+        outcome = nav_scenarios.run_magnifier_preview_escape_scenario(
+            qapp,
+            host,
+            Qt,
+            QTest,
+            previews=previews,
+            open_previews=_open_with_popup,
+            base_control=host.btn_freeze,
+            hold_ms=0,
+        )
+        assert outcome.ok is False
+        by_name = {check.name: check for check in outcome.checks}
+        assert by_name["magnifier/native-popup/absent"].ok is False
+        assert "Popup" in by_name["magnifier/native-popup/absent"].detail
+    finally:
+        popup.close()
+        popup.deleteLater()
+        cleanup()
+
+
+def test_live_sweep_fails_when_blank_click_unowned(tmp_path):
+    double = _LiveCallDouble(_layout_file(tmp_path))
+    double.blank_click_unowned = True
+    result = nav_scenarios.run_live_sweep(double)
+    assert result["ok"] is False
+    failed = {check["name"] for check in result["checks"] if not check["ok"]}
+    assert "live/session-picker/blank-click/down/click-owned" in failed
+    assert "live/session-picker/blank/right/click-owned" in failed
+
+
+def test_live_sweep_fails_on_native_popup(tmp_path):
+    double = _LiveCallDouble(_layout_file(tmp_path))
+    double.native_popup_element = True
+    double.native_popup_window = True
+    result = nav_scenarios.run_live_sweep(double)
+    assert result["ok"] is False
+    failed = {check["name"] for check in result["checks"] if not check["ok"]}
+    assert "live/transients/native-popup" in failed
+    assert "live/magnifier/native-popup" in failed
+
+
+def test_live_sweep_fails_on_magnifier_layer_accumulation(tmp_path):
+    double = _LiveCallDouble(_layout_file(tmp_path))
+    double.magnifier_layer_leak = True
+    result = nav_scenarios.run_live_sweep(double)
+    assert result["ok"] is False
+    failed = {check["name"] for check in result["checks"] if not check["ok"]}
+    assert "live/magnifier/escape-layers-collapsed" in failed
+    assert "live/magnifier/final-layers-collapsed" in failed
 
 
 def test_live_sweep_stub_covers_four_regressions_and_falsifies_defects(tmp_path):

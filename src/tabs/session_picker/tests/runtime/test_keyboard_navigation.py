@@ -532,14 +532,21 @@ def test_geometry_derived_clicks_land_expected_cards(qapp, monkeypatch):
                 assert manager.click_origin() is not None
                 assert manager._realign.realign_pending is True
                 expected = cards[expected_index]
+                before_key = QApplication.focusWidget()
                 focused_events = _focus_transitions(
                     qapp, lambda: QTest.keyClick(QApplication.focusWidget() or widget, key)
                 )
                 qapp.processEvents()
                 focused = QApplication.focusWidget()
                 assert focused is expected, (width, name, focused, expected)
-                assert focused_events.count(expected) == 1, (width, name, focused_events)
-                assert len(focused_events) == 1, (width, name, focused_events)
+                assert all(event is expected for event in focused_events), (
+                    width, name, focused_events
+                )
+                if before_key is expected:
+                    assert focused_events == [], (width, name, focused_events)
+                else:
+                    assert focused_events.count(expected) == 1, (width, name, focused_events)
+                    assert len(focused_events) == 1, (width, name, focused_events)
                 assert widget_region_id(focused) == "session-picker"
                 assert owner_of(manager, focused) == "session-picker"
                 assert getattr(focused, "_keyboard_focus", False) is True

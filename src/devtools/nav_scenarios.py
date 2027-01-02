@@ -66,6 +66,62 @@ def _probe(app: Any, window: Any, Qt: Any, QTest: Any):
     from sli_ui_toolkit.devtools.nav_probe import NavProbe
     probe = NavProbe(app, window, Qt, QTest); probe.quiesce(); return probe
 
+
+def _native_popup_top_levels(app: Any, Qt: Any) -> list[str]:
+    from PySide6.QtWidgets import QApplication
+    found: list[str] = []
+    try:
+        tops = list(QApplication.topLevelWidgets())  # ALLOWED: devtools generic top-level popup/tooltip scan
+    except Exception:
+        return found
+    for widget in tops:
+        try:
+            if not widget.isVisible():
+                continue
+            wtype = widget.windowType()
+            wtype_name = getattr(wtype, "name", str(wtype))
+            if wtype == Qt.WindowType.Popup or wtype_name == "ToolTip":
+                found.append(
+                    f"{type(widget).__name__}#{widget.objectName()}:{wtype_name}"
+                )
+        except RuntimeError:
+            continue
+        except Exception:
+            continue
+    return found
+
+
+def _scan_native_popups(app: Any, Qt: Any, seen: set[str]) -> None:
+    seen.update(_native_popup_top_levels(app, Qt))
+
+
+def _widget_visible(widget: Any) -> bool:
+    if widget is None:
+        return False
+    try:
+        return bool(widget.isVisible())
+    except RuntimeError:
+        return False
+
+
+def _keyboard_focus_control(app: Any, control: Any, Qt: Any, QTest: Any) -> None:
+    control.clearFocus()
+    QTest.keyClick(control, Qt.Key.Key_F1)
+    control.setFocus(Qt.FocusReason.OtherFocusReason)
+    _pump_app(app, 5)
+
+
+def _layer_owner_signature(layers: Any) -> list[str]:
+    rows: list[str] = []
+    for layer in layers or []:
+        owner = getattr(layer, "owner", None)
+        name = type(owner).__name__ if owner is not None else "<none>"
+        if isinstance(layer, dict):
+            name = str(layer.get("owner"))
+        rows.append(name)
+    return sorted(rows)
+
+
 def _landing_ok(out: ScenarioOutcome, prefix: str, probe: Any, widget: Any, expected: Any, record: dict, *, region: str) -> None:
     from core.nav_surfaces import widget_owner_node, widget_region_id
     from sli_ui_toolkit.ui.managers.nav_rows import is_scroll_pane
@@ -179,15 +235,34 @@ def run_session_picker_scenario(app: Any, picker: Any, Qt: Any, QTest: Any) -> S
         prefix = f"{name}/{key.lower()}"
         scenario = NavScenario(probe)
         click, origin = scenario.click(target, pos=pos), manager.click_origin()
-        before, record = QApplication.focusWidget(), scenario.key(key)
+        clicked_focus = QApplication.focusWidget()
+        before, record = clicked_focus, scenario.key(key)
         focused = QApplication.focusWidget()
-        out.add(f"{prefix}/click", click.get("outcome") not in ("click-missing", "click-occluded", "dead"), f"click outcome={click.get('outcome')!r}")
+        click_violations = click.get("violations") or []
+        click_kinds = {violation.get("kind") for violation in click_violations if isinstance(violation, dict)}
+        click_bad = {"unowned-focus", "focus-fight"}
+        out.add(f"{prefix}/click", click.get("outcome") not in ("click-missing", "click-occluded", "dead", *click_bad),
+                f"click outcome={click.get('outcome')!r}")
+        out.add(f"{prefix}/click-violations", not (click_kinds & click_bad),
+                f"violations={click_violations}")
+        out.add(f"{prefix}/click-owned",
+                clicked_focus is not None
+                and clicked_focus is not picker
+                and widget_region_id(clicked_focus) == SESSION_PICKER_REGION
+                and owner_of(manager, clicked_focus) == SESSION_PICKER_REGION,
+                f"clicked focus={_label(clicked_focus)} region={widget_region_id(clicked_focus)!r} "
+                f"owner={owner_of(manager, clicked_focus)!r}")
         out.add(f"{prefix}/click-origin", origin is not None and origin[1] is target, f"origin widget={_label(origin[1]) if origin else None}")
-        out.add(f"{prefix}/focus-changed", focused is not before and focused is not None, f"before={_label(before)} after={_label(focused)}")
+        expected_already = before is expected and record.get("outcome") == "no-move"
+        out.add(f"{prefix}/focus-changed",
+                focused is not None and (focused is not before or expected_already),
+                f"before={_label(before)} after={_label(focused)} expected_already={expected_already}")
         out.add(f"{prefix}/target", focused is expected, f"expected {_label(expected)}, got {_label(focused)}")
         out.add(f"{prefix}/region", widget_region_id(focused) == SESSION_PICKER_REGION and owner_of(manager, focused) == SESSION_PICKER_REGION,
                 f"region={widget_region_id(focused)!r} owner={owner_of(manager, focused)!r}")
-        out.add(f"{prefix}/outcome", record.get("outcome") == "moved-visible", f"outcome={record.get('outcome')!r}")
+        out.add(f"{prefix}/outcome",
+                record.get("outcome") == "moved-visible" or expected_already,
+                f"outcome={record.get('outcome')!r} expected_already={expected_already}")
         out.add(f"{prefix}/violations", not record.get("violations"), f"violations={record.get('violations')}")
         out.add(f"{prefix}/ring", _ring_on(focused), f"_keyboard_focus={getattr(focused, '_keyboard_focus', None)!r}")
         out.add(f"{prefix}/not-pane", not is_scroll_pane(focused) and not probe.is_pane_focus(focused), "landing must not be a scroll pane")
@@ -197,6 +272,140 @@ def run_session_picker_scenario(app: Any, picker: Any, Qt: Any, QTest: Any) -> S
             f"{len(targets)} targets, no scroll-pane targets")
     return out
 
+
+def run_session_picker_monkey_gate(
+    app: Any,
+    picker: Any,
+    Qt: Any,
+    QTest: Any,
+    *,
+    seeds: Any = range(5),
+    steps: int = 40,
+    window: Any = None,
+) -> ScenarioOutcome:
+    """Seeded NavMonkey over the real picker + NavigationManager (blank clicks/arrows/Escape)."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+    from core.nav_surfaces import claim_widget
+    from sli_ui_toolkit.devtools.nav_monkey import NavMonkey
+    from sli_ui_toolkit.managers import NavigationManager
+    out = ScenarioOutcome("session-picker-monkey")
+    win = window if window is not None else (picker.window() or picker)
+    manager = NavigationManager.get_instance()
+    cards = [card for _kind, card in picker._card_entries() if card.isVisible()]
+    if not out.add("cards-present", len(cards) >= 2, f"create cards={len(cards)}"):
+        return out
+    pts = _picker_points(picker, cards)
+
+    def _window_point(widget: Any, pos: Any) -> tuple[int, int]:
+        mapped = widget.mapTo(win, pos)
+        return (int(mapped.x()), int(mapped.y()))
+
+    blank_points = [
+        _window_point(picker._title_label, QPoint(10, picker._title_label.height() // 2)),
+        _window_point(picker._subtitle_label, QPoint(10, picker._subtitle_label.height() // 2)),
+        _window_point(*pts["blank-above"]),
+        _window_point(*pts["gap"]),
+    ]
+    control_targets = list(cards[:-1])
+    probe = _probe(app, win, Qt, QTest)
+
+    def _focus_owned(_context: dict) -> tuple[bool, str]:
+        focus = QApplication.focusWidget()
+        if focus is None:
+            return True, "focus none"
+        if focus is picker:
+            return False, "SessionPickerWidget container is not a canonical control"
+        claim = claim_widget(focus, manager)
+        if claim is not None and not bool(getattr(claim, "exact", False)):
+            return False, (
+                f"focus {_label(focus)} resolved to non-control claim "
+                f"region={claim.region_id}"
+            )
+        return True, f"focus={_label(focus)}"
+
+    def _reset_picker() -> None:
+        manager.cancel_click_realign()
+        scroll = getattr(picker, "_page_scroll", None)
+        if scroll is not None:
+            try:
+                scroll.verticalScrollBar().setValue(0)
+            except Exception:
+                pass
+        cards[0].setFocus(Qt.FocusReason.OtherFocusReason)
+        manager.note_keyboard_input(int(Qt.Key.Key_F1))
+        for _ in range(3):
+            app.processEvents()
+        manager.note_keyboard_input()
+
+    forbidden = {"unowned-focus", "focus-fight", "escape-unhandled"}
+    phases = (
+        (
+            "blank-arrows",
+            ("Down", "click"),
+            lambda: list(control_targets) + list(blank_points),
+            True,
+            False,
+        ),
+        (
+            "escape-arrows",
+            ("Down", "Escape", "click"),
+            lambda: list(control_targets),
+            False,
+            True,
+        ),
+    )
+    for phase_name, actions, targets_fn, want_blank_clicks, want_escape in phases:
+        for seed in seeds:
+            _reset_picker()
+            monkey = NavMonkey(
+                probe,
+                root=win,
+                targets=targets_fn,
+                actions=actions,
+                checks={"picker-focus-owned": _focus_owned},
+            )
+            report = monkey.run(seed=seed, steps=steps)
+            kinds = sorted({str(finding.get("kind")) for finding in report.findings})
+            forbidden_hits = sorted(set(kinds) & forbidden)
+            blank_clicks = sum(
+                1
+                for record in report.trace
+                if (record.get("action") or {}).get("type") == "click"
+                and str((record.get("action") or {}).get("target") or "").startswith("point(")
+            )
+            escapes = sum(
+                1
+                for record in report.trace
+                if (record.get("action") or {}).get("type") == "key"
+                and (record.get("action") or {}).get("key") == "Escape"
+            )
+            prefix = f"monkey/{phase_name}/seed-{seed}"
+            out.add(
+                f"{prefix}/ok",
+                report.ok and report.steps == steps,
+                f"{report.summary()} steps={report.steps}/{steps}",
+            )
+            out.add(
+                f"{prefix}/forbidden",
+                not forbidden_hits,
+                f"findings={kinds} forbidden={forbidden_hits}",
+            )
+            if want_blank_clicks:
+                out.add(
+                    f"{prefix}/blank-clicks",
+                    blank_clicks > 0,
+                    f"background point clicks={blank_clicks}",
+                )
+            if want_escape:
+                out.add(
+                    f"{prefix}/escape",
+                    escapes > 0,
+                    f"Escape presses={escapes}",
+                )
+    return out
+
+
 def run_magnifier_scenario(app: Any, host: Any, interp_controller: Any, Qt: Any, QTest: Any, *, group_button: Any = None) -> ScenarioOutcome:
     """Walk the magnifier settings rows then the interpolation options in order."""
     from PySide6.QtWidgets import QApplication
@@ -204,6 +413,8 @@ def run_magnifier_scenario(app: Any, host: Any, interp_controller: Any, Qt: Any,
     from sli_ui_toolkit.devtools.nav_monkey import NavMonkey, NavScenario
     from sli_ui_toolkit.ui.managers.nav_rows import accepts_navigation_focus, is_scroll_pane
     out, win = ScenarioOutcome("magnifier-settings"), (host.window() or host)
+    native_popups: set[str] = set()
+    _scan_native_popups(app, Qt, native_popups)
     btn = group_button if group_button is not None else host.btn_guides
     btn.clearFocus()
     QTest.keyClick(btn, Qt.Key.Key_F1)
@@ -215,11 +426,13 @@ def run_magnifier_scenario(app: Any, host: Any, interp_controller: Any, Qt: Any,
         flyout.show_for_group(host.magnifier_group_container)
         for _ in range(5):
             app.processEvents()
+    _scan_native_popups(app, Qt, native_popups)
     out.add("settings/visible", flyout.isVisible(), f"flyout visible={flyout.isVisible()}")
     probe = _probe(app, win, Qt, QTest)
     scenario = NavScenario(probe)
     for index, expected in enumerate((host.slider_size, host.slider_capture, host.slider_speed, host.combo_interpolation)):
         record, focused = scenario.key("Down"), QApplication.focusWidget()
+        _scan_native_popups(app, Qt, native_popups)
         _landing_ok(out, f"settings/down-{index}", probe, focused, expected, record, region=MAGNIFIER_SETTINGS_REGION)
         out.add(f"settings/down-{index}/row", focused is expected, f"row {_label(focused)} != {_label(expected)}")
     out.add("settings/report-ok", scenario.report().ok, f"findings={scenario.report().findings}")
@@ -228,10 +441,12 @@ def run_magnifier_scenario(app: Any, host: Any, interp_controller: Any, Qt: Any,
     interp_controller.show()
     for _ in range(20):
         app.processEvents()
+    _scan_native_popups(app, Qt, native_popups)
     options_flyout = host._interp_flyout
     visible = options_flyout is not None and options_flyout.isVisible()
     out.add("interpolation.visible", visible, f"options flyout visible={visible}")
     if not visible:
+        out.add("magnifier/native-popup/absent", not native_popups, f"native top-level popups={sorted(native_popups)}")
         return out
     rows = options_flyout.rows()
     out.add("interpolation.options", tuple(row.text for row in rows) == INTERPOLATION_OPTIONS, f"labels={tuple(row.text for row in rows)}")
@@ -254,6 +469,7 @@ def run_magnifier_scenario(app: Any, host: Any, interp_controller: Any, Qt: Any,
             focused, record = QApplication.focusWidget(), {"outcome": "moved-visible", "violations": []}
         else:
             record, focused = scenario2.key("Down"), QApplication.focusWidget()
+        _scan_native_popups(app, Qt, native_popups)
         observed.append(getattr(focused, "text", None))
         landed = f"interpolation.row-{i}"
         out.add(f"{landed}/target", focused is rows[i], f"expected {rows[i].text!r}, got {getattr(focused, 'text', None)!r}")
@@ -267,6 +483,148 @@ def run_magnifier_scenario(app: Any, host: Any, interp_controller: Any, Qt: Any,
     walk = probe2.walk(options_flyout, probe2.entry_of(options_flyout), budget=100)
     out.add("interpolation.walk-ok", walk.ok and walk.total == len(rows) and walk.reached == len(rows), walk.summary())
     out.add("interpolation.walk-no-pane", walk.invariants.get("no-pane-focus") is True and "pane-focus" not in walk.outcomes, f"outcomes={walk.outcomes}")
+    out.add("magnifier/native-popup/absent", not native_popups, f"native top-level popups={sorted(native_popups)}")
+    return out
+
+
+def run_magnifier_preview_escape_scenario(
+    app: Any,
+    host: Any,
+    Qt: Any,
+    QTest: Any,
+    *,
+    previews: list[Any],
+    open_previews: Any = None,
+    base_control: Any = None,
+    base_controls: Any = None,
+    hold_ms: int = 250,
+) -> ScenarioOutcome:
+    """Escape on a base control dismisses all previews and collapses layers to base."""
+    from PySide6.QtWidgets import QApplication
+    from sli_ui_toolkit.devtools.nav_monkey import NavScenario
+    from sli_ui_toolkit.managers import NavigationManager
+    out = ScenarioOutcome("magnifier-previews")
+    win = host.window() or host
+    manager = NavigationManager.get_instance()
+    if base_controls is None:
+        provider = getattr(host, "base_controls", None)
+        try:
+            base_controls = tuple(provider()) if callable(provider) else ()
+        except Exception:
+            base_controls = ()
+    base_controls = tuple(base_controls or ())
+    if base_control is None:
+        base_control = next((c for c in base_controls if _widget_visible(c)), None)
+    if base_control is None:
+        out.add("magnifier/previews/base-control", False, "no visible base control provided")
+        return out
+    if not base_controls:
+        base_controls = (base_control,)
+    base_layers = tuple(manager.layers)
+    native_popups: set[str] = set()
+    _scan_native_popups(app, Qt, native_popups)
+    if callable(open_previews):
+        try:
+            open_previews()
+        except Exception as exc:
+            out.add("magnifier/previews/open", False, f"{type(exc).__name__}: {exc}")
+            return out
+    _pump_app(app, 6)
+    if not out.add(
+        "magnifier/previews/opened",
+        bool(previews) and all(_widget_visible(flyout) for flyout in previews),
+        f"previews={[(_label(f), _widget_visible(f)) for f in previews]}",
+    ):
+        return out
+    _scan_native_popups(app, Qt, native_popups)
+    _keyboard_focus_control(app, base_control, Qt, QTest)
+    _scan_native_popups(app, Qt, native_popups)
+    out.add(
+        "magnifier/previews/before-escape",
+        all(_widget_visible(flyout) for flyout in previews),
+        f"previews={[(_label(f), _widget_visible(f)) for f in previews]}",
+    )
+    probe = _probe(app, win, Qt, QTest)
+    scenario = NavScenario(probe)
+    out.add(
+        "magnifier/escape/start-focus",
+        QApplication.focusWidget() is base_control,
+        f"focus={_label(QApplication.focusWidget())} expected={_label(base_control)}",
+    )
+    record = scenario.key("Escape")
+    focused = QApplication.focusWidget()
+    _pump_app(app, 4)
+    if hold_ms:
+        QTest.qWait(hold_ms)
+    _pump_app(app, 4)
+    _scan_native_popups(app, Qt, native_popups)
+    record_kinds = {
+        violation.get("kind")
+        for violation in (record.get("violations") or [])
+        if isinstance(violation, dict)
+    }
+    out.add(
+        "magnifier/escape/unhandled",
+        "escape-unhandled" not in record_kinds,
+        f"outcome={record.get('outcome')!r} violations={record.get('violations')}",
+    )
+    out.add(
+        "magnifier/escape/previews-hidden",
+        all(not _widget_visible(flyout) for flyout in previews),
+        f"previews={[(_label(f), _widget_visible(f)) for f in previews]}",
+    )
+    layers_after = tuple(manager.layers)
+    preview_owners = {id(flyout) for flyout in previews}
+    preview_ids = {id(getattr(flyout, "_navigation_layer", None)) for flyout in previews}
+    preview_ids.discard(id(None))
+    leftover_preview_owner = any(
+        id(getattr(layer, "owner", None)) in preview_owners
+        or id(layer) in preview_ids
+        for layer in layers_after
+    )
+    layers_base = all(getattr(layer, "kind", "base") == "base" for layer in layers_after)
+    collapsed = (
+        len(layers_after) == len(base_layers)
+        and layers_base
+        and not leftover_preview_owner
+    )
+    out.add(
+        "magnifier/escape/layers-collapsed",
+        collapsed,
+        f"base={len(base_layers)} after={len(layers_after)} kinds={[getattr(l, 'kind', None) for l in layers_after]} "
+        f"owners={[_label(getattr(l, 'owner', None)) for l in layers_after]}",
+    )
+    out.add(
+        "magnifier/escape/focus-base",
+        focused in base_controls or focused is base_control,
+        f"focus={_label(focused)}",
+    )
+    second = scenario.key("Escape")
+    _pump_app(app, 4)
+    if hold_ms:
+        QTest.qWait(hold_ms)
+    _pump_app(app, 4)
+    _scan_native_popups(app, Qt, native_popups)
+    second_kinds = {
+        violation.get("kind")
+        for violation in (second.get("violations") or [])
+        if isinstance(violation, dict)
+    }
+    out.add(
+        "magnifier/second-escape/unhandled",
+        "escape-unhandled" not in second_kinds,
+        f"outcome={second.get('outcome')!r} violations={second.get('violations')}",
+    )
+    out.add(
+        "magnifier/second-escape/previews-hidden",
+        all(not _widget_visible(flyout) for flyout in previews),
+        f"previews={[(_label(f), _widget_visible(f)) for f in previews]}",
+    )
+    out.add(
+        "magnifier/native-popup/absent",
+        not native_popups,
+        f"native top-level popups={sorted(native_popups)}",
+    )
     return out
 
 def _pump_app(app: Any, rounds: int = 4) -> None:
@@ -446,6 +804,8 @@ def run_magnifier_continuation_scenario(app: Any, host: Any, Qt: Any, QTest: Any
     from PySide6.QtWidgets import QApplication
     from core.nav_surfaces import widget_region_id
     out = ScenarioOutcome("magnifier-continuation")
+    native_popups: set[str] = set()
+    _scan_native_popups(app, Qt, native_popups)
     flyout = getattr(host, "magnifier_settings_flyout", None)
     group = getattr(host, "magnifier_group_container", None)
     if flyout is None or group is None:
@@ -527,8 +887,10 @@ def run_magnifier_continuation_scenario(app: Any, host: Any, Qt: Any, QTest: Any
     out.add("magnifier/slider-escape-keeps-focus", QApplication.focusWidget() is slider, f"focus={_label(QApplication.focusWidget())}")
     QTest.keyClick(slider, Qt.Key.Key_Escape)
     _pump_app(app)
+    _scan_native_popups(app, Qt, native_popups)
     out.add("magnifier/second-escape-closes", not flyout.isVisible(), f"flyout visible={flyout.isVisible()}")
     out.add("magnifier/second-escape-returns", QApplication.focusWidget() is btn, f"expected {_label(btn)}, got {_label(QApplication.focusWidget())}")
+    out.add("magnifier/native-popup/absent", not native_popups, f"native top-level popups={sorted(native_popups)}")
     return out
 
 def _layout_nodes(node: dict[str, Any], ox: int = 0, oy: int = 0, top: bool = True):
@@ -605,6 +967,125 @@ def _live_layer_visible(call: Any, owner_name: str) -> bool:
     except Exception:
         return False
 
+
+def _live_focus_state(call: Any) -> dict[str, Any]:
+    try:
+        state = call("ui_nav_state", {}) or {}
+        focus = state.get("focus")
+        return dict(focus) if isinstance(focus, dict) else {}
+    except Exception:
+        return {}
+
+
+def _live_layer_owner_signature(state: dict[str, Any]) -> list[str]:
+    layers = state.get("layers") if isinstance(state, dict) else None
+    rows: list[str] = []
+    for layer in layers or []:
+        if isinstance(layer, dict):
+            rows.append(f"{layer.get('owner')}:{layer.get('visible')}")
+    return sorted(rows)
+
+
+def _live_native_popup_check(call: Any, out: ScenarioOutcome, *, prefix: str = "live/transients/native-popup") -> None:
+    details: list[str] = []
+    checked = False
+    try:
+        payload = call("ui_elements", {})
+        elements = payload.get("elements") if isinstance(payload, dict) else None
+        if isinstance(elements, list):
+            if any(isinstance(row, dict) and "surface" in row for row in elements):
+                checked = True
+                popups = [
+                    row for row in elements
+                    if isinstance(row, dict)
+                    and row.get("visible", True) is not False
+                    and row.get("surface") == "popup"
+                ]
+                if popups:
+                    details.append(f"popup-elements={[row.get('id') for row in popups]}")
+            else:
+                details.append("ui_elements-surface-missing")
+        else:
+            details.append("ui_elements-no-elements")
+    except Exception as exc:
+        details.append(f"ui_elements-unavailable:{type(exc).__name__}")
+    try:
+        dump = call("dump_ui_layout", {})
+        path = dump.get("path") if isinstance(dump, dict) else None
+        if path and Path(path).is_file():
+            checked = True
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            native: list[str] = []
+            for window in data.get("windows") or []:
+                if not isinstance(window, dict) or window.get("visible") is False:
+                    continue
+                cls = str(window.get("class") or "")
+                if cls in ("QTipLabel", "QMenu", "QComboBoxPrivateContainer") or "PopupBubble" in cls:
+                    native.append(f"{cls}#{window.get('object_name') or ''}")
+            if native:
+                details.append(f"native-windows={native}")
+        else:
+            details.append("dump-no-path")
+    except Exception as exc:
+        details.append(f"dump-unavailable:{type(exc).__name__}")
+    bad = any(
+        detail.startswith("popup-elements=") or detail.startswith("native-windows=")
+        for detail in details
+    )
+    if not checked:
+        out.add(prefix, True, f"fail-open: {'; '.join(details) or 'control verbs unavailable'}")
+    else:
+        out.add(prefix, not bad, "; ".join(details) or "no native popup/tooltip top-levels")
+
+
+def _live_blank_click_ownership(call: Any, out: ScenarioOutcome, state: dict[str, Any]) -> None:
+    cards, labels = state["cards"], state["labels"]
+
+    def _click_owned(prefix: str, point: tuple[int, int]) -> None:
+        call("ui_click", {"id": f"point:{point[0]},{point[1]}"})
+        focus = _live_focus_state(call)
+        owned = (
+            bool(focus)
+            and focus.get("widget") != "SessionPickerWidget"
+            and focus.get("owned_by_section") == SESSION_PICKER_REGION
+            and bool(focus.get("owned_by_section") or focus.get("owned_by_layer"))
+        )
+        out.add(
+            f"{prefix}/click-owned",
+            owned,
+            f"click=point:{point[0]},{point[1]} focus={focus.get('label') or focus.get('object_name')} "
+            f"widget={focus.get('widget')} owner={focus.get('owned_by_section')} "
+            f"layer={focus.get('owned_by_layer')} ring={focus.get('keyboard_ring')}",
+        )
+
+    prefix, point, key = "live/session-picker/blank-click/down", state["blank"], "Down"
+    _click_owned(prefix, point)
+    after, _step = _focus_after(call, key)
+    expected_rect, expected_label = cards[0][1], labels[0]
+    box = after.get("screen_rect") or [0, 0, 0, 0]
+    tx, ty = _center(box)
+    in_rect = (
+        expected_rect[0] <= tx < expected_rect[0] + expected_rect[2]
+        and expected_rect[1] <= ty < expected_rect[1] + expected_rect[3]
+    )
+    focus_label = str(after.get("label") or "")
+    label_ok = not expected_label or not focus_label or focus_label in ("Button", expected_label)
+    ok = (
+        bool(after)
+        and in_rect
+        and label_ok
+        and after.get("widget") == "Button"
+        and after.get("owned_by_section") == SESSION_PICKER_REGION
+        and after.get("keyboard_ring") is True
+    )
+    out.add(
+        prefix,
+        ok,
+        f"click=point:{point[0]},{point[1]} expected_label={expected_label!r} "
+        f"focus={focus_label or after.get('object_name')} widget={after.get('widget')} "
+        f"owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')} rect={box}",
+    )
+
 def _live_find_action_open(call: Any) -> bool:
     try:
         state = call("ui_nav_state", {}) or {}
@@ -680,6 +1161,8 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
     mag = next((row for row in elements if row.get("action_id") == "image_compare.magnifier.enabled" or row.get("label") == "Toggle Magnifier"), None)
     if not out.add("live/magnifier/button", mag is not None, f"elements={len(elements)}"):
         return
+    baseline_state = call("ui_nav_state", {}) or {}
+    baseline_layers = _live_layer_owner_signature(baseline_state)
     call("ui_focus", {"id": mag["id"]})
     state = call("ui_nav_state", {}) or {}
     mag_focus = state.get("focus") or {}
@@ -732,6 +1215,10 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
     out.add("live/magnifier/second-escape-returns",
             closed_focus.get("element_id") == mag_focus.get("element_id") or closed_focus.get("label") == "Toggle Magnifier",
             f"focus={closed_focus.get('label') or closed_focus.get('object_name')} widget={closed_focus.get('widget')}")
+    closed_layers = _live_layer_owner_signature(closed_state)
+    out.add("live/magnifier/escape-layers-collapsed",
+            closed_layers == baseline_layers,
+            f"baseline={baseline_layers} after={closed_layers}")
     # Second Escape closed the flyout; step off the group button and back so the
     # attached continuation re-opens, then walk its panel rows for the options check.
     _focus_after(call, "Right")
@@ -779,6 +1266,15 @@ def _live_magnifier(call: Any, out: ScenarioOutcome) -> None:
             call("nav_key", {"keys": "Escape"})
         except Exception:
             break
+    final_state = call("ui_nav_state", {}) or {}
+    final_layers = _live_layer_owner_signature(final_state)
+    out.add("live/magnifier/final-layers-collapsed",
+            final_layers == baseline_layers,
+            f"baseline={baseline_layers} after={final_layers}")
+    _live_native_popup_check(call, out, prefix="live/magnifier/native-popup")
+
+def _live_transients(call: Any, out: ScenarioOutcome) -> None:
+    _live_native_popup_check(call, out, prefix="live/transients/native-popup")
 
 def _live_find_action(call: Any, out: ScenarioOutcome) -> None:
     call("run_action", {"action_id": "platform.find_action"})
@@ -976,30 +1472,49 @@ def _live_session_picker(call: Any, out: ScenarioOutcome) -> None:
     def _card_check(name: str, point: tuple[int, int], key: str, index: int, current: dict) -> None:
         cards, labels = current["cards"], current["labels"]
         call("ui_click", {"id": f"point:{point[0]},{point[1]}"})
+        click_focus = _live_focus_state(call)
         after, step = _focus_after(call, key)
         expected_rect, expected_label = cards[index][1], labels[index]
         box = after.get("screen_rect") or [0, 0, 0, 0]
         tx, ty = _center(box)
         in_rect = (expected_rect[0] <= tx < expected_rect[0] + expected_rect[2] and
                    expected_rect[1] <= ty < expected_rect[1] + expected_rect[3])
-        changed = bool(after) and after.get("element_id") != (step.get("focus_before") or {}).get("element_id")
+        before_focus = step.get("focus_before") or {}
+        changed = bool(after) and after.get("element_id") != before_focus.get("element_id")
+        same_expected = bool(after) and after.get("element_id") == before_focus.get("element_id") and in_rect
         focus_label = str(after.get("label") or "")
         label_ok = not expected_label or not focus_label or focus_label in ("Button", expected_label)
-        ok = (changed and in_rect and label_ok and after.get("widget") == "Button" and
+        ok = ((changed or same_expected) and in_rect and label_ok and after.get("widget") == "Button" and
               after.get("owned_by_section") == SESSION_PICKER_REGION and after.get("keyboard_ring") is True)
         out.add(name, ok,
                 f"click=point:{point[0]},{point[1]} expected_card={index + 1} expected_label={expected_label!r} "
                 f"expected_rect={list(expected_rect)} focus={focus_label or after.get('object_name')} "
-                f"widget={after.get('widget')} owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')} rect={box}")
+                f"widget={after.get('widget')} owner={after.get('owned_by_section')} ring={after.get('keyboard_ring')} "
+                f"rect={box} click_focus={click_focus.get('element_id') or click_focus.get('widget')}")
 
     _card_check("live/session-picker/title/down", _center(state["title"][1]), "Down", 0, state)
     _card_check("live/session-picker/subtitle/down", _center(state["subtitle"][1]), "Down", 0, state)
     _card_check("live/session-picker/blank/down", state["blank"], "Down", 0, state)
     _card_check("live/session-picker/cards/blank-down", state["blank"], "Down", 0, state)
+    _live_blank_click_ownership(call, out, state)
     _card_check("live/session-picker/cards/gap-down", state["gap"], "Down", 1, state)
     for name, point in (("title", _center(state["title"][1])), ("subtitle", _center(state["subtitle"][1])),
                         ("blank", state["left"])):
         call("ui_click", {"id": f"point:{point[0]},{point[1]}"})
+        click_focus = _live_focus_state(call)
+        click_owned = (
+            bool(click_focus)
+            and click_focus.get("widget") != "SessionPickerWidget"
+            and click_focus.get("owned_by_section") == SESSION_PICKER_REGION
+            and bool(click_focus.get("owned_by_section") or click_focus.get("owned_by_layer"))
+        )
+        out.add(
+            f"live/session-picker/{name}/right/click-owned",
+            click_owned,
+            f"click=point:{point[0]},{point[1]} focus={click_focus.get('label') or click_focus.get('object_name')} "
+            f"widget={click_focus.get('widget')} owner={click_focus.get('owned_by_section')} "
+            f"layer={click_focus.get('owned_by_layer')} ring={click_focus.get('keyboard_ring')}",
+        )
         after, step = _focus_after(call, "Right")
         changed = bool(after) and after.get("element_id") != (step.get("focus_before") or {}).get("element_id")
         box = after.get("screen_rect") or [0, 0, 0, 0]
@@ -1090,6 +1605,7 @@ def run_live_sweep(call: Any) -> dict[str, Any]:
     for name, runner in (
         ("image-compare", _live_image_compare),
         ("magnifier", _live_magnifier),
+        ("transients", _live_transients),
         ("find-action", _live_find_action),
         ("session-picker", _live_session_picker),
         ("shell-csd", _live_shell_csd),

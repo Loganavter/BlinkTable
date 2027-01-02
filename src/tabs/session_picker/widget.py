@@ -7,7 +7,7 @@ import logging
 from functools import partial
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QLineF, QRectF, Qt, QTimer
+from PySide6.QtCore import QLineF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from sli_ui_toolkit.i18n import translatable_callback
@@ -130,7 +130,11 @@ class SessionPickerWidget(ThemedWidget, QWidget):
         self._shelf_verify_armed = False
         self._cards_by_type: dict[str, Button] = {}
         self.setObjectName("SessionPickerPage")
-        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        # The page is a container, not a declared navigation control: a
+        # ClickFocus here stole focus from the click-origin scroll-pane
+        # redirect and bounced back to an unowned container. Only the
+        # canonical cards/header/items controls take focus.
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setMinimumSize(
             scaled_px(SESSION_PICKER_PAGE_MIN_WIDTH),
             scaled_px(SESSION_PICKER_PAGE_MIN_HEIGHT),
@@ -213,6 +217,11 @@ class SessionPickerWidget(ThemedWidget, QWidget):
         outer.setSpacing(0)
 
         scroll = OverlayScrollArea(self)
+        # Click-only focus keeps the pane out of the initial/Tab chain (a
+        # StrongFocus pane became the unowned initial landing); a background
+        # click still focuses the pane so the canonical scroll-pane redirect
+        # selects the nearest declared control.
+        scroll.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         # Page fills the CSD content host; a 1-bit viewport mask here punches
         # black wedges into the bottom window corners when the recent shelf
         # grows and the scroll content reflows.
@@ -223,11 +232,6 @@ class SessionPickerWidget(ThemedWidget, QWidget):
         scroll.set_reserve_scrollbar_space(False)
         outer.addWidget(scroll)
         self._page_scroll = scroll
-
-        # Give the page focus when the user clicks on the scroll-area background
-        # (empty space around/above/below the cards) so that arrow-key navigation
-        # works immediately after a click.
-        scroll.viewport().installEventFilter(self)
 
         content = _OpaqueFillWidget()
         scroll.setWidget(content)
@@ -437,14 +441,6 @@ class SessionPickerWidget(ThemedWidget, QWidget):
     def _card_entries(self) -> list[tuple[str, Button]]:
         # dict preserves insertion order = create-cards' visual (layout) order.
         return list(self._cards_by_type.items())
-
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if (
-            event.type() == QEvent.Type.MouseButtonPress
-            and obj is self._page_scroll.viewport()
-        ):
-            self.setFocus(Qt.FocusReason.MouseFocusReason)
-        return False
 
     def _retranslate_cards(self) -> None:
         blueprints = {
