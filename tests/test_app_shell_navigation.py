@@ -311,3 +311,115 @@ def test_assembled_csd_shell_tab_strip_up_reaches_title_bar(
         window.close()
         window.deleteLater()
         QApplication.processEvents()
+
+
+def _empty_strip_point(qapp, strip):
+    """A global point on the strip's empty stretch, outside its declared controls."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+
+    right = max(strip.add_button.geometry().right(), strip.tab_bar.geometry().right())
+    left = right + 8
+    if left >= strip.width() - 4:
+        left = max(right + 2, strip.width() // 2)
+    local = QPoint(left, strip.height() // 2)
+    global_pos = strip.mapToGlobal(local)
+    hit = QApplication.widgetAt(global_pos)
+    assert hit is strip, f"expected empty strip stretch at {global_pos}, got {hit!r}"
+    return global_pos
+
+
+def test_tab_strip_container_is_not_focusable(qapp):
+    from PySide6.QtCore import Qt
+
+    from ui.icon_manager import AppIcon
+    from ui.widgets.workspace_tab_strip import WorkspaceTabStrip
+
+    strip = WorkspaceTabStrip(add_icon=AppIcon.ADD, close_icon=AppIcon.CLOSE)
+    assert strip.focusPolicy() == Qt.FocusPolicy.NoFocus, (
+        "the tab-strip container is not a declared navigation control; only "
+        "tab_bar and add_button may take focus"
+    )
+    strip.deleteLater()
+    qapp.processEvents()
+
+
+@pytest.mark.parametrize("with_leading_file", [False, True])
+def test_assembled_csd_shell_empty_strip_click_and_tab_never_focus_container(
+    qapp, qtbot, monkeypatch, with_leading_file
+):
+    """Empty strip click/Tab stays on declared controls, never the container."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    from core.control.nav_state import nav_hit_test_payload
+    from core.nav_surfaces import undeclare_all_for_root
+
+    window, bar, strip = _csd_shell_window(
+        qapp, qtbot, monkeypatch, with_leading_file=with_leading_file
+    )
+    try:
+        _csd_up_down_assertions(
+            qapp, strip, bar, with_leading_file=with_leading_file
+        )
+
+        global_pos = _empty_strip_point(qapp, strip)
+        strip.add_button.setFocus(Qt.FocusReason.OtherFocusReason)
+        qapp.processEvents()
+        assert QApplication.focusWidget() is strip.add_button
+
+        QTest.mouseClick(
+            strip, Qt.MouseButton.LeftButton, pos=strip.mapFromGlobal(global_pos)
+        )
+        qapp.processEvents()
+        assert QApplication.focusWidget() is not strip, (
+            "clicking the empty strip stretch must not focus the container"
+        )
+        assert QApplication.focusWidget() is strip.add_button, (
+            f"empty strip click must leave focus on a declared control, got {QApplication.focusWidget()!r}"
+        )
+
+        hit = nav_hit_test_payload(
+            registry=None, app=QApplication.instance(), window=window,
+            point=[global_pos.x(), global_pos.y()],
+        )
+        assert hit["hit"]["widget"] == "WorkspaceTabStrip"
+        assert hit["claim"] is not None
+        assert hit["claim"]["region_id"] == "tab-strip"
+        assert hit["claim"]["owned"] is False
+        assert hit["focusable"] is False
+        assert hit["would_focus"] is False
+        assert "NoFocus" in hit["why"]
+        assert "not focusable" in hit["why"]
+
+        # Tab traversal from a title-bar control must never land on the
+        # container, and must reach the tab strip's declared add_button stop.
+        title_controls = [
+            getattr(bar._controls, name, None)
+            for name in ("_min_btn", "_max_btn", "_close_btn")
+        ]
+        if with_leading_file:
+            title_controls.append(bar.findChild(Button, "csd.file"))
+        title_controls = [c for c in title_controls if c is not None]
+        start = title_controls[0]
+        start.setFocus(Qt.FocusReason.OtherFocusReason)
+        qapp.processEvents()
+        seen = []
+        for _ in range(24):
+            QTest.keyClick(QApplication.focusWidget() or start, Qt.Key.Key_Tab)
+            qapp.processEvents()
+            focused = QApplication.focusWidget()
+            assert focused is not strip, "Tab traversal landed on the undeclared container"
+            seen.append(focused)
+            if focused is strip.add_button:
+                break
+        assert strip.add_button in seen, (
+            "Tab traversal must reach the declared add_button tab stop"
+        )
+        assert strip.focusPolicy() == Qt.FocusPolicy.NoFocus
+    finally:
+        undeclare_all_for_root(window)
+        window.close()
+        window.deleteLater()
+        QApplication.processEvents()
