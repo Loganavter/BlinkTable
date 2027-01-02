@@ -34,6 +34,10 @@ class WorkspaceTabStrip(ThemedWidget, AdaptiveTabStrip):
         self._strip_bg_color = QColor()
         self._qdrag_drop_handler = None
         super().__init__(*args, **kwargs)
+        # The container is not a declared navigation control (only tab_bar and
+        # add_button are); StrongFocus from AdaptiveTabStrip makes clicks on
+        # the empty stretch and Tab land on an unowned widget.
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._read_strip_color()
         self.tab_bar.installEventFilter(self)
         # QDrag delivery of tab-content paths (gallery cards, Multi Compare
