@@ -323,7 +323,7 @@ class ImageCompareTab(TabContract):
         self._nav_section = declare_container_navigation(
             self._widget,
             self._toolbar_rows,
-            tag="image-compare",
+            tag="image-compare", on_escape=self._escape_dismiss_transients,
         )
 
     def on_active_session_changed(self, session_id: str, context: TabContext) -> None:
@@ -504,6 +504,19 @@ class ImageCompareTab(TabContract):
 
             undeclare_navigation(self._widget)
         self._widget = None
+
+    def _escape_dismiss_transients(self, *_args) -> bool:
+        """Region-level Escape: dismiss all visible image-compare previews."""
+        if self._widget is None:
+            return False
+        try:
+            from tabs.image_compare.ui.popup_closing import (
+                dismiss_image_compare_transients,
+            )
+
+            return bool(dismiss_image_compare_transients(self._widget))
+        except Exception:
+            return False
 
     def _dismiss_tab_transients(self) -> None:
         self._dismiss_paste_overlays()

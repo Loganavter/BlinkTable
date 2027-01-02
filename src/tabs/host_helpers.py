@@ -40,11 +40,14 @@ def declare_container_navigation(
     edges=None,
     kind: str = "base",
     scroll_containers=(),
+    on_escape=None,
 ):
     """Declare *owner*'s canonical ``NavRegion`` over container visual rows.
 
     ``containers`` is a sequence or zero-argument provider of widgets; each is
     expanded live into its visible focusable rows (``container_control_rows``).
+    ``on_escape`` is the region-level Escape hook, dispatched after the focused
+    control's local Escape and before the surface-level fallback.
     """
     from core.nav_surfaces import container_control_rows, declare_surface_region
     from sli_ui_toolkit.managers import NavRegion
@@ -65,6 +68,7 @@ def declare_container_navigation(
         owner=owner,
         rows=_rows,
         edges=dict(edges or {}),
+        on_escape=on_escape,
     )
     return declare_surface_region(
         target_root,

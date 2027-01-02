@@ -91,9 +91,17 @@ class AnchoredPopupBubbleController:
             popup = popups.get(self.popup_key) if popups else None
             if popup is None:
                 return
-            geom = popup.geometry()
-            if not geom.isValid():
+            geom_local = popup.geometry()
+            if not geom_local.isValid():
                 return
+            parent = popup.parentWidget()
+            if parent is not None:
+                geom = QRect(
+                    parent.mapToGlobal(geom_local.topLeft()),
+                    geom_local.size(),
+                )
+            else:
+                geom = QRect(geom_local)
             host = content_layer.host
             bounds = content_bounds(anchor_widget)
             if bounds.isNull() or bounds.width() <= 0 or bounds.height() <= 0:
@@ -108,6 +116,11 @@ class AnchoredPopupBubbleController:
                 clamped.moveTop(max(clamped.top(), strip_rect.bottom() + 1))
                 clamped = self._clamp_global_to_content(clamped, content_rect)
             if clamped != geom:
+                if parent is not None:
+                    clamped = QRect(
+                        parent.mapFromGlobal(clamped.topLeft()),
+                        clamped.size(),
+                    )
                 popup.setGeometry(clamped)
         except Exception:
             return

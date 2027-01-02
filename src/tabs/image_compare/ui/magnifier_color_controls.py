@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import shiboken6 as sip
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -168,8 +168,13 @@ class ColorSettingsButton(Button):
             store=store,
         )
         self._hide_timer = None
+        self._suppress_focus_show = False
         self.clicked.connect(self.smartColorSetRequested.emit)
         self.flyout.actionTriggered.connect(self.colorOptionClicked.emit)
+        try:
+            self.flyout.installEventFilter(self)
+        except Exception:
+            pass
         # Canonical side metadata for the DRILL_IN entry; hover is a host
         # pointer hint and the flyout layer is an attached continuation.
         try:
@@ -380,16 +385,42 @@ class ColorSettingsButton(Button):
                 self._show_interactive()
                 self.flyout.cancel_auto_hide()
 
+    def _clear_focus_show_suppression(self) -> None:
+        self._suppress_focus_show = False
+
+    def eventFilter(self, watched, event):
+        flyout = getattr(self, "flyout", None)
+        if watched is flyout and event.type() == QEvent.Type.Hide:
+            self._suppress_focus_show = True
+            QTimer.singleShot(0, self._clear_focus_show_suppression)
+        return super().eventFilter(watched, event)
+
     def focusInEvent(self, event):
         super().focusInEvent(event)
+        flyout = getattr(self, "flyout", None)
+        if flyout is None or getattr(self, "_suppress_focus_show", False):
+            return
+        if getattr(flyout, "_finishing_hide", False):
+            return
         reason = getattr(event, "reason", lambda: None)()
         is_keyboard = reason not in (Qt.FocusReason.MouseFocusReason, Qt.FocusReason.MenuBarFocusReason)
         if is_keyboard and getattr(self, "_keyboard_focus", False):
-            self.flyout.update_state()
-            if self.flyout.has_visible_actions():
+            flyout.update_state()
+            if flyout.has_visible_actions():
                 self._show_preview()
-                self.flyout.cancel_auto_hide()
+                flyout.cancel_auto_hide()
 
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
         self.elementHoverEnded.emit()
+        try:
+            flyout = getattr(self, "flyout", None)
+            if flyout is None or not flyout.isVisible():
+                return
+            target = QApplication.focusWidget()
+            if target is not None:
+                if target is flyout or flyout.isAncestorOf(target):
+                    return
+            flyout.hide()
+        except Exception:
+            pass

@@ -171,6 +171,9 @@ class MagnifierVisibilityController:
         # Re-entrancy latch: the flyout's own hide/focus restore can re-deliver
         # a nested hide through the host filter (test_transient_magnifier_hide_reentrancy).
         self._hiding = False
+        self._suppress_focus_show = False
+        try: setattr(widget, "_panel_visibility_controller", self)
+        except Exception: pass
         self._wire_button()
 
     def _is_latched(self) -> bool:
@@ -306,6 +309,7 @@ class MagnifierVisibilityController:
             QTimer.singleShot(0, lambda kd=keyboard_driven: self.show(reason="keyboard" if kd else "hover"))
 
     def _show_after_delay(self) -> None:
+        if self._suppress_focus_show: return
         try:
             from sli_ui_toolkit.ui.managers.navigation_manager import NavigationManager as _NM
             keyboard = _NM.get_instance().last_input_was_keyboard()
@@ -415,6 +419,9 @@ class MagnifierVisibilityController:
             flyout.schedule_auto_hide(AppConstants.TRANSIENT_AUTO_HIDE_DELAY_MS)
             return False
         if et == QEvent.Type.FocusIn:
+            if self._suppress_focus_show or getattr(flyout, "_finishing_hide", False):
+                self._hover_timer.stop()
+                return False
             reason = getattr(event, "reason", lambda: None)()
             is_keyboard = reason not in (
                 Qt.FocusReason.MouseFocusReason,
@@ -430,8 +437,21 @@ class MagnifierVisibilityController:
                 self._hover_timer.start(AppConstants.TRANSIENT_HOVER_OPEN_DELAY_MS)
             return False
         if et == QEvent.Type.FocusOut:
-            # Focus movement never cancels the preview: pointer leave owns
-            # hover dismissal and the canonical attached layer owns Escape.
+            self._hover_timer.stop()
+            target = QApplication.focusWidget()
+            if target is not None and (
+                target is flyout or target is btn or flyout.isAncestorOf(target)
+            ):
+                return False
+            if flyout.isVisible():
+                self.hide(reason="focus_out")
+                if target is not None and target is not btn and QApplication.focusWidget() is not target:
+                    try:
+                        from sli_ui_toolkit.managers import NavigationManager
+                        manager = NavigationManager.get_instance()
+                        manager.set_navigation_focus(target, reason=manager.current_focus_reason())
+                    except Exception:
+                        pass
             return False
         if et == QEvent.Type.Wheel:
             use_magnifier = bool(_query_overlay(host.store, "overlay.enabled", False))
@@ -452,6 +472,9 @@ class MagnifierVisibilityController:
             flyout.schedule_auto_hide(AppConstants.TRANSIENT_AUTO_HIDE_DELAY_MS)
         elif et == QEvent.Type.Hide:
             self._last_flyout_hide_ts = time.monotonic()
+            self._suppress_focus_show = True
+            self._hover_timer.stop()
+            QTimer.singleShot(0, lambda: setattr(self, "_suppress_focus_show", False))
         return False
 
     def _handle_child_event(self, event):

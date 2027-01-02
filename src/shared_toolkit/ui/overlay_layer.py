@@ -24,12 +24,8 @@ class _PopupBubble(QWidget):
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
-        self.setWindowFlags(
-            Qt.WindowType.ToolTip
-            | Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.NoDropShadowWindowHint
-        )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        # Plain in-window child: a window-flagged ToolTip bubble is a native
+        # xdg_popup surface under Wayland and can wedge the compositor.
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -414,14 +410,19 @@ class OverlayLayer(QObject):
             popup.set_content(text=text, pixmap=pixmap, size=size)
             popup._apply_label_typography()
             popup.label.update()
-            popup.setGeometry(
-                self.place_global_rect_relative_to_anchor(
-                    anchor_widget,
-                    popup.size(),
-                    position=position,
-                    offset=offset,
-                )
+            global_rect = self.place_global_rect_relative_to_anchor(
+                anchor_widget,
+                popup.size(),
+                position=position,
+                offset=offset,
             )
+            parent = popup.parentWidget()
+            if parent is not None:
+                global_rect = QRect(
+                    parent.mapFromGlobal(global_rect.topLeft()),
+                    global_rect.size(),
+                )
+            popup.setGeometry(global_rect)
             popup.show()
             popup.raise_()
         except RuntimeError:
